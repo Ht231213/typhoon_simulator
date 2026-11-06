@@ -25,7 +25,7 @@ param(
     [string]$ProjectDir = $PSScriptRoot,
     [string]$Godot = "G:\typhoon\godot.exe",
     [string]$Preset = "Android",
-    [string]$Output = "G:\typhoon\android-build\typhoon1.2.0-android.apk",
+    [string]$Output = "G:\typhoon\android-build\typhoon1.2.0-android.2.apk",
     [string]$Keystore = "G:\typhoon\mygame-release.keystore",
     [string]$KeystorePasswordFile = "G:\typhoon\keystore password.txt",
     [string]$Alias = "typhoon_simulator",
@@ -96,12 +96,24 @@ if (-not $SkipImport) {
 }
 
 # ---------- 2. 导出 release APK（Godot 内签名） ----------
+# ⚠ 已知坑（技术文档里也记了）：headless 导出安卓偶尔「跑到一半静默退出」，不报错也不出包。
+#   这里最多重试 3 次，只有真的生成 APK 才算成功。
 Step "导出 Android release APK"
-$code = Invoke-Tool -Exe $Godot -ToolArgs @("--headless", "--path", $ProjectDir, "--export-release", $Preset, $Output) -LogBase "$logBase-export"
-Get-Content "$logBase-export.out" -ErrorAction SilentlyContinue | Select-Object -Last 12
-$errLines = Get-Content "$logBase-export.err" -ErrorAction SilentlyContinue
-if ($errLines) { $errLines | Where-Object { $_ -match "ERROR|失败|failed" } | Select-Object -Last 8 }
-if (-not (Test-Path $Output)) { throw "导出失败：没有生成 $Output（完整日志：$logBase-export.out/.err）" }
+$maxExportAttempts = 3
+for ($attempt = 1; $attempt -le $maxExportAttempts; $attempt++) {
+    if (Test-Path $Output) { Remove-Item $Output -Force }
+    Write-Host "第 $attempt 次导出..."
+    $code = Invoke-Tool -Exe $Godot -ToolArgs @("--headless", "--path", $ProjectDir, "--export-release", $Preset, $Output) -LogBase "$logBase-export"
+    Get-Content "$logBase-export.out" -ErrorAction SilentlyContinue | Select-Object -Last 6
+    $errLines = Get-Content "$logBase-export.err" -ErrorAction SilentlyContinue
+    if ($errLines) { $errLines | Where-Object { $_ -match "Project export for preset|导出失败" } | Select-Object -Last 4 }
+    if (Test-Path $Output) {
+        break
+    }
+    Write-Host "第 $attempt 次导出没有生成 APK（headless 导出已知不稳定），重试…" -ForegroundColor Yellow
+    Start-Sleep -Seconds 2
+}
+if (-not (Test-Path $Output)) { throw "导出失败：重试 $maxExportAttempts 次都没有生成 $Output（完整日志：$logBase-export.out/.err）" }
 $apk = Get-Item $Output
 Write-Host ("生成：{0}  {1:N1} MB" -f $apk.Name, ($apk.Length / 1MB))
 
