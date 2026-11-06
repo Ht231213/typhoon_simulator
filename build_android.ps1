@@ -25,7 +25,7 @@ param(
     [string]$ProjectDir = $PSScriptRoot,
     [string]$Godot = "G:\typhoon\godot.exe",
     [string]$Preset = "Android",
-    [string]$Output = "G:\typhoon\android-build\typhoon1.2.0-android.2.apk",
+    [string]$Output = "G:\typhoon\游戏导出\APKS\typhoon1.2.0-android.2.apk",
     [string]$Keystore = "G:\typhoon\mygame-release.keystore",
     [string]$KeystorePasswordFile = "G:\typhoon\keystore password.txt",
     [string]$Alias = "typhoon_simulator",
@@ -137,4 +137,11 @@ Get-Content "$logBase-aapt2.out" -ErrorAction SilentlyContinue |
     Select-String -Pattern "^package:|^sdkVersion|^targetSdkVersion|^application-label:|^native-code:" |
     ForEach-Object { $_.Line }
 
+# ---------- 4. 写 SHA256 校验文件（和 APK 同目录） ----------
+$sha = (Get-FileHash $Output -Algorithm SHA256).Hash
+$shaFile = "$Output.sha256"
+Set-Content -Path $shaFile -Value ("{0}  {1}" -f $sha, (Split-Path $Output -Leaf)) -Encoding ASCII
+Write-Host "SHA256：$sha"
+
 Write-Host "`n构建完成：$Output" -ForegroundColor Green
+Write-Host "校验文件：$shaFile" -ForegroundColor Green

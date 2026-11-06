@@ -16,7 +16,8 @@
 | `G:\typhoon\project` | **桌面版**工程 | 主线，本次移植**一个文件都没改** |
 | `G:\typhoon\git` | 真实 git 仓库 | `project\.git` 是指向它的文件 |
 | `G:\typhoon\android-port` | **安卓版**工程 | `android` 分支的独立工作树（`git worktree`），所有安卓改动都在这里 |
-| `G:\typhoon\android-build` | 构建产物/验证报告 | APK、截图、校验报告 |
+| `G:\typhoon\android-build` | 构建中间产物/验证报告 | 截图、校验报告、构建日志 |
+| `G:\typhoon\游戏导出\APKS` | **安卓 APK 交付目录** | 打好的 release APK + `.sha256` 都放这里（方便在压缩包堆里找） |
 
 两个工程目录互相独立：桌面版继续在 `project`（`main` 分支）开发，安卓版在 `android-port`（`android` 分支）开发。
 **不要把安卓改动写回 `project`**，否则会污染桌面主线。
@@ -127,9 +128,13 @@ powershell -ExecutionPolicy Bypass -File G:\typhoon\android-port\build_android.p
 4. 从 `keystore password.txt` 读口令，通过 `GODOT_ANDROID_KEYSTORE_RELEASE_PATH / _USER / _PASSWORD` 交给 Godot 签名（不需要 `export_credentials.cfg`，口令不进 git）；
 5. `godot --headless --import` → `godot --headless --export-release "Android" <out.apk>`；
    **导出最多重试 3 次**——headless 导出安卓有已知概率「跑到一半静默退出」，只有真的生成 APK 才算成功；
-6. 用 `apksigner verify --print-certs` 与 `aapt2 dump badging` 自检。
+6. 用 `apksigner verify --print-certs` 与 `aapt2 dump badging` 自检；
+7. 把 APK 的 `SHA256` 写进同名 `.sha256` 文件。
 
-产物默认：`G:\typhoon\android-build\typhoon1.2.0-android.2.apk`。
+产物默认：`G:\typhoon\游戏导出\APKS\typhoon1.2.0-android.2.apk`（同目录会写一个 `.sha256` 校验文件）。
+
+> ⚠ 脚本必须保存为 **UTF-8 with BOM**：Windows PowerShell 5.1 会把「无 BOM 的 UTF-8」当 ANSI 读，中文注释会导致解析失败。
+> 如果用编辑器改过 `build_android.ps1`，请确认编码仍是 UTF-8 with BOM（或直接用 PowerShell 7 运行）。
 
 ---
 
@@ -139,7 +144,7 @@ powershell -ExecutionPolicy Bypass -File G:\typhoon\android-port\build_android.p
 - 手机直接装：把 APK 传到手机，允许「安装未知来源应用」后安装；已装过 `1.2.0-android.1` 的可以直接覆盖升级（versionCode 2）。
 - 或用 adb：
   ```cmd
-  C:\AndroidSdk\platform-tools\adb.exe install -r G:\typhoon\android-build\typhoon1.2.0-android.2.apk
+  C:\AndroidSdk\platform-tools\adb.exe install -r G:\typhoon\游戏导出\APKS\typhoon1.2.0-android.2.apk
   ```
 - 旧的无签名 beta 包（`typhoon1.2.0-beta.3-android.apk`）签名不同，装新包前先卸载。
 
