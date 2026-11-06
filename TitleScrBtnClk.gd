@@ -92,8 +92,9 @@ func _ready() -> void:
 	_version_base_y = Vector2(version_label.offset_top, version_label.offset_bottom)
 	get_viewport().size_changed.connect(_relayout_title)
 	_relayout_title()
-	# ACE 排行榜弹窗的「确定」按钮不在场景里，只能代码补触摸高度
+	# ACE 排行榜弹窗的「确定」按钮不在场景里，只能代码补触摸高度 / 中文文案
 	board_popup.get_ok_button().custom_minimum_size = Vector2(160, 52)
+	board_popup.get_ok_button().text = "确定"
 
 
 # ============================ 宽屏 / 安全区布局 ============================

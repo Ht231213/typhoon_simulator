@@ -52,7 +52,9 @@ func _ready() -> void:
 
 	date_dialog.confirmed.connect(_on_date_confirmed)
 	# 安卓触摸：AcceptDialog 的「确定」按钮是内部创建的，不在场景里，只能代码补高度
+	# （默认文案是英文 OK，中文界面里改成本地化文案）
 	date_dialog.get_ok_button().custom_minimum_size = Vector2(140, 52)
+	date_dialog.get_ok_button().text = "确定"
 
 	sim.state_changed.connect(refresh)
 	sim.storm_finished.connect(_on_storm_finished)

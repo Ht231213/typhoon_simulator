@@ -149,9 +149,12 @@ powershell -ExecutionPolicy Bypass -File G:\typhoon\android-port\build_android.p
 2. **Vulkan**：mobile 渲染器要求 Vulkan；极老/低端机可能不支持。若需要更广兼容，可把 `renderer/rendering_method` 改回 `gl_compatibility` 另出一版。
 3. **键盘快捷键失效**：`G/T/R/F3~F6` 等调试快捷键在手机上无用（调试面板默认隐藏，不影响正常玩）。
 4. **最佳路径导出**：写到应用私有目录 `user://BestTrack`（≈ `/sdcard/Android/data/com.example.typhoon/files/BestTrack` 不可直接访问，需要 adb pull 或文件管理器进应用私有目录）。这是 Android 10+ 分区存储的必然结果。
-5. **全屏开关**：安卓上已隐藏；桌面版仍保留。
-6. `com.example.typhoon` 是按技术文档沿用的示例包名；将来要上应用商店前应改成自己的正式包名（改 `export_presets.cfg` 的 `package/unique_name` 后重新构建，换包名 = 新应用，旧数据不迁移）。
-7. 桌面版后续更新同步到安卓版：在 `G:\typhoon\android-port` 里 `git merge main`，冲突大概率集中在本说明「二、相对桌面版的改动」列出的文件上；改完重新跑 `build_android.ps1`。
+5. **触摸尺寸换算**：按技术文档「≥44 逻辑像素」实现（实际 48~66）。但要说明：`1280x720` 设计分辨率铺满手机横屏后，1 逻辑像素约等于 0.5 dp，
+   也就是说这些按钮的**物理尺寸**约 4.5~6.5 mm，比 Material 的 48dp（约 7.6 mm）标准偏小（这是「720p 设计直接铺满手机」的固有结果，桌面版同样如此）。
+   如果实际用起来觉得小，最省事的调法是加大 `project.godot` 的 `gui/theme/default_theme_scale`（当前 1.31）并同步调大各控件 `custom_minimum_size`；或者给 `window/stretch/scale` 设 <1 的值整体放大。
+6. **全屏开关**：安卓上已隐藏；桌面版仍保留。
+7. `com.example.typhoon` 是按技术文档沿用的示例包名；将来要上应用商店前应改成自己的正式包名（改 `export_presets.cfg` 的 `package/unique_name` 后重新构建，换包名 = 新应用，旧数据不迁移）。
+8. 桌面版后续更新同步到安卓版：在 `G:\typhoon\android-port` 里 `git merge main`，冲突大概率集中在本说明「二、相对桌面版的改动」列出的文件上；改完重新跑 `build_android.ps1`。
 
 ---
 
