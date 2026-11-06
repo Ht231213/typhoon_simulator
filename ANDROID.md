@@ -136,6 +136,28 @@ powershell -ExecutionPolicy Bypass -File G:\typhoon\android-port\build_android.p
 > ⚠ 脚本必须保存为 **UTF-8 with BOM**：Windows PowerShell 5.1 会把「无 BOM 的 UTF-8」当 ANSI 读，中文注释会导致解析失败。
 > 如果用编辑器改过 `build_android.ps1`，请确认编码仍是 UTF-8 with BOM（或直接用 PowerShell 7 运行）。
 
+### 版本号规范（从下一版开始）
+
+安卓版本号统一为 **`<桌面版版本号>-android`**：
+
+| 版本 | 版本号字符串 |
+|---|---|
+| 开发/测试版（例） | `1.2.0-Beta.3-android` |
+| 正式版（例） | `1.2.0-android` |
+
+- **主菜单左下角**显示 `v<config/version>`，直接读 `project.godot` 的 `config/version`，改版本号后自动跟随（`TitleScrBtnClk.gd` 不写死版本）。
+- 一条命令改版本 + 出包（脚本会自动把 `-Version`/`-VersionCode` 写进工程和导出预设，并按版本号命名 APK）：
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File G:\typhoon\android-port\build_android.ps1 `
+      -Version "1.2.0-Beta.3-android" -VersionCode 3 -SkipImport
+  ```
+
+  产物：`G:\typhoon\游戏导出\APKS\typhoon1.2.0-Beta.3-android.apk` + 同名 `.sha256`（文件名里的空格会换成 `-`）。
+- 手动改也可以，但**三处必须一致**：`project.godot` 的 `config/version`、`export_presets.cfg` 的 `version/name` 和 `version/code`
+  （`versionCode` 每次发行必须 +1，否则手机无法覆盖升级）。
+- 本次第一版沿用 `1.2.0-android.2`（versionCode 2），从下一版开始按上面的规范。
+
 ---
 
 ## 四、安装 / 运行

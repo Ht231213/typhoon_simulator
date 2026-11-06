@@ -4,6 +4,11 @@
 #   powershell -ExecutionPolicy Bypass -File .\build_android.ps1
 #   powershell -ExecutionPolicy Bypass -File .\build_android.ps1 -SkipImport   # 资源没变时跳过 import
 #   powershell -ExecutionPolicy Bypass -File .\build_android.ps1 -Output D:\typhoon.apk
+#   # 下次发版的版本号规范：<桌面版版本号>-android（正式版如 1.2.0-android）
+#   powershell -ExecutionPolicy Bypass -File .\build_android.ps1 -Version "1.2.0-Beta.3-android" -VersionCode 3 -SkipImport
+#
+# 版本号会同时写进：project.godot 的 config/version（主菜单左下角标签自动跟随）
+# 和 export_presets.cfg 的 version/name + version/code（APK 的 versionName/versionCode）。
 #
 # 前提（本机已装好）：
 #   · Godot 4.7.2-stable + 安卓导出模板（%APPDATA%\Godot\export_templates\4.7.2.stable）
@@ -25,7 +30,9 @@ param(
     [string]$ProjectDir = $PSScriptRoot,
     [string]$Godot = "G:\typhoon\godot.exe",
     [string]$Preset = "Android",
-    [string]$Output = "G:\typhoon\游戏导出\APKS\typhoon1.2.0-android.2.apk",
+    [string]$Output = "",
+    [string]$Version = "",
+    [string]$VersionCode = "",
     [string]$Keystore = "G:\typhoon\mygame-release.keystore",
     [string]$KeystorePasswordFile = "G:\typhoon\keystore password.txt",
     [string]$Alias = "typhoon_simulator",
@@ -78,6 +85,48 @@ if ($password -eq "") { throw "签名口令文件是空的：$KeystorePasswordFi
 $env:GODOT_ANDROID_KEYSTORE_RELEASE_PATH = (Resolve-Path $Keystore).Path
 $env:GODOT_ANDROID_KEYSTORE_RELEASE_USER = $Alias
 $env:GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD = $password
+
+# ---------- 版本号（可选，下次发版用） ----------
+# 规范：安卓版本号 = `<桌面版版本号>-android`
+#   · 开发/测试版：如 `1.2.0-Beta.3-android`
+#   · 正式版：   如 `1.2.0-android`
+# 传 -Version 会同时改：
+#   · project.godot 的 config/version      → 主菜单左下角标签直接读它，自动跟随
+#   · export_presets.cfg 的 version/name   → APK versionName
+# 传 -VersionCode 会改 export_presets.cfg 的 version/code（每次发版 +1）
+# 用法：build_android.ps1 -Version "1.2.0-Beta.3-android" -VersionCode 3
+if ($Version -ne "" -or $VersionCode -ne "") {
+    $projFile = Join-Path $ProjectDir "project.godot"
+    $projText = [System.IO.File]::ReadAllText($projFile, [System.Text.Encoding]::UTF8)
+    if ($Version -ne "") {
+        $projText = [regex]::Replace($projText, '(?m)^config/version="[^"\r\n]*"',
+            'config/version="' + $Version + '"')
+        [System.IO.File]::WriteAllText($projFile, $projText, (New-Object System.Text.UTF8Encoding($false)))
+        Write-Host "版本号：$Version（主菜单左下角标签会自动显示）"
+    }
+    $presetFile = Join-Path $ProjectDir "export_presets.cfg"
+    $presetText = [System.IO.File]::ReadAllText($presetFile, [System.Text.Encoding]::UTF8)
+    if ($Version -ne "") {
+        $presetText = [regex]::Replace($presetText, '(?m)^version/name="[^"\r\n]*"',
+            'version/name="' + $Version + '"')
+    }
+    if ($VersionCode -ne "") {
+        if (-not ($VersionCode -match '^\d+$')) { throw "-VersionCode 必须是整数：$VersionCode" }
+        $presetText = [regex]::Replace($presetText, '(?m)^version/code=\d+', 'version/code=' + $VersionCode)
+    }
+    [System.IO.File]::WriteAllText($presetFile, $presetText, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "（版本号改动要记得 git commit：project.godot / export_presets.cfg）"
+}
+
+# 输出路径：没显式指定时，按版本号自动命名（空格换成 -，方便在资源管理器里找）
+if ($Output -eq "") {
+    if ($Version -ne "") {
+        $safeName = ($Version -replace '\s+', '-')
+        $Output = "G:\typhoon\游戏导出\APKS\typhoon$safeName.apk"
+    } else {
+        $Output = "G:\typhoon\游戏导出\APKS\typhoon1.2.0-android.2.apk"
+    }
+}
 
 New-Item -ItemType Directory -Force (Split-Path $Output) | Out-Null
 if (Test-Path $Output) { Remove-Item $Output -Force }
