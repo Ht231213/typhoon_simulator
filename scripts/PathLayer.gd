@@ -75,6 +75,8 @@ var _icon_anchor: Node2D = null
 var _icon_layer: Node2D = null
 ## 「禁用圆滑路径线」开关的缓存值（变了要清轨迹命令缓存 / 归档缓存）
 var _smooth_disabled_cache := false
+## 父层 _draw 次数（调试/性能探针用：路径线应只在新增点等变化时重绘）
+var _draw_count := 0
 var live_intensity := 0.0
 var live_phase := 0                   ## Storm.Phase：0 热带 / 1 变性中 / 2 温带
 ## 当前台风所在海温（℃）与纬度（给程序化渲染/未来配色用）
@@ -562,7 +564,7 @@ func _update_icon() -> void:
 		_icon_fading = false
 		if _single_sprite != null:
 			_single_sprite.visible = false
-		_request_redraw()
+		_redraw_icon()
 		return
 
 	# type=single：整局只用一张图（type=single 支持 png/ogv，不旋转不变色）
@@ -594,7 +596,7 @@ func _update_icon() -> void:
 		_procedural_icon = true
 		_icon_fade = 1.0
 		_icon_fading = false
-		_request_redraw()
+		_redraw_icon()
 		return
 	_procedural_icon = false
 	if id != _icon_video_id or _icon_video.stream == null:
@@ -626,7 +628,7 @@ func _update_icon() -> void:
 	_apply_video_tint()
 	_apply_video_alpha()
 	_tint_kt_cache = live_intensity
-	_request_redraw()
+	_redraw_icon()
 
 
 ## type=single：一张图所有强度通用（找 generic，找不到就用第一条）
@@ -654,13 +656,13 @@ func _show_single_icon() -> void:
 				_single_sprite.visible = false
 			_apply_video_tint()
 			_apply_video_alpha()
-			_request_redraw()
+			_redraw_icon()
 			return
 	if tex == null:
 		_procedural_icon = true
 		if _single_sprite != null:
 			_single_sprite.visible = false
-		_request_redraw()
+		_redraw_icon()
 		return
 	_procedural_icon = false
 	if _single_sprite != null:
@@ -672,7 +674,7 @@ func _show_single_icon() -> void:
 		_single_sprite.scale = Vector2(k, k)
 		_single_sprite.visible = true
 	_icon_video_id = id
-	_request_redraw()
+	_redraw_icon()
 
 
 ## 当前是不是内置方案：1 = Default，2 = Advanced default，0 = 用方案包
@@ -799,7 +801,7 @@ func _hide_icon() -> void:
 	_icon_fade = 0.0
 	_icon_fading = false
 	_procedural_icon = false
-	_request_redraw()
+	_redraw_icon()
 
 
 func _process(delta: float) -> void:
@@ -813,7 +815,7 @@ func _process(delta: float) -> void:
 	if _single_sprite != null and _single_sprite.visible:
 		_single_sprite.position = _render_position
 	if live_visible:
-		_request_redraw()          # 风圈/程序化图标/文字跟着插值位置重绘
+		_redraw_icon()            # 只有图标层要跟着插值位置重绘（路径线不用）
 	# 视频尺寸纠正：VideoStream 没有宽高 API，只能等第一帧纹理出来再读。
 	# EX 素材 400×600 → 比例 1.5；其它 400×400 → 1.0（用户 2026-11-08）。
 	if _icon_video != null and _icon_video.visible and _icon_video.stream != null and _icon_video_id != "":
@@ -855,7 +857,7 @@ func _process(delta: float) -> void:
 	if _icon_fading:
 		_icon_fade = maxf(0.0, _icon_fade - delta / ICON_FADE_SECONDS)
 		_apply_video_alpha()
-		_request_redraw()
+		_redraw_icon()
 		if _icon_fade <= 0.0:
 			_hide_icon()
 	# 程序化登陆特效（兜底）计时
@@ -864,7 +866,7 @@ func _process(delta: float) -> void:
 	for fx in landfall_effects:
 		fx["age"] = float(fx["age"]) + delta
 	landfall_effects = landfall_effects.filter(func(fx): return float(fx["age"]) < float(fx["ttl"]))
-	_request_redraw()
+	_redraw_icon()
 
 
 # ------------------------- 登陆特效 -------------------------
@@ -882,7 +884,7 @@ func spawn_landfall_effect(world_pos: Vector2, kt: float) -> void:
 		return
 	# 兜底：程序化两圈扩散弧
 	landfall_effects.append({"pos": world_pos, "kt": kt, "age": 0.0, "ttl": 1.4})
-	_request_redraw()
+	_redraw_icon()
 
 
 # ------------------------- 粒子 / 瞬间特效 -------------------------
@@ -933,14 +935,22 @@ const EXTRA_GAP := 7.0
 const TRANSITION_COLOR := Color(0.82, 0.88, 1.0, 0.95)
 
 
-## 同时刷新「路径线层」和「图标层」（图标层是独立子节点，不跟着父层重绘）
+## 同时刷新「路径线层」和「图标层」（路径点/归档/设置变化时用；频率低）
 func _request_redraw() -> void:
 	queue_redraw()
+	_redraw_icon()
+
+
+## 只刷新「图标层」（亚 tick 插值 / 渐变 / 风圈 / 登陆特效用；每帧调用）
+## 2026-11-22 深度优化：路径线只在新增点/设置变化时重绘（≈4 Hz），
+## 不再跟着图标 60 Hz 重绘 → 27-37 段时省掉 15 倍路径绘制。
+func _redraw_icon() -> void:
 	if _icon_layer != null and is_instance_valid(_icon_layer):
 		_icon_layer.queue_redraw()
 
 
 func _draw() -> void:
+	_draw_count += 1
 	# ① 路径折线：「显示台风路径」关掉时**当前 + 历史一起隐藏**（用户 2026-11-22 定）。
 	#    投放环节的待投放路径点不算「台风路径」，照旧画（不然没法标点）。
 	#    ignore_show_tracks：导出用的离屏实例永远画（导出和显示是两回事）。
@@ -1140,6 +1150,17 @@ func _draw_track_commands(cmds: Array) -> void:
 
 ## 曲线细分数（每两个原始点之间采样的段数）
 const CURVE_SUBDIV := 12
+## 自适应 LOD（2026-11-22 深度优化）：段数越多细分越少，避免 900 点 → 1 万+ 顶点的重绘。
+## 视觉上几乎无差（曲线只是稍微"硬"一点），但顶点数从 12 倍降到 4 倍。
+var _curve_subdiv := CURVE_SUBDIV
+func _lod_subdiv(n: int) -> int:
+	if n < 300:
+		return 12
+	if n < 600:
+		return 8
+	if n < 900:
+		return 6
+	return 4
 
 
 ## 曲线：**二次贝塞尔穿中点（切角）**（用户 2026-11-08 要求，绝不外凸）
@@ -1148,6 +1169,7 @@ const CURVE_SUBDIV := 12
 ##   · 曲线完全落在控制多边形内 → 拐角被"削掉"，绝不会鼓出原始折线
 func _smooth_polyline(pts: PackedVector2Array) -> PackedVector2Array:
 	var n := pts.size()
+	_curve_subdiv = _lod_subdiv(n)
 	if n < 2:
 		return pts
 	var out := PackedVector2Array()
@@ -1174,8 +1196,8 @@ func _smooth_polyline(pts: PackedVector2Array) -> PackedVector2Array:
 ## 追加一段二次贝塞尔（不含起点）
 func _append_quad(out: PackedVector2Array, a: Vector2, b: Vector2, c: Vector2,
 		param0 := 0.0, param1 := 1.0) -> void:
-	for k in range(1, CURVE_SUBDIV + 1):
-		var t := float(k) / float(CURVE_SUBDIV)
+	for k in range(1, _curve_subdiv + 1):
+		var t := float(k) / float(_curve_subdiv)
 		var p := a.lerp(b, t).lerp(b.lerp(c, t), t)
 		out.append(p)
 		_smooth_params.append(lerpf(param0, param1, t))
