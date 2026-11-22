@@ -70,6 +70,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func pause() -> void:
 	_set_icon_videos_paused(true)
+	_set_audio_paused(true)
 	_refresh_tables()
 	_refresh_export_button()
 	hint_label.visible = false
@@ -80,6 +81,7 @@ func pause() -> void:
 
 func resume() -> void:
 	_set_icon_videos_paused(false)
+	_set_audio_paused(false)
 	root.visible = false
 	get_tree().paused = false
 
@@ -92,6 +94,14 @@ func _set_icon_videos_paused(p: bool) -> void:
 	if root == null:
 		return
 	_walk_pause(root, p)
+
+
+## ESC 暂停时 BGM（MusicManager）+ 背景循环音效（bgs）一起暂停/恢复
+func _set_audio_paused(p: bool) -> void:
+	MusicManager.set_paused(p)
+	var sim := _game_node(SIM_PATH) as TyphoonSim
+	if sim != null:
+		sim.set_background_audio_paused(p)
 
 
 func _walk_pause(n: Node, p: bool) -> void:

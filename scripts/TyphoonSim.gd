@@ -915,6 +915,14 @@ static func event_sound_id(kind: String) -> String:
 
 
 ## 停掉所有背景循环音效（台风结束/取消/新台风开始时）
+## ESC 全暂停：暂停所有背景循环音效（bgs）。一次性事件音效不管（播完就完）
+func set_background_audio_paused(p: bool) -> void:
+	for k in _bg_players:
+		var pl: AudioStreamPlayer = _bg_players[k]
+		if pl != null and pl.playing:
+			pl.stream_paused = p
+
+
 func _stop_background_sfx() -> void:
 	for kind in _bg_players.keys():
 		var p := _bg_players[kind] as AudioStreamPlayer
