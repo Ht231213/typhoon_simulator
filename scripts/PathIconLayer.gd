@@ -13,8 +13,11 @@ extends Node2D
 ## 父层只画路径线，特效夹在中间，内置方案和方案包（视频图标）层级就一致了。
 
 var owner_layer: PathLayer = null
+## _draw 次数（调试/性能探针用）
+var draw_count := 0
 
 
 func _draw() -> void:
+	draw_count += 1
 	if owner_layer != null:
 		owner_layer.draw_icon_layer(self)
