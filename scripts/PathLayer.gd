@@ -73,6 +73,8 @@ var _has_render_pos := false
 var _icon_anchor: Node2D = null
 ## 图标绘制层（程序化图标/风圈/等级文字；z=2）
 var _icon_layer: Node2D = null
+## 「禁用圆滑路径线」开关的缓存值（变了要清轨迹命令缓存 / 归档缓存）
+var _smooth_disabled_cache := false
 var live_intensity := 0.0
 var live_phase := 0                   ## Storm.Phase：0 热带 / 1 变性中 / 2 温带
 ## 当前台风所在海温（℃）与纬度（给程序化渲染/未来配色用）
@@ -187,6 +189,7 @@ func _ready() -> void:
 		p.finished.connect(func() -> void:
 			p.stop()
 			p.visible = false)
+	_smooth_disabled_cache = GameSettings.disable_smooth_track
 	GameSettings.changed.connect(_on_settings_changed)
 
 
@@ -238,6 +241,14 @@ func _on_settings_changed() -> void:
 	# 「显示台风路径」开关：只影响重绘，不需要重建图标（1.3 ④）
 	if GameSettings.show_tracks != _show_tracks_cache:
 		_show_tracks_cache = GameSettings.show_tracks
+		_request_redraw()
+	# 「禁用圆滑路径线」开关（2026-11-22 性能选项）：清掉当前/归档的绘制命令缓存
+	if GameSettings.disable_smooth_track != _smooth_disabled_cache:
+		_smooth_disabled_cache = GameSettings.disable_smooth_track
+		_cur_cmd_sig = -1
+		_cur_cmds = []
+		for t in archive.tracks:
+			t.render_cache = []
 		_request_redraw()
 	if GameSettings.icon_pack == icon_pack and not variants_changed:
 		return
@@ -1081,9 +1092,19 @@ func _build_track_commands(pts: PackedVector2Array, kts: PackedFloat32Array,
 			i = j + 1
 			continue
 		# 平滑曲线（二次贝塞尔穿中点，过原始点且不过冲）
-		var smooth := _smooth_polyline(run)
+		# ⚠ 2026-11-22 性能选项「禁用圆滑路径线」：直接画原始折线。
+		#   平滑会把每个原始点细分成 CURVE_SUBDIV(12) 段 → 900 点会变成 ~10800 个绘制
+		#   顶点，每帧 draw_polyline_colors 很重；关闭后顶点数回到原始点数（~12 倍减少）。
+		var smooth: PackedVector2Array
+		if GameSettings.disable_smooth_track:
+			smooth = run
+			_smooth_params = PackedFloat32Array()
+			for k in run.size():
+				_smooth_params.append(float(k))
+		else:
+			smooth = _smooth_polyline(run)
 		# 颜色：**离散**取色，不做任何 lerp（用户 2026-11-08）。
-		# 用 _smooth_polyline 顺手算好的 _smooth_params（采样点 → 原始点参数）直接换算下标，
+		# 用 _smooth_params（采样点 → 原始点参数）直接换算下标，
 		# 不要再对每个采样点遍历原始点找最近（那是 O(n²)，就是卡顿根因）。
 		var params := _smooth_params.duplicate()
 		# 换色处重复边界顶点：同位置写「旧色 + 新色」，下一段从新色开始 → 视觉上纯色硬边
