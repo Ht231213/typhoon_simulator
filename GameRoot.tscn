@@ -87,29 +87,40 @@ script = ExtResource("7_sidebar")
 
 [node name="SideRows" type="VBoxContainer" parent="View/TopRow/Sidebar" unique_id=550990427]
 layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="ContentScroll" type="ScrollContainer" parent="View/TopRow/Sidebar/SideRows"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="ContentRows" type="VBoxContainer" parent="View/TopRow/Sidebar/SideRows/ContentScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
 theme_override_constants/separation = 8
 
-[node name="StatusTitle" type="Label" parent="View/TopRow/Sidebar/SideRows" unique_id=1232483709]
+[node name="StatusTitle" type="Label" parent="View/TopRow/Sidebar/SideRows/ContentScroll/ContentRows" unique_id=1232483709]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_font_sizes/font_size = 22
 text = "待投放"
 autowrap_mode = 2
 
-[node name="SimStatusBox" type="PanelContainer" parent="View/TopRow/Sidebar/SideRows"]
+[node name="SimStatusBox" type="PanelContainer" parent="View/TopRow/Sidebar/SideRows/ContentScroll/ContentRows"]
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="SimStatusRows" type="VBoxContainer" parent="View/TopRow/Sidebar/SideRows/SimStatusBox"]
+[node name="SimStatusRows" type="VBoxContainer" parent="View/TopRow/Sidebar/SideRows/ContentScroll/ContentRows/SimStatusBox"]
 layout_mode = 2
 theme_override_constants/separation = 4
 
-[node name="SimHeading" type="Label" parent="View/TopRow/Sidebar/SideRows/SimStatusBox/SimStatusRows"]
+[node name="SimHeading" type="Label" parent="View/TopRow/Sidebar/SideRows/ContentScroll/ContentRows/SimStatusBox/SimStatusRows"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 16
 text = "模拟状态"
 
-[node name="SimStatusLabel" type="Label" parent="View/TopRow/Sidebar/SideRows/SimStatusBox/SimStatusRows"]
+[node name="SimStatusLabel" type="Label" parent="View/TopRow/Sidebar/SideRows/ContentScroll/ContentRows/SimStatusBox/SimStatusRows"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
@@ -117,9 +128,33 @@ theme_override_font_sizes/font_size = 14
 text = "…"
 autowrap_mode = 2
 
+[node name="InfoBox" type="PanelContainer" parent="View/TopRow/Sidebar/SideRows/ContentScroll/ContentRows" unique_id=1543586364]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="InfoRows" type="VBoxContainer" parent="View/TopRow/Sidebar/SideRows/ContentScroll/ContentRows/InfoBox"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="InfoHeading" type="Label" parent="View/TopRow/Sidebar/SideRows/ContentScroll/ContentRows/InfoBox/InfoRows"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "台风参数"
+
+[node name="InfoLabel" type="Label" parent="View/TopRow/Sidebar/SideRows/ContentScroll/ContentRows/InfoBox/InfoRows" unique_id=271177655]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 14
+text = "…"
+autowrap_mode = 2
+
+[node name="SepTop" type="HSeparator" parent="View/TopRow/Sidebar/SideRows"]
+layout_mode = 2
+
 [node name="StormSelectRow" type="HBoxContainer" parent="View/TopRow/Sidebar/SideRows"]
 unique_name_in_owner = true
-visible = false
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 theme_override_constants/separation = 8
 
@@ -135,39 +170,21 @@ size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 15
 tooltip_text = "切换侧栏信息面板 / 停止按钮 / 背景音效所对应的那场台风"
 
-[node name="InfoBox" type="PanelContainer" parent="View/TopRow/Sidebar/SideRows" unique_id=1543586364]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 380)
+[node name="SepBottom" type="HSeparator" parent="View/TopRow/Sidebar/SideRows"]
 layout_mode = 2
-
-[node name="InfoRows" type="VBoxContainer" parent="View/TopRow/Sidebar/SideRows/InfoBox"]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="InfoHeading" type="Label" parent="View/TopRow/Sidebar/SideRows/InfoBox/InfoRows"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 16
-text = "台风参数"
-
-[node name="InfoScroll" type="ScrollContainer" parent="View/TopRow/Sidebar/SideRows/InfoBox/InfoRows"]
-layout_mode = 2
-size_flags_vertical = 3
-
-[node name="InfoLabel" type="Label" parent="View/TopRow/Sidebar/SideRows/InfoBox/InfoRows/InfoScroll" unique_id=271177655]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 14
-text = "…"
-
-[node name="BottomSpacer" type="VBoxContainer" parent="View/TopRow/Sidebar/SideRows"]
-layout_mode = 2
-size_flags_vertical = 3
 
 [node name="ZoomRow" type="HBoxContainer" parent="View/TopRow/Sidebar/SideRows"]
 layout_mode = 2
 theme_override_constants/separation = 8
-alignment = 1
+
+[node name="ZoomLabel" type="Label" parent="View/TopRow/Sidebar/SideRows/ZoomRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "画面缩放"
+
+[node name="ZoomSpacer" type="Control" parent="View/TopRow/Sidebar/SideRows/ZoomRow"]
+layout_mode = 2
+size_flags_horizontal = 3
 
 [node name="ZoomOutButton" type="Button" parent="View/TopRow/Sidebar/SideRows/ZoomRow"]
 unique_name_in_owner = true

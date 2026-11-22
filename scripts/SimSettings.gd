@@ -112,20 +112,19 @@ func _ready() -> void:
 ##   进游戏后          sim_settings.setup(true, Game.season_mode)
 ##
 ## 可以先调用再 add_child —— 那种情况下会记住上下文，等 _ready 时再套用。
+## 分组蓝框统一样式（2026-11-22：恢复 1.2.0 dd215c9 的 StyleBoxFlat_best）
+const SettingsStyleClass := preload("res://scripts/SettingsStyle.gd")
+
 ## 模拟页分区（2026-11-08）：非作弊的「模拟选项」和影响强度的「环境参数」。
 ## 用小标题区分，不加图标/变色、不加介绍文字（用户要求）。
 func _build_sections() -> void:
-	var sec_a := _make_section_label("── 模拟选项 ──")
-	var sec_b := _make_section_label("── 环境参数（影响强度）──")
-	content.add_child(sec_a)
-	content.add_child(sec_b)
+	# 2026-11-22：两个分组改用**1.2.0 的蓝色框**（和设置其它分组统一样式），标题替代原「── xx ──」小标题。
 	pause_timeline_check = CheckBox.new()
 	pause_timeline_check.text = "暂停时间轴"
 	pause_timeline_check.custom_minimum_size = Vector2(200, pause_timeline_check.custom_minimum_size.y)
 	pause_timeline_check.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	pause_timeline_check.tooltip_text = "日期与季节海温冻结在当前值；台风照常移动、增强/减弱（暂停期间不记最佳路径样本）"
 	pause_timeline_check.toggled.connect(_on_pause_timeline_toggled)
-	content.add_child(pause_timeline_check)
 	# 「显示台风路径」（1.3 ④）：模拟选项（非作弊项），只影响画面，不影响导出。
 	show_tracks_check = CheckBox.new()
 	show_tracks_check.text = "显示台风路径"
@@ -133,18 +132,19 @@ func _build_sections() -> void:
 	show_tracks_check.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	show_tracks_check.tooltip_text = "显示当前台风和历史台风的路径折线。只影响画面，不影响导出的图片。"
 	show_tracks_check.toggled.connect(_on_show_tracks_toggled)
-	content.add_child(show_tracks_check)
-	# 重排：模拟选项（模式/风季/记录扰动/显示路径）→ 环境参数（海温/季节增幅/暂停时间轴）
-	# ⚠ 「最佳路径数据集」已按用户要求搬到设置的「导出」页（2026-11-22），这里不再有。
-	var order: Array[Node] = [
-		sec_a, content.get_node("ModeRow"), content.get_node("SeasonCheck"),
-		content.get_node("SepMid2"), record_disturbances_check,
-		show_tracks_check,
-		sec_b, content.get_node("MeanSstRow"), content.get_node("SeasonalAmpRow"),
-		pause_timeline_check,
-	]
-	for i in order.size():
-		content.move_child(order[i], i)
+	# 原 tscn 里的控件 → 收进两个蓝框分组
+	var mode_row: Control = content.get_node("ModeRow")
+	var season_check: Control = content.get_node("SeasonCheck")
+	var sep_mid2: Control = content.get_node("SepMid2")
+	var mean_row: Control = content.get_node("MeanSstRow")
+	var amp_row: Control = content.get_node("SeasonalAmpRow")
+	var opt_box := SettingsStyleClass.group_box("模拟选项",
+		[mode_row, season_check, record_disturbances_check, show_tracks_check])
+	var env_box := SettingsStyleClass.group_box("环境参数（影响强度）",
+		[mean_row, amp_row, pause_timeline_check])
+	sep_mid2.queue_free()
+	content.add_child(opt_box)
+	content.add_child(env_box)
 
 
 func _make_section_label(text_value: String) -> Label:

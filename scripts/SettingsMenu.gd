@@ -46,6 +46,8 @@ const PACK_WARN_COLOR := Color(1.0, 0.85, 0.2, 0.55)
 
 ## 「导出」页的图片导出器（1.3 ④，2026-11-22 从侧栏搬进设置）
 const TrackExporterClass := preload("res://scripts/TrackExporter.gd")
+## 分组蓝框统一样式（恢复 1.2.0 dd215c9 的 StyleBoxFlat_best；5 个分组共用）
+const SettingsStyleClass := preload("res://scripts/SettingsStyle.gd")
 ## 最佳路径默认导出目录名（游戏根目录下）
 const BEST_TRACK_DIR_NAME := "BestTrack"
 ## 「导出方式」下拉的显示文字。值由 `GameSettings.BEST_TRACK_FORMATS` 决定，
@@ -222,6 +224,9 @@ func _build_preset_page() -> void:
 	tier_variants_check.toggled.connect(_on_tier_variants_toggled)
 	page.add_child(tier_variants_check)
 
+	# 分组蓝框：方案（含扩展图标）——恢复 1.2.0 样式
+	page.add_child(SettingsStyleClass.group_box("方案", [pack_row, tier_variants_check]))
+
 	unit_option = _add_option_row(page, "单位", "风速显示单位")
 	for unit in TyphoonSim.WIND_UNITS:
 		unit_option.add_item(unit)
@@ -331,11 +336,9 @@ func _hint_text(text_value: String) -> Label:
 func _build_export_page() -> void:
 	var page := _new_scroll_page("导出")
 
-	# ── ① 路径图片导出 ──
-	page.add_child(_section_label("── 路径图片导出 ──"))
+	# ── ① 路径图片导出（蓝框分组，恢复 1.2.0 样式） ──
 	var export_row := HBoxContainer.new()
 	export_row.add_theme_constant_override("separation", 14)
-	page.add_child(export_row)
 	export_button = Button.new()
 	export_button.custom_minimum_size = Vector2(240, 48)
 	export_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -350,10 +353,10 @@ func _build_export_page() -> void:
 	export_status.add_theme_font_size_override("font_size", 15)
 	export_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	export_row.add_child(export_status)
-	page.add_child(_hint_text("导出目录：%s" % _export_image_dir()))
+	var export_hint := _hint_text("导出目录：%s" % _export_image_dir())
+	page.add_child(SettingsStyleClass.group_box("路径图片导出", [export_row, export_hint]))
 
-	# ── ② 最佳路径数据集（从「模拟」页搬来） ──
-	page.add_child(_section_label("── 最佳路径数据集 ──"))
+	# ── ② 最佳路径数据集（从「模拟」页搬来；蓝框分组） ──
 	best_track_check = CheckBox.new()
 	best_track_check.text = "最佳路径数据集"
 	best_track_check.custom_minimum_size = Vector2(200, 44)
@@ -361,11 +364,9 @@ func _build_export_page() -> void:
 	best_track_check.add_theme_font_size_override("font_size", 19)
 	best_track_check.tooltip_text = "把每场台风的路径点、强度、时间记录成数据集，用来和真实最佳路径做对比。"
 	best_track_check.toggled.connect(_on_best_track_toggled)
-	page.add_child(best_track_check)
 
 	var fmt_row := HBoxContainer.new()
 	fmt_row.add_theme_constant_override("separation", 14)
-	page.add_child(fmt_row)
 	best_track_format_label = Label.new()
 	best_track_format_label.custom_minimum_size = Vector2(130, 0)
 	best_track_format_label.add_theme_font_size_override("font_size", 19)
@@ -379,7 +380,8 @@ func _build_export_page() -> void:
 	best_track_format_option.item_selected.connect(_on_best_track_format_selected)
 	fmt_row.add_child(best_track_format_option)
 	best_track_dir_label = _hint_text("导出目录：%s" % _default_best_track_dir())
-	page.add_child(best_track_dir_label)
+	page.add_child(SettingsStyleClass.group_box("最佳路径数据集",
+		[best_track_check, fmt_row, best_track_dir_label]))
 
 	_setup_best_track_format_options()
 

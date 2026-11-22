@@ -139,7 +139,9 @@ func _refresh_texts() -> void:
 	_refresh_storm_select()
 
 
-## ⑤A-1 多台风：「选中台风」下拉（只在 >1 场时显示）。
+## ⑤A-1 多台风：「选中台风」下拉（2026-11-22 布局改造：移到侧栏最底部、缩放按钮上方）
+##   · 多台模式：**始终显示**（没台风时是空列表）
+##   · 单台模式：不显示，但**保留同高的空位**（alpha 隐藏，不塌陷）
 ## 台风命名后编号/名称会变，所以用签名判断是否要重建列表（每帧调用也便宜）。
 func _refresh_storm_select() -> void:
 	var sig := ""
@@ -154,7 +156,12 @@ func _refresh_storm_select() -> void:
 			storm_select.add_item("%s %s" % [s.number_text(), s.name_label()])
 	if idx >= 0 and storm_select.item_count > idx and storm_select.selected != idx:
 		storm_select.select(idx)
-	storm_select_row.visible = sim.storms.size() > 1
+	var multi := Game.multi_mode
+	storm_select_row.modulate = Color(1.0, 1.0, 1.0, 1.0 if multi else 0.0)
+	storm_select_row.mouse_filter = Control.MOUSE_FILTER_PASS if multi else Control.MOUSE_FILTER_IGNORE
+	storm_select.disabled = not multi
+	# 两种模式都保留固定行高（tscn 里 custom_minimum_size.y=44），保证单台空位精确同高
+	storm_select_row.visible = true
 
 
 func _refresh_button_visibility() -> void:
