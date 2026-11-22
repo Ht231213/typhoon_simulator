@@ -798,7 +798,9 @@ func _start_storm(waypoints: PackedVector2Array) -> void:
 	storm.northern = storm.latitude > 0.0
 	# ⑤A-1 多台风：加入活跃列表 + 建立本场独立的显示视图（图标/风圈/当前轨迹）
 	storms.append(storm)
-	selected_storm = storm
+	# 2026-11-22 用户要求：多台放大时**不要**因为新生成台风就把视角跳过去 → 保留原选中
+	if selected_storm == null or not storms.has(selected_storm):
+		selected_storm = storm
 	var view := path.create_storm_view()
 	storm_views[storm] = view
 	view.set_live_position(waypoints[0], storm.wind_kt, storm.phase as int,

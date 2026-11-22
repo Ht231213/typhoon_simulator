@@ -69,6 +69,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func pause() -> void:
+	_set_icon_videos_paused(true)
 	_refresh_tables()
 	_refresh_export_button()
 	hint_label.visible = false
@@ -78,8 +79,26 @@ func pause() -> void:
 
 
 func resume() -> void:
+	_set_icon_videos_paused(false)
 	root.visible = false
 	get_tree().paused = false
+
+
+## ESC 暂停时停掉所有台风图标视频（VideoStreamPlayer 的播放不受 SceneTree 暂停影响）
+func _set_icon_videos_paused(p: bool) -> void:
+	# ⚠ 台风视图是 main PathLayer 的**兄弟节点**（create_storm_view 挂在 MapLayer 下），
+	#   所以从 GameRoot 整棵树递归，不能只从 main path_layer 往下走。
+	var root := get_parent()
+	if root == null:
+		return
+	_walk_pause(root, p)
+
+
+func _walk_pause(n: Node, p: bool) -> void:
+	if n is PathLayer:
+		(n as PathLayer).set_videos_paused(p)
+	for c in n.get_children():
+		_walk_pause(c, p)
 
 
 func _game_node(path: String) -> Node:

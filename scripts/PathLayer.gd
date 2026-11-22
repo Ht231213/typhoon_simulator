@@ -61,6 +61,16 @@ var _cur_cmd_sig := -1
 
 # ------------------------- 台风当前位置 -------------------------
 var live_position := Vector2.ZERO
+## 2026-11-22 平滑：世界坐标每个物理 tick 才更新一次（30Hz），放大到 2x~8x 后
+## 每 tick 的屏幕位移会被放大 2~8 倍 → 图标/文字一动不动就跳一下（用户报「抽风」）。
+## 这里保存上一 tick 的位置，在 _process 里按 Engine.get_physics_interpolation_fraction()
+## 做亚 tick 插值，渲染用 _render_position（60fps 平滑），数据仍用 live_position。
+var _prev_live_position := Vector2.ZERO
+var _render_position := Vector2.ZERO
+var _has_render_pos := false
+## 视频图标是 Control：会被 gui/common/snap_controls_to_pixels 吸附到整数像素。
+## 套一个 Node2D 锚点做亚像素移动（视频自身 position 恒为 0），避免放大后按整数格跳动。
+var _icon_anchor: Node2D = null
 var live_intensity := 0.0
 var live_phase := 0                   ## Storm.Phase：0 热带 / 1 变性中 / 2 温带
 ## 当前台风所在海温（℃）与纬度（给程序化渲染/未来配色用）
@@ -121,6 +131,8 @@ var landfall_effects: Array[Dictionary] = []
 
 
 func _ready() -> void:
+	# ESC 全暂停时停住本层（程序化动画/插值/视频都不再前进）
+	process_mode = Node.PROCESS_MODE_PAUSABLE
 	icon_pack = GameSettings.icon_pack
 	_tier_variants_cache = GameSettings.tier_variants
 	_show_tracks_cache = GameSettings.show_tracks
@@ -133,6 +145,14 @@ func _ready() -> void:
 	_icon_video.loop = true
 	_icon_video_prev = _make_video("StormIconVideoPrev")
 	_icon_video_prev.loop = true
+	# 2026-11-22：视频图标挂到 Node2D 锚点下（锚点做亚像素移动，避免 Control 整数吸附）
+	_icon_anchor = Node2D.new()
+	_icon_anchor.name = "StormIconAnchor"
+	add_child(_icon_anchor)
+	for p in [_icon_video, _icon_video_prev]:
+		p.get_parent().remove_child(p)
+		_icon_anchor.add_child(p)
+		p.position = Vector2.ZERO
 	# type=single（单一图标）用：一张 png/jpg，不旋转不变色
 	_single_sprite = Sprite2D.new()
 	_single_sprite.name = "StormIconSingle"
@@ -160,6 +180,27 @@ func _ready() -> void:
 	GameSettings.changed.connect(_on_settings_changed)
 
 
+## ESC 全暂停（get_tree().paused）时：本节点是 PAUSABLE，_process 会停；
+## 但 VideoStreamPlayer 的播放由引擎内部时钟驱动，**不会**随节点暂停而停 → 显式 paused。
+## 2026-11-22 用户报「ESC 暂停了图标动画还在播」就是这里。
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED:
+		_set_videos_paused(true)
+	elif what == NOTIFICATION_UNPAUSED:
+		_set_videos_paused(false)
+
+
+## 对外：ESC 暂停菜单直接调用（不依赖 NOTIFICATION，双保险）
+func set_videos_paused(p: bool) -> void:
+	_set_videos_paused(p)
+
+
+func _set_videos_paused(p: bool) -> void:
+	for v in [_icon_video, _icon_video_prev, _landfall_video, _fx_eri, _fx_note_ts]:
+		if v != null and is_instance_valid(v):
+			v.paused = p
+
+
 func _make_video(node_name: String) -> VideoStreamPlayer:
 	var p := VideoStreamPlayer.new()
 	p.name = node_name
@@ -171,6 +212,13 @@ func _make_video(node_name: String) -> VideoStreamPlayer:
 	p.material = m
 	add_child(p)
 	return p
+
+
+## 把视频图标（Control）的锚点放到世界坐标 pos（锚点做亚像素移动，视频自身 position 恒 0）
+func _place_icon_at(world_pos: Vector2) -> void:
+	if _icon_anchor == null or _icon_video == null:
+		return
+	_icon_anchor.position = world_pos - _icon_video.size * 0.5
 
 
 ## 设置里换了方案 → 停掉旧的、按新方案重建
@@ -226,6 +274,7 @@ func clear_track() -> void:
 func create_storm_view() -> PathLayer:
 	var view := PathLayer.new()
 	view.name = "StormView"
+	view.process_mode = Node.PROCESS_MODE_PAUSABLE
 	get_parent().add_child(view)
 	live_views.append(view)
 	return view
@@ -282,7 +331,12 @@ func set_export_data(tracks: Array) -> void:
 
 
 func set_live_position(world_pos: Vector2, kt: float, phase := 0, sst := -1.0, lat := 999.0, st := false) -> void:
+	# 上一 tick 位置留给 _process 做亚 tick 插值（放大后画面才平滑）
+	_prev_live_position = live_position
 	live_position = world_pos
+	if not _has_render_pos:
+		_render_position = world_pos
+		_has_render_pos = true
 	live_intensity = kt
 	live_phase = phase
 	live_sst = sst
@@ -484,7 +538,7 @@ func _update_icon() -> void:
 			and not _procedural_icon and _icon_video.visible:
 		var d_same := icon_diameter_for(icon_diameter, live_intensity)
 		_icon_video.size = Vector2(d_same, d_same * _icon_ratio)
-		_icon_video.position = live_position - _icon_video.size * 0.5
+		_place_icon_at(live_position)
 		if absf(live_intensity - _tint_kt_cache) > 0.01:
 			_tint_kt_cache = live_intensity
 			_reset_tint_target()
@@ -509,7 +563,6 @@ func _update_icon() -> void:
 		if _icon_video.visible and _icon_video.stream != null:
 			_icon_video_prev.stream = _icon_video.stream
 			_icon_video_prev.size = _icon_video.size
-			_icon_video_prev.position = _icon_video.position
 			_icon_video_prev.visible = true
 			_icon_video_prev.play()
 			_icon_video_prev.stream_position = phase
@@ -524,7 +577,7 @@ func _update_icon() -> void:
 	_icon_ratio = float(_icon_ratio_cache.get(id, 1.0))
 	_icon_video.size = Vector2(d, d * _icon_ratio)
 	# 以台风中心为中心（变高也不偏移）
-	_icon_video.position = live_position - _icon_video.size * 0.5
+	_place_icon_at(live_position)
 	_icon_video.visible = true
 	_reset_tint_target()
 	_update_tier_bright_target()
@@ -551,7 +604,7 @@ func _show_single_icon() -> void:
 				_icon_video.play()
 			var d0 := icon_diameter_for(icon_diameter, live_intensity)
 			_icon_video.size = Vector2(d0, d0)
-			_icon_video.position = live_position - Vector2(d0, d0) * 0.5
+			_place_icon_at(live_position)
 			_icon_video.visible = true
 			_icon_video_id = id
 			_procedural_icon = false
@@ -573,7 +626,7 @@ func _show_single_icon() -> void:
 		var d := icon_diameter_for(icon_diameter, live_intensity)
 		var side := float(tex.get_width())
 		var k := d / side if side > 0.0 else 1.0
-		_single_sprite.position = live_position
+		_single_sprite.position = _render_position
 		_single_sprite.scale = Vector2(k, k)
 		_single_sprite.visible = true
 	_icon_video_id = id
@@ -709,6 +762,16 @@ func _hide_icon() -> void:
 
 func _process(delta: float) -> void:
 	_advance_video_fade(delta)
+	# 亚 tick 插值（2026-11-22）：数据位置每物理 tick（30Hz）才更新，放大 2x~8x 后
+	# 每 tick 的屏幕位移被放大 → 图标/文字「一卡一卡」。这里按物理帧内进度插值到 60fps。
+	var t := Engine.get_physics_interpolation_fraction()
+	_render_position = _prev_live_position.lerp(live_position, t)
+	if _icon_anchor != null and _icon_video != null and _icon_video.visible:
+		_icon_anchor.position = _render_position - _icon_video.size * 0.5
+	if _single_sprite != null and _single_sprite.visible:
+		_single_sprite.position = _render_position
+	if live_visible:
+		queue_redraw()          # 风圈/程序化图标/文字跟着插值位置重绘
 	# 视频尺寸纠正：VideoStream 没有宽高 API，只能等第一帧纹理出来再读。
 	# EX 素材 400×600 → 比例 1.5；其它 400×400 → 1.0（用户 2026-11-08）。
 	if _icon_video != null and _icon_video.visible and _icon_video.stream != null and _icon_video_id != "":
@@ -722,7 +785,7 @@ func _process(delta: float) -> void:
 					var d2 := icon_diameter_for(icon_diameter, live_intensity)
 					_icon_ratio = ratio
 					_icon_video.size = Vector2(d2, d2 * ratio)
-					_icon_video.position = live_position - _icon_video.size * 0.5
+					_place_icon_at(_render_position)
 
 	# 档内颜色平滑（0.25 s，避免跨档时闪一下）
 	if absf(_tier_hue_shown - _tier_hue_target) > 0.05:
@@ -864,8 +927,8 @@ func _draw() -> void:
 			# 先画圆盘，再画风圈 → 风圈在圆盘上面，不会被盖住（用户 2026-11-06）
 			_draw_procedural_icon(c)
 			var ring_r := wind_ring_diameter(live_intensity) * 0.5
-			draw_arc(live_position, ring_r * 0.45, 0.0, TAU, 48, Color(c, 0.5 * _icon_fade), 1.5, true)
-			draw_arc(live_position, ring_r, 0.0, TAU, 72, Color(c, 0.28 * _icon_fade), 1.5, true)
+			draw_arc(_render_position, ring_r * 0.45, 0.0, TAU, 48, Color(c, 0.5 * _icon_fade), 1.5, true)
+			draw_arc(_render_position, ring_r, 0.0, TAU, 72, Color(c, 0.28 * _icon_fade), 1.5, true)
 		elif _procedural_icon or (_icon_video != null and not _icon_video.visible and not _icon_fading):
 			_draw_procedural_icon(c)
 
@@ -876,21 +939,21 @@ func _draw() -> void:
 ##   mode 0 = 方案包查不到该 ID 时的兜底（用 Advanced 那套）
 func _draw_procedural_icon(c: Color) -> void:
 	if _builtin_mode == 1:
-		# 1.1.1 原版：`draw_circle(live_position, 6.0, c)`
-		draw_circle(live_position, 6.0, Color(c, _icon_fade))
+		# 1.1.1 原版：`draw_circle(_render_position, 6.0, c)`
+		draw_circle(_render_position, 6.0, Color(c, _icon_fade))
 		return
 	var d := icon_diameter_for(icon_diameter, live_intensity)
 	# 用户 2026-11-06：Advanced default 的圆盘缩小（0.5→0.41 直径），别盖住最内层风圈
 	var r := d * 0.27
-	draw_circle(live_position, r, Color(c, 0.85 * _icon_fade))
-	draw_arc(live_position, r, 0.0, TAU, 48, Color(1, 1, 1, 0.9 * _icon_fade), 2.0, true)
+	draw_circle(_render_position, r, Color(c, 0.85 * _icon_fade))
+	draw_arc(_render_position, r, 0.0, TAU, 48, Color(1, 1, 1, 0.9 * _icon_fade), 2.0, true)
 	var label := _procedural_label()
 	if label == "":
 		return
 	var font := ThemeDB.fallback_font
 	var fs := maxi(12, int(r * 0.9))
 	var w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_CENTER, -1, fs).x
-	var pos := live_position + Vector2(-w * 0.5, fs * 0.35)
+	var pos := _render_position + Vector2(-w * 0.5, fs * 0.35)
 	draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
 		Color(1, 1, 1, _icon_fade))
 

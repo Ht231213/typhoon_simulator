@@ -34,6 +34,13 @@ var _zoom_index := 0
 var _fit_scale := 1.0
 ## F5 调试格子的显示状态：0=关 / 1=陆地格子 / 2=全部格子（陆地 + 192 格白框）
 var _cell_view_state := 0
+## 投放环节强制 1x（2026-11-22 用户规则④）：进入投放时锁定缩放，退出后恢复
+var _zoom_locked := false
+var _zoom_before_place := -1
+## 跟随插值：镜头目标也用亚 tick 插值，否则放大 8x 时地图每 tick 跳一大格
+var _follow_storm: Storm = null
+var _follow_prev := Vector2.ZERO
+var _follow_cur := Vector2.ZERO
 
 
 func _ready() -> void:
@@ -45,6 +52,10 @@ func _ready() -> void:
 	#    （这就是「ESC 暂停菜单不暂停模拟」的根因）。把该被暂停的两项显式设回 PAUSABLE。
 	sim.process_mode = Node.PROCESS_MODE_PAUSABLE
 	path_editor.process_mode = Node.PROCESS_MODE_PAUSABLE
+	# 2026-11-22 用户报「ESC 暂停图标动画还在播」：PathLayer 之前继承 GameRoot 的 ALWAYS，
+	# 暂停时 _process 仍在跑（程序化动画/插值不断），VideoStreamPlayer 也跟着 ALWAYS 继续播。
+	# 这里显式设成 PAUSABLE → ESC 全暂停时图标停住、动画停住（暂停菜单本身仍是 ALWAYS）。
+	path_layer.process_mode = Node.PROCESS_MODE_PAUSABLE
 
 	# 点地图自动进入投放环节（不用先去侧栏点「添加台风」）
 	path_editor.can_auto_place = _can_auto_place
@@ -85,6 +96,8 @@ func _ready() -> void:
 	# 地图缩放 / 跟随（2026-11-22）：侧栏底部 − / ＋ 两个按钮
 	zoom_out_button.pressed.connect(_on_zoom_step.bind(-1))
 	zoom_in_button.pressed.connect(_on_zoom_step.bind(1))
+	# 投放环节强制 1x（规则④）：进入锁 1x、退出恢复原倍数
+	path_editor.placement_changed.connect(_on_placement_changed)
 	set_process(true)                 # ≥2x 时每帧把镜头对准选中的台风
 
 	map_area.resized.connect(_relayout)
@@ -200,12 +213,26 @@ func _apply_view() -> void:
 	if zoom > 1.0001:
 		var focus := sim.focus_storm()
 		if focus != null:
-			# 把选中台风的中心放到 MapArea 中心；再去夹紧，保证不露出地图外
-			pos = avail * 0.5 - focus.current_world_position() * s
+			# 把**侧栏选中的台风**放到 MapArea 中心（新生成的不抢镜头）；再去夹紧
+			pos = avail * 0.5 - _follow_position(focus) * s
 		pos = _clamp_view(pos, map_size, avail)
 	map_layer.scale = Vector2(s, s)
 	map_layer.position = pos
 	_refresh_zoom_buttons()
+
+
+## 跟随目标的亚 tick 插值：台风世界坐标每物理 tick（30Hz）才变一次，
+## 8x 下直接跟会每 tick 跳 8 倍像素；这里插值到 60fps，镜头才平滑。
+func _follow_position(storm: Storm) -> Vector2:
+	var w := storm.current_world_position()
+	if storm != _follow_storm:
+		_follow_storm = storm
+		_follow_prev = w
+		_follow_cur = w
+	elif w != _follow_cur:
+		_follow_prev = _follow_cur
+		_follow_cur = w
+	return _follow_prev.lerp(_follow_cur, Engine.get_physics_interpolation_fraction())
 
 
 ## 放大时夹紧镜头：地图比可视区大的轴，保证地图边缘不进入 MapArea
@@ -222,6 +249,10 @@ func _clamp_view(pos: Vector2, map_size: Vector2, avail: Vector2) -> Vector2:
 
 
 func _on_zoom_step(dir: int) -> void:
+	if _zoom_locked:
+		return                       # 投放环节锁定 1x（规则④）
+	if dir > 0 and sim.focus_storm() == null:
+		return                       # 没有台风可跟随 → 不能放大（强制 1x）
 	_zoom_index = clampi(_zoom_index + dir, 0, ZOOM_LEVELS.size() - 1)
 	_apply_view()
 	var zoom: float = ZOOM_LEVELS[_zoom_index]
@@ -234,13 +265,44 @@ func _on_zoom_step(dir: int) -> void:
 
 
 func _refresh_zoom_buttons() -> void:
-	zoom_out_button.disabled = _zoom_index <= 0
-	zoom_in_button.disabled = _zoom_index >= ZOOM_LEVELS.size() - 1
+	# 没有台风可跟随时**不能放大**（用户 2026-11-22：没台风就强制 1x，按钮禁用）
+	var can_follow := sim.focus_storm() != null
+	zoom_out_button.disabled = _zoom_locked or _zoom_index <= 0
+	zoom_in_button.disabled = _zoom_locked or not can_follow or _zoom_index >= ZOOM_LEVELS.size() - 1
 
 
-## 放大状态下每帧更新跟随目标（选中台风会移动 / 也会被切换）
+## 规则④（2026-11-22）：进入投放环节强制 1x 并锁定缩放；退出后恢复原倍数
+func _on_placement_changed(in_placement: bool) -> void:
+	_zoom_locked = in_placement
+	if in_placement:
+		_zoom_before_place = _zoom_index if _zoom_index > 0 else -1
+		if _zoom_index > 0:
+			_zoom_index = 0
+			_apply_view()
+		sidebar._on_notice("投放阶段：已锁定 1x（投放结束后恢复原缩放）")
+	else:
+		if _zoom_before_place > 0:
+			_zoom_index = _zoom_before_place
+			_apply_view()
+		_zoom_before_place = -1
+	_refresh_zoom_buttons()
+
+
+## 放大状态下每帧更新跟随目标：
+##   · 跟随目标 = 侧栏选中的台风（focus_storm；新生成台风不会抢镜头）
+##   · 选中台风消散时由 TyphoonSim 自动切到下一场；全部消散 → 自动回 1x（规则③）
 func _process(_delta: float) -> void:
+	# ESC 全暂停时锁定画面：本节点是 ALWAYS，不能让跟随插值在暂停时继续改动镜头
+	if get_tree().paused:
+		return
+	_refresh_zoom_buttons()
+	if _zoom_locked:
+		return
 	if _zoom_index > 0:
+		if sim.focus_storm() == null:
+			# 用户 2026-11-22：没有台风可跟随时强制回 1x（按钮也禁用）
+			_zoom_index = 0
+			sidebar._on_notice("地图缩放：1x（暂无活跃台风）")
 		_apply_view()
 
 
