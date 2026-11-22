@@ -773,8 +773,21 @@ func discard_storm_for_test() -> void:
 
 ## 手动模式：玩家点完路径点后调用
 func deploy_manual_storm(waypoints: PackedVector2Array) -> bool:
-	set_pending_waypoints(waypoints)
+	set_pending_waypoints(_sanitize_waypoints(waypoints))
 	return try_deploy()
+
+
+## 投放前清理「连续重复点」和「A→B→A 回勾」：
+## 预览里可能因双击 / 重复事件留下回勾，台风照走会原地折返（2026-11-22 双保险）。
+static func _sanitize_waypoints(pts: PackedVector2Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for p in pts:
+		if not out.is_empty() and out[out.size() - 1].distance_to(p) < 1.5:
+			continue
+		if out.size() >= 2 and out[out.size() - 2].distance_to(p) < 1.5:
+			continue
+		out.append(p)
+	return out
 
 
 func set_pending_waypoints(waypoints: PackedVector2Array) -> void:

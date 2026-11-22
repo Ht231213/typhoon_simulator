@@ -366,9 +366,30 @@ func set_live_position(world_pos: Vector2, kt: float, phase := 0, sst := -1.0, l
 
 # ------------------------- 手动模式待投放点 -------------------------
 
-func add_waypoint(world_pos: Vector2) -> void:
+## 两次点击的最小间距（世界像素）。小于它视为重复 / 手抖，不新增点。
+const WAYPOINT_MIN_DIST := 1.5
+
+
+## 加一个路径点。返回 false 表示这次点击被忽略（重复点 / A→B→A 回勾）。
+func add_waypoint(world_pos: Vector2) -> bool:
+	# ① 双击 / 手抖：和最后一个点几乎重合 → 不重复加
+	if not pending_waypoints.is_empty():
+		var last: Vector2 = pending_waypoints[pending_waypoints.size() - 1]
+		if last.distance_to(world_pos) < WAYPOINT_MIN_DIST:
+			print("[path] ignore waypoint (dup last) world=(%.1f,%.1f)" % [world_pos.x, world_pos.y])
+			return false
+
+	# ② A→B→A 回勾：新点回到倒数第二个点 → 视为重复事件，忽略。
+	#    否则预览会画出 1→2→1→3，台风也会真的原地折返。
+	if pending_waypoints.size() >= 2:
+		var prev2: Vector2 = pending_waypoints[pending_waypoints.size() - 2]
+		if prev2.distance_to(world_pos) < WAYPOINT_MIN_DIST:
+			print("[path] ignore waypoint (A-B-A) world=(%.1f,%.1f)" % [world_pos.x, world_pos.y])
+			return false
+
 	pending_waypoints.append(world_pos)
 	_request_redraw()
+	return true
 
 
 func undo_waypoint() -> bool:
