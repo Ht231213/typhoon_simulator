@@ -98,6 +98,9 @@ func _ready() -> void:
 	zoom_in_button.pressed.connect(_on_zoom_step.bind(1))
 	# 投放环节强制 1x（规则④）：进入锁 1x、退出恢复原倍数
 	path_editor.placement_changed.connect(_on_placement_changed)
+	# 点击地图但当前不能投放（冷却 / 暂停 / 上限）→ 把原因显示到侧栏，不再静默吞掉
+	path_editor.placement_blocked.connect(
+		func(msg: String) -> void: sidebar._on_notice(msg))
 	set_process(true)                 # ≥2x 时每帧把镜头对准选中的台风
 
 	map_area.resized.connect(_relayout)
@@ -179,10 +182,16 @@ func _can_auto_place() -> bool:
 	if sim == null:
 		return false
 	if sim.season_over:
+		print("[auto-place] 拒绝第一下：风季已结束")
 		return false
 	if sim.paused:
+		print("[auto-place] 拒绝第一下：模拟已暂停")
 		return false
-	return sim.can_deploy_now()
+	var ok := sim.can_deploy_now()
+	if not ok:
+		print("[auto-place] 拒绝第一下：storms=%d/%d cooldown=%.2f 天" % [
+			sim.storms.size(), Game.max_active_storms(), sim.days_until_deploy()])
+	return ok
 
 
 # ============================ 地图缩放 / 跟随（2026-11-22） ============================

@@ -12,6 +12,9 @@ extends Control
 signal waypoints_changed(count: int)
 ## 投放环节的开关状态变化（进入 / 退出）
 signal placement_changed(in_placement: bool)
+## 点击地图想开始投放、但当前状态不允许（冷却 / 暂停 / 已达上限 / 风季结束）。
+## 必须让 UI 说出来，否则玩家会以为第一点已经加进去了（2026-11-22 路径顺序 bug）。
+signal placement_blocked(reason: String)
 
 var map_layer: Node2D = null
 var path_layer: PathLayer = null
@@ -68,15 +71,26 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
-			# 还没进入投放环节 → 先问一下现在能不能投放；能就**自动进入**（用户要求），
-			# 不能（有活跃台风 / 冷却中 / 已暂停）就当作普通点击忽略。
+			# ⚠ 先按**当前视图**换算世界坐标：begin_placement() 可能把 4x 重置成 1x，
+			#   之后再换算会用到新视图，第一点会落到错误的地理位置（整条路径错位）。
+			# ⚠ 不做 double_click 特判（触屏容易误判双击会吞点）：重复点击交给
+			#   PathLayer.add_waypoint 的 1.5px 去重，鼠标/触屏行为一致。
+			var world := world_from_local(mb.position)
+			print("[path] click local=(%.0f,%.0f) world=(%.1f,%.1f) in_placement=%s" % [
+				mb.position.x, mb.position.y, world.x, world.y, str(in_placement)])
+
 			if not in_placement:
 				if not (can_auto_place.is_valid() and bool(can_auto_place.call())):
+					placement_blocked.emit(
+						"现在不能投放（冷却 / 暂停 / 已达上限）；这一下没有加点，请等状态允许后重新点第一个点")
+					accept_event()
 					return
 				begin_placement()
-			# 局部像素 → 世界坐标换算，避免缩放导致的偏差
-			path_layer.add_waypoint(world_from_local(mb.position))
-			waypoints_changed.emit(path_layer.waypoint_count())
+
+			if path_layer.add_waypoint(world):
+				print("[path] add waypoint #%d world=(%.1f,%.1f)" % [
+					path_layer.waypoint_count(), world.x, world.y])
+				waypoints_changed.emit(path_layer.waypoint_count())
 			accept_event()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			if not in_placement:
