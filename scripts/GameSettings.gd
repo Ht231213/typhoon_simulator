@@ -127,6 +127,9 @@ var pause_timeline := false
 ## 是否在游戏里显示台风路径折线（当前 + 历史）。1.3 ④ 新增，默认开。
 ## 只影响画面显示；**导出图片始终包含全部路径**（导出和显示是两回事，用户 2026-11-22 定）。
 var show_tracks := true
+## 禁用圆滑路径线（2026-11-22 性能选项）：路径段数多时改画原始折线，减少绘制顶点。
+## 默认 false = 保留圆滑曲线。
+var disable_smooth_track := false
 ## 当前选中的方案包名（= `assets/icons/<名字>.zip` 的文件名，不含扩展名）。
 ## "" = 不用方案包（全部程序化渲染）。
 var icon_pack := DEFAULT_PACK
@@ -157,6 +160,14 @@ func set_pause_timeline(enabled: bool) -> void:
 
 
 ## 「显示台风路径」开关（1.3 ④）。只影响画面，不影响导出。
+func set_disable_smooth_track(enabled: bool) -> void:
+	if disable_smooth_track == enabled:
+		return
+	disable_smooth_track = enabled
+	_save()
+	changed.emit()
+
+
 func set_show_tracks(enabled: bool) -> void:
 	if enabled == show_tracks:
 		return
@@ -390,6 +401,7 @@ func _save() -> void:
 	cfg.set_value("video", "window_size_index", window_size_index)
 	cfg.set_value("video", "icon_pack", icon_pack)
 	cfg.set_value("video", "tier_variants", tier_variants)
+	cfg.set_value("video", "disable_smooth_track", disable_smooth_track)
 	# 迁移标记（用户 2026-11-10）：写过一次之后不再强制关「等级扩展图标」
 	cfg.set_value("video", "tier_variants_migrated_v120", true)
 	cfg.set_value("sim", "pause_timeline", pause_timeline)
@@ -441,6 +453,7 @@ func _load() -> void:
 	var packs := IconPacksLoader.pack_names()
 	icon_pack = saved_pack if (is_builtin_pack(saved_pack) or packs.has(saved_pack)) else DEFAULT_PACK
 	tier_variants = bool(cfg.get_value("video", "tier_variants", tier_variants))
+	disable_smooth_track = bool(cfg.get_value("video", "disable_smooth_track", disable_smooth_track))
 	# 用户 2026-11-10：等级扩展图标**默认关闭**（旧默认是 true）。
 	# 老 settings.cfg 里可能存着 true → 做一次性迁移：没有迁移标记就强制关；
 	# 之后玩家自己勾开的会正常保存（_save 会写标记），不会被反复关掉。
