@@ -729,7 +729,13 @@ func _draw() -> void:
 				draw_rect(lr, Color(1.0, 0.55, 0.1, 0.14))
 				draw_rect(lr, Color(1.0, 0.7, 0.2, 0.85), false, 1.5)
 
-	# F2 键关闭时整层不画，只留 WPAC.png 底图
+	# ③ 全部 192 格的白色边框（F5 第 2 态；2026-11-22 合并原 G 键）。
+	#   ⚠ 独立于海温层：**不需要**打开 F2 也能画（只画格子线，不画海温色块）。
+	if show_grid_lines:
+		for i in Const.CELL_COUNT:
+			draw_rect(Const.cell_rect_world(i + 1), Color(1.0, 1.0, 1.0, 0.28), false, 1.0)
+
+	# ④ 海温 / 气压色块：F2 键关闭时整层不画，只留 WPAC.png 底图
 	if not show_field:
 		return
 
@@ -751,6 +757,3 @@ func _draw() -> void:
 			#   所以这里必须一视同仁画出颜色。想认陆地就按 F5（陆地格高亮）。
 			var c := Const.sst_color(sst[i])
 			draw_rect(rect, Color(c.r, c.g, c.b, 0.42))
-
-		if show_grid_lines:
-			draw_rect(rect, Color(1.0, 1.0, 1.0, 0.22), false, 1.0)

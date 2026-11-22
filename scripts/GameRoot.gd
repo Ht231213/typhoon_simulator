@@ -32,8 +32,8 @@ const ZOOM_LEVELS: Array[float] = [1.0, 2.0, 4.0, 8.0]
 var _zoom_index := 0
 ## 「适应窗口」时地图的 scale（窗口尺寸变了要重算）
 var _fit_scale := 1.0
-## G 键调试网格：打开前的海温层状态（再按 G 关闭网格时恢复）
-var _grid_prev_show_field := false
+## F5 调试格子的显示状态：0=关 / 1=陆地格子 / 2=全部格子（陆地 + 192 格白框）
+var _cell_view_state := 0
 
 
 func _ready() -> void:
@@ -99,27 +99,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey) or not event.pressed or event.echo:
 		return
 	match (event as InputEventKey).keycode:
-		KEY_G:
-			# 调试网格（2026-11-22 修好）：底图 WPAC.png 自带经纬网，本键控制的是
-			# **192 个海温格的白色边框**——它只在「海温层（F2）」打开时才画，
-			# 所以按 G 时先临时打开海温层；再按 G 关闭网格并把海温层恢复原状。
-			if not field.show_grid_lines:
-				_grid_prev_show_field = field.show_field
-				field.show_field = true
-				field.show_grid_lines = true
-				sidebar._on_notice("网格线：开（192 格白框，临时打开海温层；再按 G 恢复）")
-			else:
-				field.show_grid_lines = false
-				field.show_field = _grid_prev_show_field
-				sidebar._on_notice("网格线：关（海温层恢复为%s）" % ("开" if field.show_field else "关"))
-			field.queue_redraw()
-			get_viewport().set_input_as_handled()
 		KEY_F2:
 			# 海温查看模式（2026-11-22 由 T 键改为 F2）：**色块 + 鼠标探针，一开全给**。
 			#   色块 = 192 格的海温/气压颜色叠层，一眼看分布
 			#   探针 = 鼠标指哪看哪，显示该格的具体数值和冷水坑/地形等状态
-			# ⚠ 若 G 的调试网格开着，先清掉（它依赖海温层，海温层关了本来就看不到）
-			field.show_grid_lines = false
 			var sst_view_on: bool = not field.show_field
 			field.show_field = sst_view_on
 			if cell_probe != null:
@@ -148,17 +131,22 @@ func _unhandled_input(event: InputEvent) -> void:
 			sidebar._on_notice("掩膜显示：%s（再按 F4 切换）" % field.mask_view_name())
 			get_viewport().set_input_as_handled()
 		KEY_F5:
-			# 调试：高亮「游戏实际判定的陆地格子」——物理真正用的就是这份
-			field.show_land_cells = not field.show_land_cells
+			# 调试格子显示（2026-11-22 合并原 G 键）：**3 态循环**
+			#   ① 陆地格子（橙框）→ ② 全部格子（陆地 + 192 格白框）→ ③ 关
+			_cell_view_state = (_cell_view_state + 1) % 3
+			field.show_land_cells = _cell_view_state >= 1
+			field.show_grid_lines = _cell_view_state == 2
 			field.queue_redraw()
-			if field.show_land_cells:
+			if _cell_view_state == 1:
 				var n := 0
 				for i in Const.CELL_COUNT:
 					if field.land_mask[i] == 1:
 						n += 1
-				sidebar._on_notice("陆地格子（橙框）：%d / %d 格" % [n, Const.CELL_COUNT])
+				sidebar._on_notice("格子：陆地（橙框 %d / %d 格）" % [n, Const.CELL_COUNT])
+			elif _cell_view_state == 2:
+				sidebar._on_notice("格子：全部（陆地 + 海温 %d 格白框）" % Const.CELL_COUNT)
 			else:
-				sidebar._on_notice("陆地格子：关")
+				sidebar._on_notice("格子：关")
 			get_viewport().set_input_as_handled()
 		KEY_F6:
 			# 调试**作弊**面板：只看 config/simulation.cfg 的 [debug] allow_debug_cheats（默认 false）
