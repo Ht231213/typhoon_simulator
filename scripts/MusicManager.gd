@@ -81,6 +81,13 @@ func _play_next_sim_track() -> void:
 	_sim.play()
 
 
+## ESC 全暂停：暂停正在播放的 BGM（stream_paused 只冻结播放位置，恢复后接着放）
+func set_paused(p: bool) -> void:
+	for pl in [_title, _sim]:
+		if pl != null and pl.playing:
+			pl.stream_paused = p
+
+
 func stop_sim() -> void:
 	_sim.stop()
 
