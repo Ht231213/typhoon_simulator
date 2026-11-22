@@ -71,6 +71,8 @@ var _has_render_pos := false
 ## 视频图标是 Control：会被 gui/common/snap_controls_to_pixels 吸附到整数像素。
 ## 套一个 Node2D 锚点做亚像素移动（视频自身 position 恒为 0），避免放大后按整数格跳动。
 var _icon_anchor: Node2D = null
+## 图标绘制层（程序化图标/风圈/等级文字；z=2）
+var _icon_layer: Node2D = null
 var live_intensity := 0.0
 var live_phase := 0                   ## Storm.Phase：0 热带 / 1 变性中 / 2 温带
 ## 当前台风所在海温（℃）与纬度（给程序化渲染/未来配色用）
@@ -148,26 +150,34 @@ func _ready() -> void:
 	# 2026-11-22：视频图标挂到 Node2D 锚点下（锚点做亚像素移动，避免 Control 整数吸附）
 	_icon_anchor = Node2D.new()
 	_icon_anchor.name = "StormIconAnchor"
+	_icon_anchor.z_as_relative = false
+	_icon_anchor.z_index = 2          # 图标层（特效 z=1 之上、ERI z=20 之下）
 	add_child(_icon_anchor)
 	for p in [_icon_video, _icon_video_prev]:
 		p.get_parent().remove_child(p)
 		_icon_anchor.add_child(p)
 		p.position = Vector2.ZERO
+	# 图标绘制层（程序化图标/风圈/等级文字；内置方案用）
+	# 2026-11-22 层级修正：路径线（本层 z=0）→ 登陆特效（z=1）→ 图标（z=2）→ ERI(z=20)
+	_icon_layer = preload("res://scripts/PathIconLayer.gd").new()
+	_icon_layer.name = "IconLayer"
+	_icon_layer.owner_layer = self
+	_icon_layer.z_as_relative = false
+	_icon_layer.z_index = 2
+	add_child(_icon_layer)
 	# type=single（单一图标）用：一张 png/jpg，不旋转不变色
 	_single_sprite = Sprite2D.new()
 	_single_sprite.name = "StormIconSingle"
+	_single_sprite.z_as_relative = false
 	_single_sprite.z_index = 2
 	_single_sprite.visible = false
 	add_child(_single_sprite)
-	# 用户 2026-11-18（**新决定，覆盖 2026-11-06 的"特效放最上面"**）：
-	#   **登陆特效放到台风图标【下面】**；ERI / note_ts 粒子保持最上层不动（用户只要求登陆特效）。
-	# ⚠ z_as_relative=false：用绝对 z，不受父节点/树序影响
-	#   图标：视频 z=1（见 _make_video）、type=single 单图 z=2 → 登陆特效 z=0 就在它们下面。
+	# 2026-11-22 层级修正（用户要求：路径线最下面，登陆特效在路径线上面、图标下面）：
+	#   路径线 = 本层 _draw（z=0）→ 登陆特效 z=1 → 台风图标 z=2 → ERI/note_ts z=20。
+	#   ⚠ 去掉之前的 show_behind_parent：它会把特效画到本层 _draw 之前（即路径线下面）。
 	_landfall_video.z_as_relative = false
-	_landfall_video.z_index = 0
-	# 内置方案（Default / Advanced default）的图标是**本层 _draw 画的**（没有子节点），
-	# 只靠 z 压不下去 → show_behind_parent 让它画在本层 _draw 之前，图标永远盖住登陆特效。
-	_landfall_video.show_behind_parent = true
+	_landfall_video.z_index = 1
+	_landfall_video.show_behind_parent = false
 	# ERI / note_ts 粒子：用户只要求改登陆特效，这两个保持原样（最上层 z=20）
 	for p in [_fx_eri, _fx_note_ts]:
 		p.z_as_relative = false
@@ -228,7 +238,7 @@ func _on_settings_changed() -> void:
 	# 「显示台风路径」开关：只影响重绘，不需要重建图标（1.3 ④）
 	if GameSettings.show_tracks != _show_tracks_cache:
 		_show_tracks_cache = GameSettings.show_tracks
-		queue_redraw()
+		_request_redraw()
 	if GameSettings.icon_pack == icon_pack and not variants_changed:
 		return
 	icon_pack = GameSettings.icon_pack
@@ -238,7 +248,7 @@ func _on_settings_changed() -> void:
 	_procedural_icon = false
 	_icon_fade = 1.0
 	_icon_fading = false
-	queue_redraw()
+	_request_redraw()
 	if live_visible:
 		_update_icon()
 
@@ -264,7 +274,7 @@ func clear_track() -> void:
 		if is_instance_valid(v):
 			v.queue_free()
 	live_views.clear()
-	queue_redraw()
+	_request_redraw()
 
 
 # ------------------------- ⑤A-1 多台风：视图管理 -------------------------
@@ -287,7 +297,7 @@ func absorb_view(view: PathLayer, meta: Dictionary = {}) -> void:
 	archive.add_track(view.points, view.intensities, view.phases, meta)
 	live_views.erase(view)
 	view.queue_free()
-	queue_redraw()
+	_request_redraw()
 
 
 ## 本局有没有任何可导出的路径（历史归档 / 本层当前 / 活跃台风视图）。
@@ -327,7 +337,7 @@ func set_export_data(tracks: Array) -> void:
 	landfall_effects.clear()
 	live_visible = false
 	ignore_show_tracks = true
-	queue_redraw()
+	_request_redraw()
 
 
 func set_live_position(world_pos: Vector2, kt: float, phase := 0, sst := -1.0, lat := 999.0, st := false) -> void:
@@ -351,27 +361,27 @@ func set_live_position(world_pos: Vector2, kt: float, phase := 0, sst := -1.0, l
 		points.append(world_pos)
 		intensities.append(kt)
 		phases.append(phase)
-		queue_redraw()
+		_request_redraw()
 
 
 # ------------------------- 手动模式待投放点 -------------------------
 
 func add_waypoint(world_pos: Vector2) -> void:
 	pending_waypoints.append(world_pos)
-	queue_redraw()
+	_request_redraw()
 
 
 func undo_waypoint() -> bool:
 	if pending_waypoints.is_empty():
 		return false
 	pending_waypoints.remove_at(pending_waypoints.size() - 1)
-	queue_redraw()
+	_request_redraw()
 	return true
 
 
 func clear_waypoints() -> void:
 	pending_waypoints.clear()
-	queue_redraw()
+	_request_redraw()
 
 
 func waypoint_count() -> int:
@@ -520,7 +530,7 @@ func _update_icon() -> void:
 		_icon_fading = false
 		if _single_sprite != null:
 			_single_sprite.visible = false
-		queue_redraw()
+		_request_redraw()
 		return
 
 	# type=single：整局只用一张图（type=single 支持 png/ogv，不旋转不变色）
@@ -552,7 +562,7 @@ func _update_icon() -> void:
 		_procedural_icon = true
 		_icon_fade = 1.0
 		_icon_fading = false
-		queue_redraw()
+		_request_redraw()
 		return
 	_procedural_icon = false
 	if id != _icon_video_id or _icon_video.stream == null:
@@ -584,7 +594,7 @@ func _update_icon() -> void:
 	_apply_video_tint()
 	_apply_video_alpha()
 	_tint_kt_cache = live_intensity
-	queue_redraw()
+	_request_redraw()
 
 
 ## type=single：一张图所有强度通用（找 generic，找不到就用第一条）
@@ -612,13 +622,13 @@ func _show_single_icon() -> void:
 				_single_sprite.visible = false
 			_apply_video_tint()
 			_apply_video_alpha()
-			queue_redraw()
+			_request_redraw()
 			return
 	if tex == null:
 		_procedural_icon = true
 		if _single_sprite != null:
 			_single_sprite.visible = false
-		queue_redraw()
+		_request_redraw()
 		return
 	_procedural_icon = false
 	if _single_sprite != null:
@@ -630,7 +640,7 @@ func _show_single_icon() -> void:
 		_single_sprite.scale = Vector2(k, k)
 		_single_sprite.visible = true
 	_icon_video_id = id
-	queue_redraw()
+	_request_redraw()
 
 
 ## 当前是不是内置方案：1 = Default，2 = Advanced default，0 = 用方案包
@@ -757,7 +767,7 @@ func _hide_icon() -> void:
 	_icon_fade = 0.0
 	_icon_fading = false
 	_procedural_icon = false
-	queue_redraw()
+	_request_redraw()
 
 
 func _process(delta: float) -> void:
@@ -771,7 +781,7 @@ func _process(delta: float) -> void:
 	if _single_sprite != null and _single_sprite.visible:
 		_single_sprite.position = _render_position
 	if live_visible:
-		queue_redraw()          # 风圈/程序化图标/文字跟着插值位置重绘
+		_request_redraw()          # 风圈/程序化图标/文字跟着插值位置重绘
 	# 视频尺寸纠正：VideoStream 没有宽高 API，只能等第一帧纹理出来再读。
 	# EX 素材 400×600 → 比例 1.5；其它 400×400 → 1.0（用户 2026-11-08）。
 	if _icon_video != null and _icon_video.visible and _icon_video.stream != null and _icon_video_id != "":
@@ -813,7 +823,7 @@ func _process(delta: float) -> void:
 	if _icon_fading:
 		_icon_fade = maxf(0.0, _icon_fade - delta / ICON_FADE_SECONDS)
 		_apply_video_alpha()
-		queue_redraw()
+		_request_redraw()
 		if _icon_fade <= 0.0:
 			_hide_icon()
 	# 程序化登陆特效（兜底）计时
@@ -822,7 +832,7 @@ func _process(delta: float) -> void:
 	for fx in landfall_effects:
 		fx["age"] = float(fx["age"]) + delta
 	landfall_effects = landfall_effects.filter(func(fx): return float(fx["age"]) < float(fx["ttl"]))
-	queue_redraw()
+	_request_redraw()
 
 
 # ------------------------- 登陆特效 -------------------------
@@ -840,7 +850,7 @@ func spawn_landfall_effect(world_pos: Vector2, kt: float) -> void:
 		return
 	# 兜底：程序化两圈扩散弧
 	landfall_effects.append({"pos": world_pos, "kt": kt, "age": 0.0, "ttl": 1.4})
-	queue_redraw()
+	_request_redraw()
 
 
 # ------------------------- 粒子 / 瞬间特效 -------------------------
@@ -891,6 +901,13 @@ const EXTRA_GAP := 7.0
 const TRANSITION_COLOR := Color(0.82, 0.88, 1.0, 0.95)
 
 
+## 同时刷新「路径线层」和「图标层」（图标层是独立子节点，不跟着父层重绘）
+func _request_redraw() -> void:
+	queue_redraw()
+	if _icon_layer != null and is_instance_valid(_icon_layer):
+		_icon_layer.queue_redraw()
+
+
 func _draw() -> void:
 	# ① 路径折线：「显示台风路径」关掉时**当前 + 历史一起隐藏**（用户 2026-11-22 定）。
 	#    投放环节的待投放路径点不算「台风路径」，照旧画（不然没法标点）。
@@ -909,44 +926,55 @@ func _draw() -> void:
 			draw_circle(p, POINT_RADIUS + 1.0, POINT_OUTLINE)
 			draw_circle(p, POINT_RADIUS, POINT_COLOR)
 
-	# ③ 程序化登陆特效（视频缺失时）。
-	# ⚠ 用户 2026-11-18：登陆特效要在**台风图标下面** → 必须在画图标之前画。
+	# ③ 登陆特效 / ④ 图标 + 风圈都**不在本层画**：
+	#   2026-11-22 层级修正后，本层只画路径线（z=0）；效果与图标由子节点绘制：
+	#     登陆特效（video z=1）→ 图标层/视频图标（z=2）→ ERI(z=20)。
+	#   程序化图标/风圈见 draw_icon_layer()（由 PathIconLayer 调用）。
+
+
+## 图标层绘制（由树里的 PathIconLayer 在 z=2 调用）：登陆特效(程序化兜底) → 图标 → 风圈
+func draw_icon_layer(ci: CanvasItem) -> void:
+	# 程序化登陆特效（视频缺失时的兜底）：在图标下面、路径线上面（本层 z=2 > 特效层 z=1）
 	for fx in landfall_effects:
 		var t := float(fx["age"]) / float(fx["ttl"])
 		var pos: Vector2 = fx["pos"]
 		var kt := float(fx["kt"])
 		var col := Const.track_color(kt)
-		draw_arc(pos, 12.0 + 70.0 * t, 0.0, TAU, 48, Color(col.r, col.g, col.b, (1.0 - t) * 0.9), 4.0, true)
-		draw_arc(pos, 6.0 + 34.0 * t, 0.0, TAU, 32, Color(1, 1, 1, (1.0 - t) * 0.7), 2.0, true)
+		ci.draw_arc(pos, 12.0 + 70.0 * t, 0.0, TAU, 48,
+			Color(col.r, col.g, col.b, (1.0 - t) * 0.9), 4.0, true)
+		ci.draw_arc(pos, 6.0 + 34.0 * t, 0.0, TAU, 32,
+			Color(1, 1, 1, (1.0 - t) * 0.7), 2.0, true)
 
-	# ④ 风圈 + 程序化兜底图标（在登陆特效**上面**）
-	if live_visible:
-		var c := _track_color_at(live_intensity, live_phase)
-		# 风圈：内置方案（Default / Advanced default）画；方案包（SMCY 等）不画（用户 2026-10-31）
-		if _builtin_mode > 0:
-			# 先画圆盘，再画风圈 → 风圈在圆盘上面，不会被盖住（用户 2026-11-06）
-			_draw_procedural_icon(c)
-			var ring_r := wind_ring_diameter(live_intensity) * 0.5
-			draw_arc(_render_position, ring_r * 0.45, 0.0, TAU, 48, Color(c, 0.5 * _icon_fade), 1.5, true)
-			draw_arc(_render_position, ring_r, 0.0, TAU, 72, Color(c, 0.28 * _icon_fade), 1.5, true)
-		elif _procedural_icon or (_icon_video != null and not _icon_video.visible and not _icon_fading):
-			_draw_procedural_icon(c)
+	# 风圈 + 程序化兜底图标（在登陆特效上面）
+	if not live_visible:
+		return
+	var c := _track_color_at(live_intensity, live_phase)
+	if _builtin_mode > 0:
+		# 先画圆盘，再画风圈 → 风圈在圆盘上面，不会被盖住（用户 2026-11-06）
+		_draw_procedural_icon_on(ci, c)
+		var ring_r := wind_ring_diameter(live_intensity) * 0.5
+		ci.draw_arc(_render_position, ring_r * 0.45, 0.0, TAU, 48,
+			Color(c, 0.5 * _icon_fade), 1.5, true)
+		ci.draw_arc(_render_position, ring_r, 0.0, TAU, 72,
+			Color(c, 0.28 * _icon_fade), 1.5, true)
+	elif _procedural_icon or (_icon_video != null and not _icon_video.visible and not _icon_fading):
+		_draw_procedural_icon_on(ci, c)
 
 
 ## 程序化图标：
 ##   mode 1（Default）= 1.1.1 观感：**12 px 小点**（draw_circle 半径 6），无圆盘无文字
 ##   mode 2（Advanced default）= 彩色大圆盘 + 白环 + 等级文字（连续变色）
 ##   mode 0 = 方案包查不到该 ID 时的兜底（用 Advanced 那套）
-func _draw_procedural_icon(c: Color) -> void:
+func _draw_procedural_icon_on(ci: CanvasItem, c: Color) -> void:
 	if _builtin_mode == 1:
 		# 1.1.1 原版：`draw_circle(_render_position, 6.0, c)`
-		draw_circle(_render_position, 6.0, Color(c, _icon_fade))
+		ci.draw_circle(_render_position, 6.0, Color(c, _icon_fade))
 		return
 	var d := icon_diameter_for(icon_diameter, live_intensity)
 	# 用户 2026-11-06：Advanced default 的圆盘缩小（0.5→0.41 直径），别盖住最内层风圈
 	var r := d * 0.27
-	draw_circle(_render_position, r, Color(c, 0.85 * _icon_fade))
-	draw_arc(_render_position, r, 0.0, TAU, 48, Color(1, 1, 1, 0.9 * _icon_fade), 2.0, true)
+	ci.draw_circle(_render_position, r, Color(c, 0.85 * _icon_fade))
+	ci.draw_arc(_render_position, r, 0.0, TAU, 48, Color(1, 1, 1, 0.9 * _icon_fade), 2.0, true)
 	var label := _procedural_label()
 	if label == "":
 		return
@@ -954,7 +982,7 @@ func _draw_procedural_icon(c: Color) -> void:
 	var fs := maxi(12, int(r * 0.9))
 	var w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_CENTER, -1, fs).x
 	var pos := _render_position + Vector2(-w * 0.5, fs * 0.35)
-	draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
+	ci.draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
 		Color(1, 1, 1, _icon_fade))
 
 
