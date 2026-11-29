@@ -30,6 +30,7 @@ extends PanelContainer
 @onready var date_button: Button = %DateButton
 @onready var clear_points_button: Button = %ClearPointsButton
 @onready var undo_point_button: Button = %UndoPointButton
+@onready var redo_point_button: Button = %RedoPointButton
 @onready var cancel_button: Button = %CancelButton
 ## ⑤A-1 多台风：「选中台风」下拉（只在 >1 场时显示）
 @onready var storm_select_row: HBoxContainer = %StormSelectRow
@@ -53,6 +54,7 @@ func _ready() -> void:
 	date_button.pressed.connect(_on_date_pressed)
 	clear_points_button.pressed.connect(_on_clear_points_pressed)
 	undo_point_button.pressed.connect(_on_undo_point_pressed)
+	redo_point_button.pressed.connect(_on_redo_point_pressed)
 	cancel_button.pressed.connect(_on_cancel_pressed)
 	storm_select.item_selected.connect(_on_storm_selected)
 
@@ -88,7 +90,7 @@ func _style_button_bar() -> void:
 	var disabled := _bar_style(Color(0, 0, 0, 0))
 	var focus := _bar_style(Color(0, 0, 0, 0.04))
 	var buttons := [add_button, pause_button, stop_button, stop_all_button, date_button,
-		undo_point_button, clear_points_button, cancel_button]
+		undo_point_button, redo_point_button, clear_points_button, cancel_button]
 	for b in buttons:
 		if b == null:
 			continue
@@ -178,7 +180,10 @@ func _refresh_button_visibility() -> void:
 		add_button.visible = true
 		add_button.text = "★ 投放台风"
 		add_button.disabled = not has_points      # 没标点就不能投放
-		undo_point_button.visible = has_points
+		undo_point_button.visible = true
+		undo_point_button.disabled = not path_editor.can_undo()
+		redo_point_button.visible = true
+		redo_point_button.disabled = not path_editor.can_redo()
 		clear_points_button.visible = has_points
 		cancel_button.visible = true
 		pause_button.visible = false
@@ -190,6 +195,7 @@ func _refresh_button_visibility() -> void:
 		# 添加台风：仅手动模式（含风季）与未来的电影模式
 		add_button.visible = manual
 		undo_point_button.visible = false
+		redo_point_button.visible = false
 		clear_points_button.visible = false
 		cancel_button.visible = false
 		# 暂停时间轴：所有模式都出现
@@ -295,9 +301,14 @@ func _on_clear_points_pressed() -> void:
 	refresh()
 
 
-## 撤销最后一个路径点
+## 撤销 / 重做路径点（快照栈）
 func _on_undo_point_pressed() -> void:
-	path_editor.undo_waypoint()
+	path_editor.undo()
+	refresh()
+
+
+func _on_redo_point_pressed() -> void:
+	path_editor.redo()
 	refresh()
 
 

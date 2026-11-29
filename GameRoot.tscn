@@ -325,6 +325,15 @@ tooltip_text = "撤销最后一个路径点"
 theme_override_font_sizes/font_size = 14
 text = "撤销路径点"
 
+[node name="RedoPointButton" type="Button" parent="View/ButtonBar/BarMargin/BarRows" unique_id=407683570]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "重做（Ctrl+Y）"
+theme_override_font_sizes/font_size = 14
+text = "重做"
+
 [node name="ClearPointsButton" type="Button" parent="View/ButtonBar/BarMargin/BarRows" unique_id=1887686864]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 44)

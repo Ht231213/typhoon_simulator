@@ -124,9 +124,24 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	# 右键拖动平移（非投放环节 / 放大状态）；投放环节的右键仍交给 PathEditor 撤销
+	# 右键拖动平移（非投放环节 / 放大状态）
 	if _handle_pan_input(event):
 		return
+	# 路径撤销 / 重做：Ctrl+Z / Ctrl+Y（仅手动模式、投放环节、无输入框焦点、日期弹窗未开、非 ESC 暂停）
+	if event is InputEventKey and event.pressed and not event.echo:
+		var key := event as InputEventKey
+		if key.ctrl_pressed and not key.alt_pressed and not key.shift_pressed \
+				and not Game.auto_mode and path_editor.in_placement \
+				and not get_tree().paused and not sidebar.date_dialog.visible \
+				and not _has_text_focus():
+			if key.keycode == KEY_Z:
+				path_editor.undo()
+				get_viewport().set_input_as_handled()
+				return
+			elif key.keycode == KEY_Y:
+				path_editor.redo()
+				get_viewport().set_input_as_handled()
+				return
 	if not (event is InputEventKey) or not event.pressed or event.echo:
 		return
 	match (event as InputEventKey).keycode:
@@ -293,6 +308,11 @@ func _clamp_view(pos: Vector2, map_size: Vector2, avail: Vector2) -> Vector2:
 	else:
 		pos.y = (avail.y - map_size.y) * 0.5
 	return pos
+
+
+func _has_text_focus() -> bool:
+	var f := get_viewport().gui_get_focus_owner()
+	return f != null and (f is LineEdit or f is TextEdit)
 
 
 func _on_zoom_step(dir: int) -> void:
