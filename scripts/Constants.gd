@@ -514,6 +514,77 @@ const EQUATOR_TS_KT := 34.0
 const EQUATOR_MAIN_KT_PER_DAY := 20.0
 ## 轻罚：<TS 在 ≤1°N 的削弱速率（kt/天）。用户目标 5~15 kt/天，取 8。
 const EQUATOR_LOW_KT_PER_DAY := 8.0
+
+# ------------------------- 多台「半自动路径」：藤原扰动 / 回程（2026-11-29）-------------------------
+# 仅 Game.multi_mode 生效；单台模式 drift 恒为 0（严格沿路径）。
+# 干扰参数等研究员给；公式在 TyphoonSim._step_interference() 里接。
+
+## 惯性阻尼时间常数（模拟小时）：干扰给 drift_vel 后，速度按 exp(-dt/τ) 衰减
+const DRAG_TAU_H := 18.0
+## FREE（放弃回程）后的慢阻尼
+const FREE_DRAG_TAU_H := 36.0
+## 回程临界阻尼弹簧角频率（1/小时）：settle ≈ 4/ω ≈ 8 小时
+const RETURN_OMEGA := 0.5
+## 回程速度上限 = 正常路径速度 × 系数
+const RETURN_MAX_SPEED_FACTOR := 2.0
+## 回程超时（模拟小时）→ 放弃、转 FREE
+const RETURN_TIMEOUT_H := 18.0
+## 放弃阈值（世界像素；1 px ≈ 10.3 km → 100 px ≈ 1030 km）
+const ABANDON_PX := 100.0
+## 回程终点吸附阈值（px）与速度阈值（px/h）
+const SNAP_PX := 1.0
+const SNAP_SPEED := 2.0
+## 干扰强度淡入淡出时长（模拟小时）：不要瞬间 on/off
+const INTERFERENCE_SMOOTH_H := 0.75
+## 干扰强度低于此值视为「无干扰」
+const INTERFERENCE_EPS := 0.01
+
+## 强度压制上限（kt/天，研究员占位）：两台风靠近但不合并时互相削弱
+const SUPPRESS_MAX_KT_PER_DAY := 6.0
+## 合并距离系数（占位）：merge_px = max(15, MERGE_FACTOR*(R34_a+R34_b)*0.5)
+const MERGE_FACTOR := 0.35
+## 合并过渡时长（模拟小时）
+const MERGE_HOURS := 2.0
+## 合并三结局参数（2026-11-29 用户要求；以下全部「研究员占位」，等参数到了再调）
+## A 大吞小：R34 比 ≥ 此值 **或** 强度差 ≥ ABSORB_KT_DIFF → 大台风增强
+const MERGE_ABSORB_SIZE_RATIO := 2.0
+const MERGE_ABSORB_KT_DIFF := 40.0
+## 吞并后大台风增量（取大 + 增量，不相加）
+const MERGE_BONUS_KT := 3.0
+## B 势均力敌：R34 比 < EVEN_SIZE_RATIO 且 kt 差 < EVEN_KT_DIFF → 两者都减弱
+const MERGE_EVEN_SIZE_RATIO := 1.5
+const MERGE_EVEN_KT_DIFF := 25.0
+## 势均力敌时两者各自的强度变化（kt；负=减弱）
+const MERGE_WEAKEN_BOTH_KT := -10.0
+## WEAKEN_BOTH 后的结构重组延迟（小时；期间强度恢复受限）
+const MERGE_REORG_DELAY_H := 6.0
+## C 两败俱伤：都很弱（kt < COLLAPSE_KT）且距离极近（< merge 距离 × COLLAPSE_DIST_FACTOR）
+##             且环境差（海温 < COLLAPSE_SST 或切变 > COLLAPSE_SHEAR）→ 两者都消散
+const MERGE_COLLAPSE_KT := 40.0
+const MERGE_COLLAPSE_DIST_FACTOR := 0.5
+const MERGE_COLLAPSE_SST := 26.5
+const MERGE_COLLAPSE_SHEAR := 15.0
+
+## 影响范围按强度（不再依赖真实 R34）：R_outer(kt) = BASE + PER_KT × kt（km）
+## 举例：300 + 4×kt；强台风影响范围更大。研究员给最终公式前的占位。
+const FUJIWHARA_RADIUS_BASE_KM := 300.0
+const FUJIWHARA_RADIUS_PER_KT_KM := 4.0
+## N 体矢量叠加后的上限（防止 6 个台风挤在一起时干扰爆表）
+const MAX_INTERFERENCE_ACCEL := 60.0            # 世界 px / 模拟小时²
+const MAX_INTENSITY_INTERACT_KT_PER_DAY := 15.0 # kt/天（正负都夹）
+## 强度压制简化模型（只保留：强度差 + 距离 + 大小比；环境只作为乘数）
+## 不做「结构」与「移动速度」（缺 RMW 数据且过于复杂）
+const SUPPRESS_KT_WEIGHT := 0.15
+const SUPPRESS_DIST_WEIGHT := 1.0
+const SUPPRESS_ENV_COEF := 1.0
+
+## ===== 研究员待定参数（骨架阶段公式返回 0，先占位）=====
+## 藤原效应半径（km；旧参数，保留兼容）
+const FUJIWHARA_RADIUS_KM := 0.0
+## 最大路径干扰加速度（世界 px / 模拟小时²）
+const FUJIWHARA_MAX_ACCEL := 0.0
+## 距离衰减指数
+const FUJIWHARA_FALLOFF_EXP := 0.0
 ## 随机游走幅度（参考：每 0.1 秒 `change 垂直风切变 by random(5, -5)`）
 const SHEAR_WALK_STEP := 5.0
 ## 随机游走的间隔（秒）

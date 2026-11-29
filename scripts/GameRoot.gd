@@ -233,7 +233,7 @@ func _apply_view() -> void:
 ## 跟随目标的亚 tick 插值：台风世界坐标每物理 tick（30Hz）才变一次，
 ## 8x 下直接跟会每 tick 跳 8 倍像素；这里插值到 60fps，镜头才平滑。
 func _follow_position(storm: Storm) -> Vector2:
-	var w := storm.current_world_position()
+	var w := storm.actual_world_position()
 	if storm != _follow_storm:
 		_follow_storm = storm
 		_follow_prev = w

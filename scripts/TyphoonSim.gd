@@ -126,6 +126,9 @@ func _physics_process(delta: float) -> void:
 		return
 	var sim_delta := SimClock.days_from_seconds(delta)
 
+	# 多台半自动路径：先汇总所有台风对的路径干扰 / 强度影响（骨架阶段公式返回 0）
+	if Game.multi_mode:
+		_step_multi_interactions(sim_delta * 24.0)
 	# ⑤A-1 多台风：逐场推进。本 tick 判散的台风先收集，循环结束再统一收尾
 	#（遍历 storms 时不能直接删元素）
 	var finished: Array[Storm] = []
@@ -143,20 +146,24 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	if storm == null:
 		return
 	var view := _view_of(storm)
-	# ① 推进路径（纯时间插值）。
+	# ① 多台「半自动路径」：先推进 drift 状态机（单台模式为空操作，drift 恒 0）
+	if Game.multi_mode:
+		_step_drift(storm, sim_delta * 24.0)
+	# ①.1 推进路径（纯时间插值）。干扰中 / 回程中**冻结路径时钟**（回到同一段点后再继续）。
 	#    参考在每走完一段之后才 CALL 更新ACE，所以这里也要按段结算。
 	var seg_before := storm.segment
-	storm.advance_track(sim_delta)
-	# ③ 自动模式：路径快用完就向前延伸（用户 2026-11-07）——每场独立判断
-	_extend_auto_track(storm)
-	for _i in range(storm.segment - seg_before):
-		storm.settle_segment()
+	if not (Game.multi_mode and storm.is_path_frozen()):
+		storm.advance_track(sim_delta)
+		# ③ 自动模式：路径快用完就向前延伸（用户 2026-11-07）——每场独立判断
+		_extend_auto_track(storm)
+		for _i in range(storm.segment - seg_before):
+			storm.settle_segment()
 
-	# ② 位置确定了，就能查它落在哪一格、那格的海温是多少
-	var pos := storm.current_world_position()
+	# ② 位置：物理/海温/陆地/显示都用**实际位置**（路径位置 + 藤原偏移）
+	var pos := storm.actual_world_position()
 	var cell := Const.cell_index_from_world(pos)
 	storm.sst_here = minf(Const.SST_READ_CAP, field.sst_at(cell) + SimClock.seasonal_sst_amplitude())
-	storm.latitude = storm.current_lonlat().y
+	storm.latitude = storm.actual_lonlat().y
 	# ③.0 自动模式「移出地图」判定的兜底：只看台风**本体**是否真的出图。
 	#    ⚠ 2026-11-22 修 BUG：以前 _extend_auto_track 把「前瞻路径点越界」直接当成台风出图，
 	#      导致台风在 50~55°N（离北界 70°N 还差 15~20°）就被当 tick 杀掉，
@@ -232,6 +239,139 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 		_on_phase_changed(storm, Storm.Phase.TRANSITIONING)
 	if storm.wind_kt <= 0.5 or auto_end or track_end:
 		finished.append(storm)
+
+
+## ==================== 多台「半自动路径」：藤原 / 强度 / 合并（2026-11-29 v2 惯性模型） ====================
+## 骨架阶段三个交互函数先返回 0/false；研究员参数到了只改这三个函数。
+## 测试钩子：给 overrides 赋 Callable 即可注入假力（探针用）。
+var interference_override: Callable = Callable()   # func(a: Storm, b: Storm) -> Vector2（加速度 px/h²）
+var intensity_override: Callable = Callable()      # func(a: Storm, b: Storm) -> float（kt/天）
+var merge_override: Callable = Callable()          # func(a: Storm, b: Storm, dt_h: float) -> bool
+
+
+## 每 tick 汇总所有台风之间的交互（仅多台模式）：
+## 先清空本 tick 的干扰/强度累加，再遍历所有台风对，分别累加路径加速度与强度影响（kt/天）。
+func _step_multi_interactions(dt_h: float) -> void:
+	if not Game.multi_mode:
+		return
+	for s in storms:
+		s.interference = Vector2.ZERO
+		s.intensity_interact_per_day = 0.0
+	for i in storms.size():
+		for j in range(i + 1, storms.size()):
+			var a: Storm = storms[i]
+			var b: Storm = storms[j]
+			if _step_merge(a, b, dt_h):
+				continue
+			a.interference += _step_fujiwhara(a, b, dt_h)
+			b.interference += _step_fujiwhara(b, a, dt_h)
+			a.intensity_interact_per_day += _step_intensity_interaction(a, b, dt_h)
+			b.intensity_interact_per_day += _step_intensity_interaction(b, a, dt_h)
+	# N 体矢量叠加后 clamp（防 6 台同场挤在一起时数值爆表）
+	for s in storms:
+		if s.interference.length() > Const.MAX_INTERFERENCE_ACCEL:
+			s.interference = s.interference.normalized() * Const.MAX_INTERFERENCE_ACCEL
+		s.intensity_interact_per_day = clampf(s.intensity_interact_per_day,
+			-Const.MAX_INTENSITY_INTERACT_KT_PER_DAY,
+			Const.MAX_INTENSITY_INTERACT_KT_PER_DAY)
+
+
+## 藤原影响半径（km，按强度）：研究员给最终公式前的占位；多台风时 R_outer = f(kt_a)+f(kt_b)
+func fujiwhara_radius_km(kt: float) -> float:
+	return maxf(0.0, Const.FUJIWHARA_RADIUS_BASE_KM + Const.FUJIWHARA_RADIUS_PER_KT_KM * kt)
+
+
+## 研究员公式：a 受到 b 的**路径干扰加速度**（世界 px / 模拟小时²）。骨架返回 0。
+func _step_fujiwhara(a: Storm, b: Storm, dt_h: float) -> Vector2:
+	if interference_override.is_valid():
+		return interference_override.call(a, b)
+	return Vector2.ZERO
+
+
+## 研究员公式：a 受到 b 的**强度影响**（kt/天，负=削弱）。骨架返回 0。
+func _step_intensity_interaction(a: Storm, b: Storm, dt_h: float) -> float:
+	if intensity_override.is_valid():
+		return float(intensity_override.call(a, b))
+	return 0.0
+
+
+## 研究员公式：**合并/吞并**过渡（2h）。骨架返回 false（不合并）。
+func _step_merge(a: Storm, b: Storm, dt_h: float) -> bool:
+	if merge_override.is_valid():
+		return bool(merge_override.call(a, b, dt_h))
+	return false
+
+
+## 每 tick 更新一场台风的 drift 状态机（仅多台模式；单台恒 PATH，drift 恒 0）
+## PATH → DRIFTING（干扰出现，冻结路径时钟）→ RETURNING（弹簧回程到冻结段点）
+##                        ↘ 干扰期间偏移 > ABANDON_PX → FREE（放弃回程，自由漂移）
+func _step_drift(storm: Storm, dt_h: float) -> void:
+	var force := storm.interference
+	var have_force := force.length() > 0.0001
+	var want := 1.0 if have_force else 0.0
+	storm.interference_level = move_toward(storm.interference_level, want,
+		dt_h / Const.INTERFERENCE_SMOOTH_H)
+	var active := storm.interference_level > Const.INTERFERENCE_EPS
+	match storm.drift_mode:
+		Storm.DriftMode.PATH:
+			if active:
+				# 干扰出现：冻结路径时钟，进入漂移
+				storm.drift_mode = Storm.DriftMode.DRIFTING
+				storm.drift_vel = Vector2.ZERO
+				storm.return_elapsed_h = 0.0
+		Storm.DriftMode.DRIFTING:
+			# 惯性：加速度 → 速度，阻尼衰减，再积分位移
+			storm.drift_vel += force * storm.interference_level * dt_h
+			storm.drift_vel *= exp(-dt_h / Const.DRAG_TAU_H)
+			storm.drift_offset += storm.drift_vel * dt_h
+			if not active:
+				if storm.drift_offset.length() > Const.ABANDON_PX:
+					# 离冻结段点太远 → 放弃回程，自由漂移
+					storm.drift_mode = Storm.DriftMode.FREE
+				else:
+					# 干扰消失 → 临界阻尼弹簧回程到冻结段点
+					storm.drift_mode = Storm.DriftMode.RETURNING
+					storm.return_target = storm.path_position()
+					storm.return_elapsed_h = 0.0
+		Storm.DriftMode.RETURNING:
+			if active:
+				# 回程中再次被干扰 → 放弃本次回程，继续漂移
+				storm.drift_mode = Storm.DriftMode.DRIFTING
+				storm.return_elapsed_h = 0.0
+			else:
+				# 临界阻尼弹簧：a = −ω²·d − 2ω·v
+				var omega := Const.RETURN_OMEGA
+				var accel := -storm.drift_offset * (omega * omega) \
+					- storm.drift_vel * (2.0 * omega)
+				storm.drift_vel += accel * dt_h
+				var max_speed := _path_speed_px_per_h(storm) * Const.RETURN_MAX_SPEED_FACTOR
+				if storm.drift_vel.length() > max_speed:
+					storm.drift_vel = storm.drift_vel.normalized() * max_speed
+				storm.drift_offset += storm.drift_vel * dt_h
+				storm.return_elapsed_h += dt_h
+				if storm.drift_offset.length() <= Const.SNAP_PX \
+						and storm.drift_vel.length() <= Const.SNAP_SPEED:
+					storm.drift_offset = Vector2.ZERO
+					storm.drift_vel = Vector2.ZERO
+					storm.drift_mode = Storm.DriftMode.PATH
+				elif storm.return_elapsed_h > Const.RETURN_TIMEOUT_H \
+						or storm.drift_offset.length() > Const.ABANDON_PX * 1.2:
+					storm.drift_mode = Storm.DriftMode.FREE
+		Storm.DriftMode.FREE:
+			# 自由漂移：保留惯性 + 慢阻尼；不再回路径（未来可加环境引导）
+			storm.drift_vel += force * storm.interference_level * dt_h
+			storm.drift_vel *= exp(-dt_h / Const.FREE_DRAG_TAU_H)
+			storm.drift_offset += storm.drift_vel * dt_h
+	storm.interference = Vector2.ZERO
+
+
+## 当前段「正常路径前进速度」（世界 px / 模拟小时）；用于回程速度上限
+func _path_speed_px_per_h(storm: Storm) -> float:
+	if storm.waypoints.size() < 2:
+		return 1.0
+	var i := clampi(storm.segment, 0, storm.waypoints.size() - 2)
+	var seg_len := storm.waypoints[i].distance_to(storm.waypoints[i + 1])
+	return maxf(seg_len / float(Const.HOURS_PER_SEGMENT), 0.01)
 
 
 ## 原「计算风速增量」。返回值单位：节/天。
@@ -362,6 +502,9 @@ func _wind_delta_rate(storm: Storm) -> float:
 	# ⑦ 赤道惩罚（kt/天 → 每 tick）
 	delta += equator_per_day / Const.TICKS_PER_DAY
 
+	# ⑦.1 多台风强度相互影响（kt/天 → 每 tick；骨架阶段为 0，等研究员公式）
+	delta += storm.intensity_interact_per_day / Const.TICKS_PER_DAY
+
 	# ⑧ 变性附加衰减。参考没有这一项（它只靠「类型=-4」走温和公式）；
 	#    这是你决定保留的本工程附加项，原来按「节/天」写，
 	#    现在统一成每 tick 的增量：分母用 Const.TICKS_PER_DAY（随物理帧率自动变）。
@@ -400,7 +543,7 @@ func _wind_delta_rate(storm: Storm) -> float:
 	#    只在上限之上才生效；浅水区低于上限时照常能增强（现实里浅海也常爆发）。
 	#
 	#    ⚠ 用户明确要求**不加移速调制**：不因为走得快就放宽上限。
-	var band: int = field.shelf_band_at_world(storm.current_world_position())
+	var band: int = field.shelf_band_at_world(storm.actual_world_position())
 	if band > 0:
 		var cap: float = Const.shelf_cap_kt(band)
 		if storm.wind_kt > cap:
@@ -413,7 +556,7 @@ func _wind_delta_rate(storm: Storm) -> float:
 	#    放在 B′ 之后：这是物理衰减，不该被软限稀释。
 	if on_land:
 		var tau: float = Const.LAND_DECAY_TAU_PLAIN
-		var pos_now: Vector2 = storm.current_world_position()
+		var pos_now: Vector2 = storm.actual_world_position()
 		if field.is_mountain2500_at_world(pos_now):
 			tau = Const.LAND_DECAY_TAU_MOUNTAIN2500
 		elif storm.mountain:
@@ -912,13 +1055,13 @@ func _check_particle_events(storm: Storm, prev: int, cat: int, st: Dictionary) -
 	# note_ts：增强为 TS 的瞬间（任何 <TS 档 → TS+）。
 	# ⚠ 只放粒子不动音效：声音由 _check_category_sfx 里的 ts 分支统一处理，避免重复播。
 	if prev < Const.CAT_TROPICAL_STORM and cat >= Const.CAT_TROPICAL_STORM:
-		view.play_effect_video("note_ts", storm.current_world_position())
+		view.play_effect_video("note_ts", storm.actual_world_position())
 	# ERI：统计 1 秒内的累计升幅
 	var gain := 0
 	for e in hist:
 		gain += int(e["to"]) - int(e["from"])
 	if gain >= 2 and cat >= Const.CAT_C1:
-		view.play_effect_video("eri", storm.current_world_position())
+		view.play_effect_video("eri", storm.actual_world_position())
 		_play_event_sfx("eri")
 		hist.clear()               # 同一波只放一次
 
@@ -1104,7 +1247,7 @@ func _on_landfall(storm: Storm) -> void:
 	#   内部 category 对 22~30 kt 仍算扰动，用 category 判会漏 → 直接按风速 ≥22 kt 判。
 	if storm.wind_kt >= 22.0:
 		var view := _view_of(storm)
-		view.spawn_landfall_effect(storm.current_world_position(), storm.wind_kt)
+		view.spawn_landfall_effect(storm.actual_world_position(), storm.wind_kt)
 		_play_landfall_sfx(storm)
 	notice.emit("%s 登陆！" % storm.number_text())
 	state_changed.emit()
@@ -1406,6 +1549,17 @@ func status_lines() -> PackedStringArray:
 	out.append("海温：%.1f ℃    风切：%.1f" % [s.sst_here, s.shear_display])
 	out.append("巅峰：%d kt    ACE：%.2f" % [int(roundf(s.peak_wind_kt)), s.ace])
 	out.append("路径：%d / %d 段" % [s.segment, s.waypoints.size() - 1])
+	# 多台「半自动路径」状态（2026-11-29 v2）
+	if s.merge_state != Storm.MergeState.NONE:
+		out.append("状态：合并过渡中")
+	else:
+		match s.drift_mode:
+			Storm.DriftMode.DRIFTING:
+				out.append("偏离：藤原干扰中（偏移 %.1f px）" % s.drift_offset.length())
+			Storm.DriftMode.RETURNING:
+				out.append("偏离：回程中（已 %.1f 小时）" % s.return_elapsed_h)
+			Storm.DriftMode.FREE:
+				out.append("偏离：自由漂移（已脱离路径）")
 	match s.phase:
 		Storm.Phase.TRANSITIONING:
 			out.append("状态：变性中 %.0f%%" % (s.transition_progress() * 100.0))
