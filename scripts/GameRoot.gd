@@ -12,6 +12,7 @@ const GRID_OVERLAY_PATH := "MapLayer/GridOverlay"
 @onready var map_area: PanelContainer = %MapArea
 @onready var map_layer: Node2D = %MapLayer
 @onready var fuji_overlay: Node2D = %FujiwharaOverlay
+@onready var original_path_overlay: Node2D = %OriginalPathOverlay
 @onready var map_sprite: Sprite2D = %MapSprite
 @onready var field: OceanField = %GridOverlay
 @onready var path_layer: PathLayer = %PathLayer
@@ -108,6 +109,7 @@ func _ready() -> void:
 
 	# 地图缩放 / 跟随 / 平移（2026-11-22，2026-11-29 改）
 	fuji_overlay.sim = sim
+	original_path_overlay.sim = sim
 	zoom_out_button.pressed.connect(_on_zoom_step.bind(-1))
 	zoom_in_button.pressed.connect(_on_zoom_step.bind(1))
 	follow_check.set_pressed_no_signal(true)
@@ -130,7 +132,14 @@ func _ready() -> void:
 
 ## 右键拖动平移：必须放在 _input（GUI 之前），否则地图区控件会先把鼠标事件吃掉，
 ## 导致 _unhandled_input 收不到右键（2026-11-29 新包 bug）。
+## 是否有文本输入控件持有焦点（Ctrl+Z/Y 等快捷键要跳过）。
+func _has_text_focus() -> bool:
+	var f := get_viewport().gui_get_focus_owner()
+	return f is LineEdit or f is TextEdit or f is SpinBox or f is OptionButton
+
 func _input(event: InputEvent) -> void:
+	if _handle_wheel_zoom(event):
+		return
 	_handle_pan_input(event)
 
 

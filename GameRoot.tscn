@@ -11,6 +11,7 @@
 [ext_resource type="PackedScene" uid="uid://cwpp53abjjvq7" path="res://PauseLayer.tscn" id="9_pause"]
 
 [ext_resource type="Script" path="res://scripts/FujiwharaOverlay.gd" id="12_fuji"]
+[ext_resource type="Script" path="res://scripts/OriginalPathOverlay.gd" id="13_opath"]
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bar"]
 bg_color = Color(0.96, 0.96, 0.97, 0.94)
 
@@ -66,6 +67,11 @@ texture = ExtResource("2_map")
 [node name="GridOverlay" type="Node2D" parent="View/TopRow/MapArea/MapLayer" unique_id=138385389]
 unique_name_in_owner = true
 script = ExtResource("3_field")
+
+[node name="OriginalPathOverlay" type="Node2D" parent="View/TopRow/MapArea/MapLayer"]
+unique_name_in_owner = true
+z_index = 0
+script = ExtResource("13_opath")
 
 [node name="PathLayer" type="Node2D" parent="View/TopRow/MapArea/MapLayer" unique_id=2143226245]
 unique_name_in_owner = true
