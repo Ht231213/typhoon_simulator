@@ -346,8 +346,12 @@ func _pair_geometry(a: Storm, b: Storm) -> Dictionary:
 	var rf_a := 600.0 + r34a
 	var rf_b := 600.0 + r34b
 	var d_int := clampf(rf_a + rf_b, 1400.0, 1900.0)
-	# 第二阶段（强度）用更近的阈值：默认 0.5×(R_fa+R_fb)，约 700~950 km
-	var d_strength := clampf((rf_a + rf_b) * Const.STRENGTH_RANGE_FACTOR, 700.0, 950.0)
+	# 第二阶段（强度）：约 100px 起步；C2 以下随平均 kt 降低而收缩（极弱≈30px）
+	var avg_kt := (a.wind_kt + b.wind_kt) * 0.5
+	var kt_t := clampf(avg_kt / Const.STRENGTH_RANGE_FULL_KT, 0.0, 1.0)
+	var d_strength_px := lerpf(Const.STRENGTH_RANGE_MIN_PX,
+		Const.STRENGTH_RANGE_MAX_PX, kt_t * kt_t)
+	var d_strength := d_strength_px * Const.WORLD_PX_TO_KM
 	var d_merge := clampf(0.5 * (r34a + r34b), Const.MERGE_KM_MIN, Const.MERGE_KM_MAX)
 	var d_cap := clampf(0.9 * (r34a + r34b), Const.MERGE_CAP_KM_MIN, Const.MERGE_CAP_KM_MAX)
 	var g := clampf(1.0 - d_km / maxf(d_int, 1.0), 0.0, 1.0)
@@ -514,6 +518,11 @@ func _roll_merge_delta(surv: Storm) -> float:
 	var r := _rng.randf()
 	var p_weaken := 0.80
 	var p_neutral := 0.12
+	# 2026-11-29 用户：达到 C2(83kt) 后不再增强，只减弱或不变
+	# （必须在 profile 表之后覆盖，否则会被 80/12/8 等表重新盖掉）
+	if surv.wind_kt >= 83.0:
+		p_weaken = 0.88
+		p_neutral = 0.12
 	match prof:
 		1:
 			p_weaken = 0.40
@@ -521,6 +530,9 @@ func _roll_merge_delta(surv: Storm) -> float:
 		2:
 			p_weaken = 0.65
 			p_neutral = 0.18
+	if surv.wind_kt >= 83.0:
+		p_weaken = 0.88
+		p_neutral = 0.12
 	var delta := 0.0
 	if r < p_weaken:
 		delta = Const.MERGE_WEAKEN_MEDIAN_KT + _rng.randf_range(-5.0, 5.0)

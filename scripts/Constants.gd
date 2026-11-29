@@ -532,8 +532,11 @@ const FUJIWHARA_K := 50.0
 const FUJIWHARA_GAME_SCALE := 2.0
 ## 近距增强：v_rel 在 d_int 内额外乘 (1 + NEAR_BOOST·(1-d/d_int))，近处更陡
 const FUJIWHARA_NEAR_BOOST := 0.8
-## 两阶段阈值：强度压制只在 d < STRENGTH_RANGE_FACTOR × (R_fa+R_fb) 时开始
-const STRENGTH_RANGE_FACTOR := 0.5
+## 两阶段阈值（2026-11-29 用户）：强度影响从约 100px（≈1030km）开始；
+## C2 以下随平均 kt 降低而缩小，极弱约 30px（≈308km）。
+const STRENGTH_RANGE_MAX_PX := 100.0
+const STRENGTH_RANGE_MIN_PX := 30.0
+const STRENGTH_RANGE_FULL_KT := 83.0
 ## 单对每颗的互旋线速度上限（km/h；配合 GAME_SCALE 提到 20）
 const FUJIWHARA_MAX_V_KMH := 20.0
 ## 单对路径加速度上限（px/h²）：a = v_target/τ

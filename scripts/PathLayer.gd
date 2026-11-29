@@ -1277,7 +1277,7 @@ func _track_color_at(kt: float, phase: int) -> Color:
 ##       虚线 = 残余环流（热带且 <15 kt）+ 变性中 + 温带。
 func _is_dashed(phase: int, kt: float) -> bool:
 	if phase == int(Storm.Phase.SUBTROPICAL):
-		return false          # ST：有组织环流 → 实线
+		return true           # ST：2026-11-29 用户要求也改虚线（和变性中/温带一致）
 	if phase != int(Storm.Phase.TROPICAL):
 		return true           # 变性中 / 温带 → 虚线
 	return kt < 15.0          # 热带：<15 kt 残余环流 → 虚线
