@@ -22,6 +22,10 @@ var path_layer: PathLayer = null
 ## 是否处于投放环节。只有为 true 时地图点击才生效。
 var in_placement := false
 
+## 撤销 / 重做栈（快照式：每次改动前保存整条路径点列表）
+var _undo_stack: Array[PackedVector2Array] = []
+var _redo_stack: Array[PackedVector2Array] = []
+
 ## 「点地图自动进入投放环节」的判定回调，由 GameRoot 注入。
 ## 返回 true 表示现在可以投放（没有活跃台风、不在冷却、没暂停…）。
 ## 这样玩家不用先去侧栏点「添加台风」——直接在地图上点第一下就自动开始。
@@ -39,6 +43,8 @@ func begin_placement() -> void:
 	if in_placement:
 		return
 	in_placement = true
+	_undo_stack.clear()
+	_redo_stack.clear()
 	placement_changed.emit(true)
 
 
@@ -46,6 +52,8 @@ func begin_placement() -> void:
 func end_placement(keep_points := false) -> void:
 	if not keep_points and path_layer != null:
 		path_layer.clear_waypoints()
+	_undo_stack.clear()
+	_redo_stack.clear()
 	in_placement = false
 	placement_changed.emit(false)
 	waypoints_changed.emit(waypoint_count())
@@ -78,6 +86,7 @@ func _gui_input(event: InputEvent) -> void:
 			var world := world_from_local(mb.position)
 			print("[path] click local=(%.0f,%.0f) world=(%.1f,%.1f) in_placement=%s" % [
 				mb.position.x, mb.position.y, world.x, world.y, str(in_placement)])
+			var before_add := take_waypoints()
 
 			if not in_placement:
 				if not (can_auto_place.is_valid() and bool(can_auto_place.call())):
@@ -90,36 +99,68 @@ func _gui_input(event: InputEvent) -> void:
 			if path_layer.add_waypoint(world):
 				print("[path] add waypoint #%d world=(%.1f,%.1f)" % [
 					path_layer.waypoint_count(), world.x, world.y])
+				_undo_stack.append(before_add)
+				_redo_stack.clear()          # 新加的点会清空重做栈
 				waypoints_changed.emit(path_layer.waypoint_count())
 			accept_event()
-		elif mb.button_index == MOUSE_BUTTON_RIGHT:
-			if not in_placement:
-				return
-			if path_layer.undo_waypoint():
-				waypoints_changed.emit(path_layer.waypoint_count())
-			accept_event()
+		# 右键不再撤销（2026-11-29 用户要求）：右键留给拖动平移；撤销改 Ctrl+Z
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if not in_placement:
 			return
 		if (event as InputEventKey).keycode == KEY_BACKSPACE:
-			if path_layer.undo_waypoint():
-				waypoints_changed.emit(path_layer.waypoint_count())
+			undo()
 			accept_event()
 
 
 # ============================ 路径点操作 ============================
 
 func clear() -> void:
-	if path_layer != null:
+	if path_layer != null and path_layer.waypoint_count() > 0:
+		_undo_stack.append(take_waypoints())
+		_redo_stack.clear()
 		path_layer.clear_waypoints()
 	waypoints_changed.emit(0)
 
 
-## 撤销最后一个路径点
+## 撤销最后一个路径点（旧入口保留：等价于 undo()）
 func undo_waypoint() -> void:
+	undo()
+
+
+## 撤销：当前快照进重做栈，取回上一个快照
+func undo() -> bool:
+	if _undo_stack.is_empty():
+		return false
+	_redo_stack.append(take_waypoints())
+	var pts: PackedVector2Array = _undo_stack.pop_back()
 	if path_layer != null:
-		path_layer.undo_waypoint()
+		var arr: Array[Vector2] = []
+		arr.assign(pts)
+		path_layer.set_pending_waypoints(arr)
 	waypoints_changed.emit(waypoint_count())
+	return true
+
+
+## 重做：当前快照进撤销栈，取回重做栈顶
+func redo() -> bool:
+	if _redo_stack.is_empty():
+		return false
+	_undo_stack.append(take_waypoints())
+	var pts: PackedVector2Array = _redo_stack.pop_back()
+	if path_layer != null:
+		var arr: Array[Vector2] = []
+		arr.assign(pts)
+		path_layer.set_pending_waypoints(arr)
+	waypoints_changed.emit(waypoint_count())
+	return true
+
+
+func can_undo() -> bool:
+	return not _undo_stack.is_empty()
+
+
+func can_redo() -> bool:
+	return not _redo_stack.is_empty()
 
 
 ## 当前已标记的路径点数量

@@ -418,6 +418,12 @@ func clear_waypoints() -> void:
 	_request_redraw()
 
 
+## 用快照恢复待投放路径点（撤销/重做用；不走去重逻辑，原样恢复）
+func set_pending_waypoints(pts: Array[Vector2]) -> void:
+	pending_waypoints = pts.duplicate()
+	_request_redraw()
+
+
 func waypoint_count() -> int:
 	return pending_waypoints.size()
 
