@@ -322,7 +322,12 @@ func _pair_geometry(a: Storm, b: Storm) -> Dictionary:
 	var d_km := d_px * Const.WORLD_PX_TO_KM
 	var r34a := a.r34_km()
 	var r34b := b.r34_km()
-	var d_int := clampf(1200.0 + r34a + r34b, 1400.0, 1900.0)
+	# 每颗台风的藤原影响半径 R_f(kt) = 600 + R34(kt)；圈相交即 d < R_fa+R_fb
+	var rf_a := 600.0 + r34a
+	var rf_b := 600.0 + r34b
+	var d_int := clampf(rf_a + rf_b, 1400.0, 1900.0)
+	# 第二阶段（强度）用更近的阈值：默认 0.5×(R_fa+R_fb)，约 700~950 km
+	var d_strength := clampf((rf_a + rf_b) * Const.STRENGTH_RANGE_FACTOR, 700.0, 950.0)
 	var d_merge := clampf(0.5 * (r34a + r34b), Const.MERGE_KM_MIN, Const.MERGE_KM_MAX)
 	var d_cap := clampf(0.9 * (r34a + r34b), Const.MERGE_CAP_KM_MIN, Const.MERGE_CAP_KM_MAX)
 	var g := clampf(1.0 - d_km / maxf(d_int, 1.0), 0.0, 1.0)
@@ -332,7 +337,9 @@ func _pair_geometry(a: Storm, b: Storm) -> Dictionary:
 	var wb := clampf((b.wind_kt / 100.0) * (r34b / 250.0), 0.2, 5.0)
 	return {
 		"d_km": d_km, "r34_a": r34a, "r34_b": r34b,
-		"d_int": d_int, "d_merge": d_merge, "d_cap": d_cap,
+		"d_int": d_int, "d_strength": d_strength,
+		"d_merge": d_merge, "d_cap": d_cap,
+		"r_f_a": rf_a, "r_f_b": rf_b,
 		"g": g, "T": T, "w_a": wa, "w_b": wb,
 		"storm_a": a, "storm_b": b,
 	}
@@ -343,8 +350,10 @@ func _step_fujiwhara(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> Vector
 	if interference_override.is_valid():
 		return interference_override.call(a, b)
 	var d_km: float = maxf(float(geo["d_km"]), 1.0)
+	var near_boost := 1.0 + Const.FUJIWHARA_NEAR_BOOST \
+		* clampf(1.0 - d_km / maxf(float(geo["d_int"]), 1.0), 0.0, 1.0)
 	var v_rel := Const.FUJIWHARA_K * Const.FUJIWHARA_GAME_SCALE \
-		* (a.wind_kt + b.wind_kt) / d_km     # km/h（K × 游戏系数）
+		* (a.wind_kt + b.wind_kt) / d_km * near_boost     # km/h（K × 游戏系数 × 近距增强）
 	var self_w: float = float(geo["w_a"]) if a == geo.get("storm_a") else float(geo["w_b"])
 	var other_w: float = float(geo["w_b"]) if a == geo.get("storm_a") else float(geo["w_a"])
 	var v_self := minf(Const.FUJIWHARA_MAX_V_KMH,
@@ -371,8 +380,9 @@ func _step_intensity_interaction(a: Storm, b: Storm, dt_h: float, geo: Dictionar
 	var other_w: float = float(geo["w_b"]) if a == geo.get("storm_a") else float(geo["w_a"])
 	if self_w + other_w <= 0.0:
 		return 0.0
-	var g: float = float(geo["g"])
-	return -Const.SUPPRESS_MAX_KT_PER_DAY * g * g * (2.0 * other_w / (self_w + other_w))
+	var d_sup: float = float(geo.get("d_strength", geo["d_int"]))
+	var g2 := clampf(1.0 - float(geo["d_km"]) / maxf(d_sup, 1.0), 0.0, 1.0)
+	return -Const.SUPPRESS_MAX_KT_PER_DAY * g2 * g2 * (2.0 * other_w / (self_w + other_w))
 
 
 ## 合并/吞并：捕获（d_cap + 距离持续减小 6h）→ 先 roll 甩飞 → 否则 d_merge 内 12h 合并
@@ -1811,16 +1821,17 @@ func status_lines() -> PackedStringArray:
 				continue
 			var geo: Dictionary = _pair_geometry(s, other)
 			var d_km: float = float(geo["d_km"])
-			var d_int: float = float(geo["d_int"])
+			var rf_sum: float = float(geo["r_f_a"]) + float(geo["r_f_b"])
+			var d_str: float = float(geo["d_strength"])
 			if d_km < nearest_d:
 				nearest_d = d_km
-				nearest_range = d_int
-			if d_km <= d_int:
+				nearest_range = rf_sum
+			if d_km <= rf_sum:
 				any = true
-				out.append("藤原：受 %s 影响（距离 %.0f km / 范围 %.0f km）" % [
-					other.number_text(), d_km, d_int])
+				out.append("藤原：受 %s 影响（距离 %.0f km / 影响半径 %.0f+%.0f km / 强度阈值 %.0f km）" % [
+					other.number_text(), d_km, float(geo["r_f_a"]), float(geo["r_f_b"]), d_str])
 		if not any:
-			out.append("藤原：无（最近 %.0f km / 范围 %.0f km）" % [nearest_d, nearest_range])
+			out.append("藤原：无（最近 %.0f km / 影响半径和 %.0f km）" % [nearest_d, nearest_range])
 	out.append("强度：%s" % s.wind_text(wind_unit()))
 	out.append("类别：%s" % s.category_text())
 	out.append("气压：%d hPa" % int(roundf(s.central_pressure)))

@@ -530,6 +530,10 @@ const DRAG_TAU_H := 6.0
 const FUJIWHARA_K := 50.0
 ## 游戏性放大系数（2026-11-29 用户：影响幅度太小；建议 ×2，可回退 1.0）
 const FUJIWHARA_GAME_SCALE := 2.0
+## 近距增强：v_rel 在 d_int 内额外乘 (1 + NEAR_BOOST·(1-d/d_int))，近处更陡
+const FUJIWHARA_NEAR_BOOST := 0.8
+## 两阶段阈值：强度压制只在 d < STRENGTH_RANGE_FACTOR × (R_fa+R_fb) 时开始
+const STRENGTH_RANGE_FACTOR := 0.5
 ## 单对每颗的互旋线速度上限（km/h；配合 GAME_SCALE 提到 20）
 const FUJIWHARA_MAX_V_KMH := 20.0
 ## 单对路径加速度上限（px/h²）：a = v_target/τ
