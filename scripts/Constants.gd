@@ -1215,6 +1215,31 @@ const TRACK_COLORS: Array[Color] = [
 ## 与 TRACK_COLORS 一一对应的风速节点（kt）
 const TRACK_COLOR_KT: Array[float] = [0.0, 22.0, 34.0, 64.0, 83.0, 97.0, 113.0, 137.0, 155.0, 170.0]
 
+## 名称/登陆文字专用色表（图 3，8 档；上半段=字体/亮色，下半段=阴影/边框暗色）
+const NAME_COLORS_TOP: Array[Color] = [
+	Color8(240,240,240), Color8(0,96,255), Color8(0,255,0), Color8(255,255,0),
+	Color8(255,176,0), Color8(255,96,0), Color8(255,0,0), Color8(255,0,255),
+]
+const NAME_COLORS_BOTTOM: Array[Color] = [
+	Color8(0,0,0), Color8(63,72,204), Color8(14,209,69), Color8(172,227,0),
+	Color8(232,220,0), Color8(225,92,0), Color8(223,0,0), Color8(197,0,200),
+]
+const NAME_COLOR_KT: Array[float] = [0.0, 22.0, 34.0, 64.0, 83.0, 97.0, 113.0, 137.0]
+
+static func name_color_top(kt: float) -> Color:
+	var i := 0
+	for k in NAME_COLOR_KT.size():
+		if kt >= NAME_COLOR_KT[k]:
+			i = k
+	return NAME_COLORS_TOP[i]
+
+static func name_color_bottom(kt: float) -> Color:
+	var i := 0
+	for k in NAME_COLOR_KT.size():
+		if kt >= NAME_COLOR_KT[k]:
+			i = k
+	return NAME_COLORS_BOTTOM[i]
+
 
 ## 温带段（phase=2）的线色：照参考工程 `option/RGB-EX.txt` 的表
 ##   风速 60→(100,100,100) 65→(100,100,50) 70→(120,100,50) … 90→(200,100,50)
