@@ -165,20 +165,36 @@ func _load_sim_config() -> void:
 		"ocean", "shelf_cap_20m", SHELF_CAP_20)
 	SHELF_EXCESS_PULL = _cfg_num_in(base, base_ok, over, over_ok,
 		"ocean", "shelf_excess_pull", SHELF_EXCESS_PULL)
-	# 超顶超增长抑制（[intensity] 段）
+	# 物理/环境参数统一从 [physics] 段读取（2026-11-29；旧 [ocean]/[intensity] 对应项不再加载）
+	SST_EFFECT_BASE = _cfg_num_in(base, base_ok, over, over_ok,
+		"physics", "sst_effect_base", SST_EFFECT_BASE)
+	SST_EFFECT_RAMP_LOW = _cfg_num_in(base, base_ok, over, over_ok,
+		"physics", "sst_effect_ramp_low", SST_EFFECT_RAMP_LOW)
+	SST_EFFECT_RAMP_HIGH = _cfg_num_in(base, base_ok, over, over_ok,
+		"physics", "sst_effect_ramp_high", SST_EFFECT_RAMP_HIGH)
+	SST_EFFECT_FACTOR_LOW = _cfg_num_in(base, base_ok, over, over_ok,
+		"physics", "sst_effect_factor_low", SST_EFFECT_FACTOR_LOW)
+	SST_EFFECT_FACTOR_HIGH = _cfg_num_in(base, base_ok, over, over_ok,
+		"physics", "sst_effect_factor_high", SST_EFFECT_FACTOR_HIGH)
+	LAND_DECAY_TAU_PLAIN = _cfg_num_in(base, base_ok, over, over_ok,
+		"physics", "land_decay_tau_plain", LAND_DECAY_TAU_PLAIN)
+	LAND_DECAY_TAU_MOUNTAIN = _cfg_num_in(base, base_ok, over, over_ok,
+		"physics", "land_decay_tau_mountain", LAND_DECAY_TAU_MOUNTAIN)
+	LAND_DECAY_TAU_MOUNTAIN2500 = _cfg_num_in(base, base_ok, over, over_ok,
+		"physics", "land_decay_tau_mountain2500", LAND_DECAY_TAU_MOUNTAIN2500)
 	SUPER_LIMIT_KT = _cfg_num_in(base, base_ok, over, over_ok,
-		"intensity", "super_limit_kt", SUPER_LIMIT_KT)
+		"physics", "super_typhoon_start", SUPER_LIMIT_KT)
 	SUPER_RAMP_KT = _cfg_num_in(base, base_ok, over, over_ok,
-		"intensity", "super_ramp_kt", SUPER_RAMP_KT)
-	# 陆地指数衰减（[ocean] 段）
+		"physics", "super_typhoon_ramp", SUPER_RAMP_KT)
+	EXTRATROPICAL_WEAKENING = _cfg_num_in(base, base_ok, over, over_ok,
+		"physics", "extratropical_weakening", EXTRATROPICAL_WEAKENING)
+	EXTRATROPICAL_WEAKENING_DONE = _cfg_num_in(base, base_ok, over, over_ok,
+		"physics", "extratropical_weakening_done", EXTRATROPICAL_WEAKENING_DONE)
+	SHEAR_WALK_STEP = _cfg_num_in(base, base_ok, over, over_ok,
+		"physics", "shear_walk_step", SHEAR_WALK_STEP)
+	# 陆地背景衰减仍来自 [ocean]（不在 [physics] 的 13 项清单内）
 	LAND_DECAY_BG_KT = _cfg_num_in(base, base_ok, over, over_ok,
 		"ocean", "land_decay_bg_kt", LAND_DECAY_BG_KT)
-	LAND_DECAY_TAU_PLAIN = _cfg_num_in(base, base_ok, over, over_ok,
-		"ocean", "land_decay_tau_plain", LAND_DECAY_TAU_PLAIN)
-	LAND_DECAY_TAU_MOUNTAIN = _cfg_num_in(base, base_ok, over, over_ok,
-		"ocean", "land_decay_tau_mountain", LAND_DECAY_TAU_MOUNTAIN)
-	LAND_DECAY_TAU_MOUNTAIN2500 = _cfg_num_in(base, base_ok, over, over_ok,
-		"ocean", "land_decay_tau_mountain2500", LAND_DECAY_TAU_MOUNTAIN2500)
 
 	# 导出（[export] 段）。只影响导出文件，不影响物理
 	EXPORT_INITIAL_YEAR = int(_cfg_num_in(base, base_ok, over, over_ok,
@@ -427,16 +443,16 @@ static func mpi_for_sst(sst: float) -> float:
 #
 # ⚠ Godot 内置的 `smoothstep` 是**三次 Hermite**（两端导数为 0），不是直线段。
 #   端点值与规格给的 0.3 / 0.8 完全一致，中间比直线更平缓，仍然单调连续。
-const SST_EFFECT_BASE := 26.5          # 参考的基准海温，ΔT = 海温 − 它
-const SST_EFFECT_RAMP_LOW := 26.5      # 平滑门起点：系数 = 0.3
-const SST_EFFECT_RAMP_HIGH := 30.5     # 平滑门终点：系数 = 0.8
-const SST_EFFECT_FACTOR_LOW := 0.3     # 参考中间带（1<ΔT<3.5）的系数
-const SST_EFFECT_FACTOR_HIGH := 0.8    # 参考强支（ΔT>3.5）的系数
+var SST_EFFECT_BASE := 26.5          # 参考的基准海温，ΔT = 海温 − 它
+var SST_EFFECT_RAMP_LOW := 26.5      # 平滑门起点：系数 = 0.3
+var SST_EFFECT_RAMP_HIGH := 30.5     # 平滑门终点：系数 = 0.8
+var SST_EFFECT_FACTOR_LOW := 0.3     # 参考中间带（1<ΔT<3.5）的系数
+var SST_EFFECT_FACTOR_HIGH := 0.8    # 参考强支（ΔT>3.5）的系数
 
 
 ## 原参考的「效应-海温」。返回值在 TyphoonSim._wind_delta_rate 里还要再
 ## `×2 + 0.5` 才进主体公式，别在这里提前乘。
-static func sst_effect(sst: float) -> float:
+func sst_effect(sst: float) -> float:
 	var sst_diff := sst - SST_EFFECT_BASE
 	var t: float = smoothstep(SST_EFFECT_RAMP_LOW, SST_EFFECT_RAMP_HIGH, sst)
 	return sst_diff * (SST_EFFECT_FACTOR_LOW
@@ -621,16 +637,16 @@ static func rmw_km_from_kt(kt: float, lat: float) -> float:
 	var r := 46.4 * exp(-0.0155 * v_ms + 0.0169 * absf(lat))
 	return clampf(r, 10.0, 80.0)
 ## 随机游走幅度（参考：每 0.1 秒 `change 垂直风切变 by random(5, -5)`）
-const SHEAR_WALK_STEP := 5.0
+var SHEAR_WALK_STEP := 5.0
 ## 随机游走的间隔（秒）
 ## 随机游走间隔（秒）。**值由 config/simulation.cfg 决定**，见文件顶部。
 var SHEAR_WALK_INTERVAL := 0.1
 ## 初始风切变范围（参考在开始模拟前 `set 垂直风切变 = random(0, 30)`）
 const SHEAR_INIT_MAX := 30.0
 ## 变性中每天的额外衰减（节/天）。参考里没有这一项，是本工程保留的附加项。
-const EXTRATROPICAL_WEAKENING := 4.5
+var EXTRATROPICAL_WEAKENING := 4.5
 ## 完全变性后每天的额外衰减（节/天），比变性中更快
-const EXTRATROPICAL_WEAKENING_DONE := 5.5
+var EXTRATROPICAL_WEAKENING_DONE := 5.5
 
 ## 地图上的经纬网刻度（只用于显示）
 const GRID_LON_STEP := 10.0
