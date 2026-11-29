@@ -1554,6 +1554,9 @@ func _on_landfall(storm: Storm) -> void:
 	if storm.wind_kt >= 22.0:
 		var view := _view_of(storm)
 		view.spawn_landfall_effect(storm.actual_world_position(), storm.wind_kt)
+		view.spawn_landfall_text(storm.actual_world_position(), storm.wind_kt, storm.peak_wind_kt, storm.central_pressure)
+		if storm.wind_kt >= 170.0:
+			super_landfall.emit()
 		_play_landfall_sfx(storm)
 	notice.emit("%s 登陆！" % storm.number_text())
 	state_changed.emit()
