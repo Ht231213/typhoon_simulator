@@ -139,6 +139,8 @@ var storm_display_name := ""
 var storm_peak_kt := 0.0
 var storm_named := false
 var landfall_texts: Array[Dictionary] = []
+## 名称/登陆文字独立绘制层（z=25）
+var _text_layer: Node2D = null
 
 
 func _ready() -> void:
@@ -173,6 +175,13 @@ func _ready() -> void:
 	_icon_layer.owner_layer = self
 	_icon_layer.z_as_relative = false
 	_icon_layer.z_index = 2
+	# 名称/登陆文字独立层：z=25，跟随地图缩放，但高于图标/ERI
+	_text_layer = preload("res://scripts/OverlayTextLayer.gd").new()
+	_text_layer.name = "OverlayTextLayer"
+	_text_layer.owner_layer = self
+	_text_layer.z_as_relative = false
+	_text_layer.z_index = 25
+	add_child(_text_layer)
 	add_child(_icon_layer)
 	# type=single（单一图标）用：一张 png/jpg，不旋转不变色
 	_single_sprite = Sprite2D.new()
@@ -1035,17 +1044,6 @@ func draw_icon_layer(ci: CanvasItem) -> void:
 		ci.draw_arc(pos, 6.0 + 34.0 * t, 0.0, TAU, 32,
 			Color(1, 1, 1, (1.0 - t) * 0.7), 2.0, true)
 
-	# 名称：图标右侧；边框色=历史峰值下半段（未命名灰色）
-	if GameSettings.show_storm_names and storm_display_name != "":
-		var fnt := ThemeDB.fallback_font
-		var fs := 16
-		var border_col := Color(0.25, 0.25, 0.25) if not storm_named \
-			else Const.name_color_bottom(storm_peak_kt)
-		var np := _render_position + Vector2(30.0, 6.0)
-		ci.draw_string_outline(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
-			-1, fs, 3, border_col)
-		ci.draw_string(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
-			-1, fs, Color(1, 1, 1, 0.95))
 	# 风圈 + 程序化兜底图标（在登陆特效上面）
 	if not live_visible:
 		return
@@ -1060,12 +1058,28 @@ func draw_icon_layer(ci: CanvasItem) -> void:
 			Color(c, 0.28 * _icon_fade), 1.5, true)
 	elif _procedural_icon or (_icon_video != null and not _icon_video.visible and not _icon_fading):
 		_draw_procedural_icon_on(ci, c)
-	# 登陆强度文字最后画，避免被大图标盖住（开关关闭时不画）
+
+
+## 名称/登陆文字层（z=25）：跟随地图缩放，位于图标右上角并部分重叠
+func draw_overlay_text(ci: CanvasItem) -> void:
+	if not live_visible:
+		return
+	var rr := clampf(icon_diameter_for(icon_diameter, live_intensity) * 0.5, 8.0, 28.0)
+	if GameSettings.show_storm_names and storm_display_name != "":
+		var fnt := ThemeDB.fallback_font
+		var fs := 14
+		var border_col := Color(0.25, 0.25, 0.25) if not storm_named \
+			else Const.name_color_bottom(storm_peak_kt)
+		var np := _render_position + Vector2(rr * 0.35, -rr * 0.9)
+		ci.draw_string_outline(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
+			-1, fs, 3, border_col)
+		ci.draw_string(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
+			-1, fs, Color(1, 1, 1, 0.95))
 	for tx in (landfall_texts if GameSettings.show_landfall_info else []):
 		var tt2 := float(tx["age"]) / float(tx["ttl"])
 		var fade2 := clampf(1.0 - tt2, 0.0, 1.0)
 		var fnt3 := ThemeDB.fallback_font
-		var fs3 := 22
+		var fs3 := 20
 		var kt2 := float(tx["kt"])
 		var label3 := "%dkt %s %d mb" % [int(roundf(kt2)),
 			Const.category_short(Const.category_from_wind(kt2)),
