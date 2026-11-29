@@ -132,18 +132,40 @@ func f(group: String, key: String, fallback: float) -> float:
 
 ## 把当前默认值写回 config/simulation.cfg（不重启，物理参数下一局生效）
 func reset_to_defaults() -> bool:
+	# 默认模板不存在时，用当前 cfg 作模板（保住已有 [timing]/[ocean]/... 段）
+	var base := ""
+	if FileAccess.file_exists(DEFAULTS_RES):
+		var bf := FileAccess.open(DEFAULTS_RES, FileAccess.READ)
+		if bf != null:
+			base = bf.get_as_text()
+			bf.close()
+	if base == "":
+		var cf := FileAccess.open(CONFIG_RES, FileAccess.READ)
+		if cf != null:
+			base = cf.get_as_text()
+			cf.close()
+	# 补上新参数分组（模板里已有则跳过）
+	var lines := PackedStringArray([base])
 	var defaults := _defaults()
-	var lines := PackedStringArray()
-	lines.append("; 由游戏内「重置设置文件」生成；物理参数下一局生效")
 	for group in defaults.keys():
+		if base.find("[%s]" % group) >= 0:
+			continue
 		lines.append("")
 		lines.append("[%s]" % group)
 		for key in (defaults[group] as Dictionary).keys():
 			lines.append("%s=%.6f" % [key, float(defaults[group][key])])
+	lines.append("")
+	lines.append("; 物理参数改动下一局生效；窗口/音量/图标方案由 GameSettings 管理，不在本文件")
+	var text := "\n".join(lines) + "\n"
+	var df := FileAccess.open(DEFAULTS_RES, FileAccess.WRITE)
+	if df != null:
+		df.store_string(text)
+		df.close()
 	var f := FileAccess.open(CONFIG_RES, FileAccess.WRITE)
 	if f == null:
 		return false
-	f.store_string("\n".join(lines) + "\n")
+	f.store_string(text)
 	f.close()
-	reload()
+	# 不 reload：当前局继续用旧值，下一局 TyphoonSim._ready() 重新读取
 	return true
+
