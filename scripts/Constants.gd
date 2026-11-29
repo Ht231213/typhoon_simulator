@@ -589,7 +589,17 @@ const MERGE_COLLAPSE_DIST_FACTOR := 0.5
 const MERGE_COLLAPSE_SST := 26.5
 const MERGE_COLLAPSE_SHEAR := 15.0
 ## 合并以强度表达后的概率：多数双方减弱；少数一方增强；两败俱伤
-const MERGE_PROB_ENHANCE := 0.15
+## 幸存者成熟度：剩余增强空间（MPI/峰值 - 当前 kt）
+const MERGE_REMAINING_MATURE_KT := 10.0   # 剩余 <10kt → 成熟/近峰值
+const MERGE_REMAINING_DEVELOP_KT := 15.0  # 剩余 >15kt 且环境好 → 发展期
+const MERGE_ENV_SST_MIN := 26.5
+const MERGE_ENV_SHEAR_MAX := 10.0
+## 合并强度结算幅度（研究员表）：减弱中位 -8（-3~-45）、增强中位 +5（+3~+15）
+const MERGE_WEAKEN_MEDIAN_KT := -8.0
+const MERGE_WEAKEN_MIN_KT := -45.0
+const MERGE_ENHANCE_MEDIAN_KT := 5.0
+const MERGE_ENHANCE_MIN_KT := 3.0
+const MERGE_ENHANCE_MAX_KT := 15.0
 const MERGE_ENHANCE_BONUS_KT := 5.0
 ## D（一方消失）占余下 8%
 

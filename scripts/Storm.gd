@@ -167,6 +167,8 @@ var merge_elapsed_h := 0.0
 ## 过渡期初始强度 / 每小时的强度衰减（合并过渡用）
 var merge_initial_wind := 0.0
 var merge_decay_per_h := 0.0
+## 合并结算时幸存者的最终强度变化（kt；由成熟度概率表 roll 出）
+var merge_final_delta := 0.0
 ## WEAKEN_BOTH 后的「结构重新组织」延迟（小时；>0 时强度恢复受限）
 var merge_recover_h := 0.0
 
