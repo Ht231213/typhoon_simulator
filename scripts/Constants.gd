@@ -588,9 +588,9 @@ const MERGE_COLLAPSE_KT := 40.0        # C 两败俱伤：双方 kt<40 且 d<0.5
 const MERGE_COLLAPSE_DIST_FACTOR := 0.5
 const MERGE_COLLAPSE_SST := 26.5
 const MERGE_COLLAPSE_SHEAR := 15.0
-const MERGE_PROB_ABSORB := 0.55        # 条件不明确时的概率（进入合并判定后）
-const MERGE_PROB_WEAKEN := 0.30
-const MERGE_PROB_COLLAPSE := 0.07
+## 合并以强度表达后的概率：多数双方减弱；少数一方增强；两败俱伤
+const MERGE_PROB_ENHANCE := 0.15
+const MERGE_ENHANCE_BONUS_KT := 5.0
 ## D（一方消失）占余下 8%
 
 ## R34（34kt 风圈四象限平均半径）：峰值 103 kt ≈ 278 km，之后缓降；研究员 §4.2

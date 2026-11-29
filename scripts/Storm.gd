@@ -154,9 +154,11 @@ var intensity_interact_per_day := 0.0
 var r34_scale := 1.0
 ## 合并/吞并状态机（2026-11-29 用户补充：不一定增强，也可能双弱/双崩）
 enum MergeState { NONE, MERGING, CRASHING }
-## 合并结局（研究员三+一结局）：
-##   ABSORB 大吞小 / WEAKEN_BOTH 势均力敌双弱 / COLLAPSE 两败俱伤 / DISAPPEAR_ONE 一方消失
-enum MergeOutcome { NONE, ABSORB, WEAKEN_BOTH, COLLAPSE, DISAPPEAR_ONE, EJECTION }
+## 合并结局（2026-11-29 用户：不再保留「被吞并」状态，只用强度表达）：
+##   WEAKEN_BOTH 多数：双方减弱（大小悬殊时小者快速衰减到 0，走正常消散）
+##   ENHANCE     少数：一方因水汽等获得增强
+##   COLLAPSE    两败俱伤
+enum MergeOutcome { NONE, WEAKEN_BOTH, ENHANCE, COLLAPSE, EJECTION }
 var merge_state: MergeState = MergeState.NONE
 var merge_outcome: MergeOutcome = MergeOutcome.NONE
 var merge_partner: Storm = null
