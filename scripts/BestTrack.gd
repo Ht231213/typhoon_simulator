@@ -191,7 +191,7 @@ func sample(storm) -> void:
 	if str(storm.storm_name) != "":
 		d["name_en"] = str(storm.storm_name)
 
-	var ll: Vector2 = storm.current_lonlat()
+	var ll: Vector2 = storm.actual_lonlat()
 	(d["samples"] as Array).append({
 		# 年份必须**逐点**记：跨年台风按生成年份归档、不拆分，写盘时的 write_year
 		# 只是文件名/头记录的年份，数据行要按采样当时的年份算（IBTrACS 的 ISO_TIME 用得到）

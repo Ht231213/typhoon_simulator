@@ -132,6 +132,38 @@ var segment_progress := 0.0           ## 当前段插值进度 0..1
 var _entered_new_cell := false        ## 内部标志：本 tick 是否跨过格子边界
 var _rng := RandomNumberGenerator.new()
 
+# ------------------------- 多台「半自动路径」：藤原扰动 / 回程（2026-11-29 v2 惯性模型）-------------------------
+## 状态机：PATH（严格沿路径）/ DRIFTING（被干扰漂移）/ RETURNING（弹簧回程）/ FREE（放弃回程，自由漂移）
+## 仅 Game.multi_mode 使用；单台模式恒为 PATH、drift 恒 0。
+enum DriftMode { PATH, DRIFTING, RETURNING, FREE }
+var drift_mode: DriftMode = DriftMode.PATH
+## 实际位置 = 意图路径插值位置（current_world_position） + drift_offset
+var drift_offset := Vector2.ZERO
+## 惯性速度（世界 px / 模拟小时）：干扰给加速度，阻尼衰减
+var drift_vel := Vector2.ZERO
+## 回程目标（冻结段点）与已回程时长
+var return_target := Vector2.ZERO
+var return_elapsed_h := 0.0
+## 本 tick 累加的路径干扰加速度（px/h²，由其它台风叠加）
+var interference := Vector2.ZERO
+## 干扰平滑强度 0..1（0.75h 淡入淡出）
+var interference_level := 0.0
+## 其它台风造成的强度影响（kt/天，负=削弱；由 _step_intensity_interaction 累加）
+var intensity_interact_per_day := 0.0
+## 合并/吞并状态机（2026-11-29 用户补充：不一定增强，也可能双弱/双崩）
+enum MergeState { NONE, MERGING, CRASHING }
+## 合并结局（等研究员参数后由 _step_merge 判定）：
+##   ABSORB      大吞小 → 大台风增强
+##   WEAKEN_BOTH 势均力敌 → 两者都减弱（结构受损，延迟重组）
+##   COLLAPSE    两败俱伤 → 两者都消散
+enum MergeOutcome { NONE, ABSORB, WEAKEN_BOTH, COLLAPSE }
+var merge_state: MergeState = MergeState.NONE
+var merge_outcome: MergeOutcome = MergeOutcome.NONE
+var merge_partner: Storm = null
+var merge_elapsed_h := 0.0
+## WEAKEN_BOTH 后的「结构重新组织」延迟（小时；>0 时强度恢复受限）
+var merge_recover_h := 0.0
+
 # ------------------------- 气象状态 -------------------------
 var wind_kt := Const.INITIAL_WIND_KT
 var central_pressure := 1011.0
@@ -195,6 +227,26 @@ func current_world_position() -> Vector2:
 
 func current_lonlat() -> Vector2:
 	return Const.lonlat_from_uv(Const.uv_from_world(current_world_position()))
+
+
+## 意图路径位置（= current_world_position 的语义别名）
+func path_position() -> Vector2:
+	return current_world_position()
+
+
+## 实际位置：意图路径位置 + 藤原扰动偏移（多台半自动路径；单台 drift 恒 0）
+func actual_world_position() -> Vector2:
+	return current_world_position() + drift_offset
+
+
+## 实际位置对应的经纬度（SST / 陆地 / 显示都用实际位置）
+func actual_lonlat() -> Vector2:
+	return Const.lonlat_from_uv(Const.uv_from_world(actual_world_position()))
+
+
+## 路径时钟是否冻结（干扰中 / 回程中 / 自由漂移）
+func is_path_frozen() -> bool:
+	return drift_mode != DriftMode.PATH
 
 
 func track_done() -> bool:
