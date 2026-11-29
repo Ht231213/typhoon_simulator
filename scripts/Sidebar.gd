@@ -189,7 +189,8 @@ func _refresh_button_visibility() -> void:
 		pause_button.visible = false
 		stop_button.visible = false
 		stop_all_button.visible = false
-		date_button.visible = false
+		# ② 调整日期：非风季常显示（投放环节也显示）
+		date_button.visible = not sim.season_mode
 	else:
 		# ── 普通状态 ──
 		# 添加台风：仅手动模式（含风季）与未来的电影模式
@@ -205,8 +206,8 @@ func _refresh_button_visibility() -> void:
 		stop_button.visible = manual and not sim.season_mode and active_count > 0
 		# 全部停止：多台时才出现（⑤A-1 新增）
 		stop_all_button.visible = manual and not sim.season_mode and active_count > 1
-		# 调整日期：仅手动 + 非风季（风季下算作弊）
-		date_button.visible = manual and not sim.season_mode
+		# ② 调整日期：非风季常显示（手动/自动都显示；风季下算作弊，隐藏）
+		date_button.visible = not sim.season_mode
 
 		# 添加台风按钮：文字 + 可用性（用户 2026-11-22 要求：
 		#   单台模式照 1.2.0 之前 —— 场上有台风就置灰，不是点击后提示）

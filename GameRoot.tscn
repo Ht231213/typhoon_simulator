@@ -307,14 +307,7 @@ tooltip_text = "把当前所有活跃台风都按「停止模拟」处理（不�
 theme_override_font_sizes/font_size = 16
 text = "■ 全部停止"
 
-[node name="DateButton" type="Button" parent="View/ButtonBar/BarMargin/BarRows" unique_id=106179264]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 44)
-layout_mode = 2
-size_flags_vertical = 4
-tooltip_text = "调整游戏内日期。风季模式下禁用（视为作弊）。"
-theme_override_font_sizes/font_size = 16
-text = "调整日期"
+
 
 [node name="UndoPointButton" type="Button" parent="View/ButtonBar/BarMargin/BarRows" unique_id=407683569]
 unique_name_in_owner = true
@@ -361,6 +354,15 @@ theme_override_font_sizes/font_size = 12
 autowrap_mode = 2
 horizontal_alignment = 2
 vertical_alignment = 1
+
+[node name="DateButton" type="Button" parent="View/ButtonBar/BarMargin/BarRows" unique_id=106179264]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "调整游戏内日期。风季模式下禁用（视为作弊）。"
+theme_override_font_sizes/font_size = 16
+text = "调整日期"
 
 [node name="ResultsPanel" parent="." unique_id=194108904 instance=ExtResource("8_results")]
 unique_name_in_owner = true
