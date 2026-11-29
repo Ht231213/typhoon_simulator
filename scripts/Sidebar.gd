@@ -178,7 +178,7 @@ func _refresh_button_visibility() -> void:
 	# ── 投放环节：进入后除「投放台风」「撤销路径点」「清空路径点」「取消」外全部隐藏 ──
 	if placing:
 		add_button.visible = true
-		add_button.text = "★ 投放台风"
+		add_button.text = "★ 投放台风（暂停中）" if sim.paused else "★ 投放台风"
 		add_button.disabled = not has_points      # 没标点就不能投放
 		undo_point_button.visible = true
 		undo_point_button.disabled = not path_editor.can_undo()
@@ -218,7 +218,8 @@ func _refresh_button_visibility() -> void:
 			add_button.text = "冷却中…"
 			add_button.disabled = true
 		elif sim.paused:
-			add_button.disabled = true
+			# ③ 暂停时可继续画路径 / 点投放（进队列，恢复后生效；风季模式不排队）
+			add_button.disabled = sim.season_mode
 			add_button.text = "＋ 添加台风"
 		elif not Game.multi_mode:
 			# 单台模式：同屏只能有 1 场
@@ -263,6 +264,10 @@ func _on_add_pressed() -> void:
 		sim.deploy_auto_storm()
 		refresh()
 		return
+	# ③ 风季模式暂停时不能投放（风季本身有倒计时，不排队）
+	if sim.paused and sim.season_mode:
+		_on_notice("风季模式暂停中不能投放，请先继续模拟")
+		return
 
 	if not path_editor.in_placement:
 		# 兜底：按钮理论上已置灰，但防止其它入口（快捷键/测试脚本）绕过上限
@@ -279,6 +284,12 @@ func _on_add_pressed() -> void:
 	if path_editor.waypoint_count() < 2:
 		_on_notice("至少需要 2 个路径点才能投放")
 		return
+	# ③ 暂停模拟时：不立即投放，入队等待恢复（风季模式不排队）
+	if sim.paused and not sim.season_mode:
+		if sim.queue_deploy(path_editor.take_waypoints()):
+			path_editor.end_placement(false)
+			refresh()
+			return
 	if sim.deploy_manual_storm(path_editor.take_waypoints()):
 		# 退出投放环节并清掉路径点——投放后台风自己会画轨迹，
 		# 待投放的路径点连线要收起来，等下次进入投放环节再显示。
