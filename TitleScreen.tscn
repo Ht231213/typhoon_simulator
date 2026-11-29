@@ -199,13 +199,13 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 22
 
-[node name="AutoCheck" type="CheckBox" parent="SettingsPanel/Margin/Box/Pad/Rows/Columns/Left"]
+[node name="AutoCheck" type="CheckBox" parent="SettingsPanel/Margin/Box/Pad/Rows/Columns/Left" unique_id=2074020433]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 64)
 layout_mode = 2
+tooltip_text = "勾选 = 自动模式：台风沿自动生成的路径移动；不勾 = 手动模式：自己在地图上画路径。"
 theme_override_constants/icon_max_width = 64
 theme_override_font_sizes/font_size = 26
-tooltip_text = "勾选 = 自动模式：台风沿自动生成的路径移动；不勾 = 手动模式：自己在地图上画路径。"
 text = "自动模式"
 
 [node name="SeasonCheck" type="CheckBox" parent="SettingsPanel/Margin/Box/Pad/Rows/Columns/Left" unique_id=1914594703]
@@ -221,7 +221,7 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/margin_top = 8
 
-[node name="RightBox" type="VBoxContainer" parent="SettingsPanel/Margin/Box/Pad/Rows/Columns/Right"]
+[node name="RightBox" type="VBoxContainer" parent="SettingsPanel/Margin/Box/Pad/Rows/Columns/Right" unique_id=1893247384]
 layout_mode = 2
 theme_override_constants/separation = 16
 
@@ -232,14 +232,14 @@ theme_override_font_sizes/font_size = 18
 text = "…"
 autowrap_mode = 2
 
-[node name="CinematicSettingsButton" type="Button" parent="SettingsPanel/Margin/Box/Pad/Rows/Columns/Right/RightBox"]
+[node name="CinematicSettingsButton" type="Button" parent="SettingsPanel/Margin/Box/Pad/Rows/Columns/Right/RightBox" unique_id=2046659741]
 unique_name_in_owner = true
 visible = false
 custom_minimum_size = Vector2(220, 56)
 layout_mode = 2
 size_flags_horizontal = 4
-theme_override_font_sizes/font_size = 24
 tooltip_text = "电影模式专属设置（电影模式开发中）"
+theme_override_font_sizes/font_size = 24
 text = "设置"
 
 [node name="Buttons" type="HBoxContainer" parent="SettingsPanel/Margin/Box/Pad/Rows" unique_id=323294088]
@@ -261,14 +261,13 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 24
 text = "取消"
 
-[node name="HintLabel" type="Label" parent="SettingsPanel/Margin/Box/Pad/Rows"]
+[node name="HintLabel" type="Label" parent="SettingsPanel/Margin/Box/Pad/Rows" unique_id=1630273939]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 0.72, 0.35, 1)
 theme_override_font_sizes/font_size = 18
-text = ""
-autowrap_mode = 2
 horizontal_alignment = 1
+autowrap_mode = 2
 
 [node name="VersionLabel" type="Label" parent="." unique_id=1313657814]
 unique_name_in_owner = true

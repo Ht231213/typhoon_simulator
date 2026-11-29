@@ -15,6 +15,8 @@ extends Node2D
 
 signal state_changed
 signal storm_finished(record: Game.StormRecord)
+## 新台风开始（投放成功）。GameRoot 用来「投放后自动勾选跟随」。
+signal storm_started(storm: Storm)
 signal season_finished
 signal notice(text: String)
 
@@ -1127,6 +1129,7 @@ func _start_storm(waypoints: PackedVector2Array) -> void:
 		_schedule_deploy_cooldown()
 	# 最佳路径：记录这个新诞生的台风（记录关闭时 begin_track 内部会直接返回）
 	best_track.begin_track(storm)
+	storm_started.emit(storm)
 	notice.emit("已生成台风胚胎 %s" % storm.number_text())
 	state_changed.emit()
 

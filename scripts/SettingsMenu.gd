@@ -27,40 +27,10 @@ func _build_video_page() -> void:
 	disable_smooth_check.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	disable_smooth_check.add_theme_font_size_override("font_size", 19)
 	disable_smooth_check.tooltip_text = "路径超过 30 段后如果卡顿，勾选此项改为折线显示（也更快）"
-	# 主菜单主题在深色背景上的原生 checkbox 图标几乎看不见 → 用自绘高对比图标
-	disable_smooth_check.add_theme_icon_override("unchecked", _make_check_icon(false))
-	disable_smooth_check.add_theme_icon_override("checked", _make_check_icon(true))
+	# 全局统一勾选框图标（与主界面「跟随」等一致）
 	disable_smooth_check.add_theme_constant_override("h_separation", 8)
 	disable_smooth_check.toggled.connect(_on_disable_smooth_toggled)
 	video_page.add_child(disable_smooth_check)
-
-
-## 自绘 18×18 的 checkbox 图标（深色主题下原生图标对比度太低）
-func _make_check_icon(on: bool) -> ImageTexture:
-	var s := 18
-	var img := Image.create(s, s, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0, 0, 0, 0))
-	var border := Color(0.78, 0.82, 0.9, 1.0)
-	var fill := Color(0.22, 0.25, 0.32, 1.0)
-	for x in s:
-		for y in s:
-			var edge := (x == 0 or y == 0 or x == s - 1 or y == s - 1)
-			if edge:
-				img.set_pixel(x, y, border)
-			elif (x == 1 or y == 1 or x == s - 2 or y == s - 2):
-				img.set_pixel(x, y, border.darkened(0.25))
-			else:
-				img.set_pixel(x, y, fill)
-	if on:
-		var white := Color(1, 1, 1, 1)
-		# 对勾：两条粗斜线
-		for k in range(3, 9):
-			img.set_pixel(k, 8 + (k - 3) / 2, white)
-			img.set_pixel(k, 9 + (k - 3) / 2, white)
-		for k in range(8, 15):
-			img.set_pixel(k, 12 - (k - 8), white)
-			img.set_pixel(k, 13 - (k - 8), white)
-	return ImageTexture.create_from_image(img)
 
 
 ## 视频页：禁用圆滑路径线 → 立即生效 + 落盘（2026-11-22 性能选项）
