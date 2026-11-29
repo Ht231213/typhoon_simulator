@@ -35,9 +35,6 @@ var _zoom_index := 0
 var _fit_scale := 1.0
 ## F5 调试格子的显示状态：0=关 / 1=陆地格子 / 2=全部格子（陆地 + 192 格白框）
 var _cell_view_state := 0
-## 投放环节强制 1x（2026-11-22 用户规则④）：进入投放时锁定缩放，退出后恢复
-var _zoom_locked := false
-var _zoom_before_place := -1
 ## 跟随插值：镜头目标也用亚 tick 插值，否则放大 8x 时地图每 tick 跳一大格
 var _follow_storm: Storm = null
 var _follow_prev := Vector2.ZERO
@@ -104,12 +101,11 @@ func _ready() -> void:
 	# 地图缩放 / 跟随 / 平移（2026-11-22，2026-11-29 改）
 	zoom_out_button.pressed.connect(_on_zoom_step.bind(-1))
 	zoom_in_button.pressed.connect(_on_zoom_step.bind(1))
-	follow_check.add_theme_icon_override("unchecked", _make_check_icon(false))
-	follow_check.add_theme_icon_override("checked", _make_check_icon(true))
 	follow_check.set_pressed_no_signal(true)
 	follow_check.toggled.connect(_on_follow_toggled)
 	# 投放环节强制 1x（规则④）：进入锁 1x、退出恢复原倍数
 	path_editor.placement_changed.connect(_on_placement_changed)
+	sim.storm_started.connect(_on_storm_started)
 	# 点击地图但当前不能投放（冷却 / 暂停 / 上限）→ 把原因显示到侧栏，不再静默吞掉
 	path_editor.placement_blocked.connect(
 		func(msg: String) -> void: sidebar._on_notice(msg))
@@ -123,10 +119,13 @@ func _ready() -> void:
 		sidebar._on_notice("点「添加台风」进入投放环节，然后在地图上标记路径点")
 
 
+## 右键拖动平移：必须放在 _input（GUI 之前），否则地图区控件会先把鼠标事件吃掉，
+## 导致 _unhandled_input 收不到右键（2026-11-29 新包 bug）。
+func _input(event: InputEvent) -> void:
+	_handle_pan_input(event)
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	# 右键拖动平移（非投放环节 / 放大状态）
-	if _handle_pan_input(event):
-		return
 	# 路径撤销 / 重做：Ctrl+Z / Ctrl+Y（仅手动模式、投放环节、无输入框焦点、日期弹窗未开、非 ESC 暂停）
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key := event as InputEventKey
@@ -316,8 +315,6 @@ func _has_text_focus() -> bool:
 
 
 func _on_zoom_step(dir: int) -> void:
-	if _zoom_locked:
-		return                       # 投放环节锁定 1x
 	var world_center := _view_center_world()
 	var follow_now := _follow_enabled and sim.focus_storm() != null
 	_zoom_index = clampi(_zoom_index + dir, 0, ZOOM_LEVELS.size() - 1)
@@ -338,9 +335,9 @@ func _on_zoom_step(dir: int) -> void:
 
 
 func _refresh_zoom_buttons() -> void:
-	# 没台风也允许放大（只是不能跟随）；只有投放锁定时禁用
-	zoom_out_button.disabled = _zoom_locked or _zoom_index <= 0
-	zoom_in_button.disabled = _zoom_locked or _zoom_index >= ZOOM_LEVELS.size() - 1
+	# 没台风也允许放大；投放环节也允许缩放（2026-11-29 用户改）
+	zoom_out_button.disabled = _zoom_index <= 0
+	zoom_in_button.disabled = _zoom_index >= ZOOM_LEVELS.size() - 1
 
 
 ## 「跟随」勾选框：没台风时禁用（但保持勾选状态，台风回来自动恢复跟随）
@@ -370,27 +367,32 @@ func _on_follow_toggled(pressed: bool) -> void:
 		_manual_valid = _zoom_index > 0
 
 
-## 规则④：进入投放环节强制 1x 并锁定缩放；退出后恢复原倍数
+## 投放环节：**不再强制 1x**，可以正常缩放 / 右键拖动（2026-11-29 用户改）
 func _on_placement_changed(in_placement: bool) -> void:
-	_zoom_locked = in_placement
 	if in_placement:
-		_zoom_before_place = _zoom_index if _zoom_index > 0 else -1
-		if _zoom_index > 0:
-			_zoom_index = 0
-			_apply_view()
-		sidebar._on_notice("投放阶段：已锁定 1x（投放结束后恢复原缩放）")
-	else:
-		if _zoom_before_place > 0:
-			_zoom_index = _zoom_before_place
-			_apply_view()
-		_zoom_before_place = -1
+		sidebar._on_notice("投放阶段：可缩放地图 / 右键拖动，标点后点「投放台风」")
 	_refresh_zoom_buttons()
 	_refresh_follow_checkbox()
 
 
+## 投放成功：自动勾选「跟随」并选中/跟随新台风（1x 时只勾选，放大后才跟镜头）
+func _on_storm_started(storm: Storm) -> void:
+	if storm == null:
+		return
+	sim.select_storm(storm)
+	_follow_enabled = true
+	if follow_check != null:
+		follow_check.set_pressed_no_signal(true)
+	if _zoom_index > 0:
+		_manual_valid = false
+		_apply_view()
+
+
 ## 右键拖动平移：仅「放大 + 非投放环节」生效；拖动即取消「跟随」
 func _handle_pan_input(event: InputEvent) -> bool:
-	if path_editor != null and path_editor.in_placement:
+	if get_tree().paused:
+		return false
+	if sidebar != null and sidebar.date_dialog.visible:
 		return false
 	if _zoom_index <= 0:
 		return false
@@ -425,8 +427,6 @@ func _process(_delta: float) -> void:
 		return
 	_refresh_zoom_buttons()
 	_refresh_follow_checkbox()
-	if _zoom_locked:
-		return
 	if _zoom_index > 0:
 		if _follow_enabled and sim.focus_storm() == null:
 			# 台风没了：保持当前画面，不再强制回 1x（用户可以继续放大/拖动）
@@ -435,34 +435,6 @@ func _process(_delta: float) -> void:
 		_apply_view()
 
 
-## 自绘 18×18 checkbox 图标（深色主题下原生图标对比度太低，和设置页一致）
-func _make_check_icon(on: bool) -> ImageTexture:
-	var s := 18
-	var img := Image.create(s, s, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0, 0, 0, 0))
-	var border := Color(0.78, 0.82, 0.9, 1.0)
-	var fill := Color(0.22, 0.25, 0.32, 1.0)
-	for x in s:
-		for y in s:
-			var edge := (x == 0 or y == 0 or x == s - 1 or y == s - 1)
-			if edge:
-				img.set_pixel(x, y, border)
-			elif (x == 1 or y == 1 or x == s - 2 or y == s - 2):
-				img.set_pixel(x, y, border.darkened(0.25))
-			else:
-				img.set_pixel(x, y, fill)
-	if on:
-		var white := Color(1, 1, 1, 1)
-		for k in range(3, 9):
-			img.set_pixel(k, 8 + (k - 3) / 2, white)
-			img.set_pixel(k, 9 + (k - 3) / 2, white)
-		for k in range(8, 15):
-			img.set_pixel(k, 12 - (k - 8), white)
-			img.set_pixel(k, 13 - (k - 8), white)
-	return ImageTexture.create_from_image(img)
-
-
-# ============================ 风季结束 ============================
 
 func _on_season_finished() -> void:
 	var saved := Game.commit_session_to_save()
