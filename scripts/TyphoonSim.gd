@@ -429,16 +429,23 @@ func _step_merge(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> bool:
 	a.merge_decay_per_h = 0.0
 	b.merge_decay_per_h = 0.0
 	match outcome:
-		Storm.MergeOutcome.ABSORB:
-			victim.merge_decay_per_h = victim.wind_kt / Const.MERGE_HOURS
 		Storm.MergeOutcome.WEAKEN_BOTH:
 			a.merge_decay_per_h = Const.MERGE_WEAKEN_BOTH_KT / Const.MERGE_HOURS
 			b.merge_decay_per_h = a.merge_decay_per_h
+			# 大小悬殊时小者快速衰减到 0（走正常消散），大者只轻微减弱
+			var ratio := maxf(float(geo["r34_a"]), float(geo["r34_b"])) \
+				/ maxf(minf(float(geo["r34_a"]), float(geo["r34_b"])), 1.0)
+			var diff := absf(a.wind_kt - b.wind_kt)
+			if ratio >= Const.MERGE_ABSORB_SIZE_RATIO or diff >= Const.MERGE_ABSORB_KT_DIFF:
+				var small: Storm = a if a.wind_kt <= b.wind_kt else b
+				small.merge_decay_per_h = maxf(small.merge_decay_per_h,
+					small.wind_kt / Const.MERGE_HOURS)
+		Storm.MergeOutcome.ENHANCE:
+			a.merge_decay_per_h = Const.MERGE_WEAKEN_BOTH_KT * 0.4 / Const.MERGE_HOURS
+			b.merge_decay_per_h = a.merge_decay_per_h
 		Storm.MergeOutcome.COLLAPSE:
-			a.merge_decay_per_h = maxf(0.0, a.wind_kt - 10.0) / Const.MERGE_HOURS
-			b.merge_decay_per_h = maxf(0.0, b.wind_kt - 10.0) / Const.MERGE_HOURS
-		Storm.MergeOutcome.DISAPPEAR_ONE:
-			victim.merge_decay_per_h = victim.wind_kt / Const.MERGE_HOURS
+			a.merge_decay_per_h = maxf(0.0, a.wind_kt) / Const.MERGE_HOURS
+			b.merge_decay_per_h = maxf(0.0, b.wind_kt) / Const.MERGE_HOURS
 	return true
 
 
@@ -469,12 +476,9 @@ func _eject_pair(a: Storm, b: Storm, geo: Dictionary, key: String) -> void:
 	state_changed.emit()
 
 
-## 合并结局判定：先按条件（A/B/C），条件不明确时按 55/30/7/8 概率
+## 合并影响判定（2026-11-29 用户：不再有「被吞并」结局，只用强度表达）
+## 默认双方减弱；少数情况（15%）一方因水汽等获得增强；两败俱伤保留。
 func _classify_merge(a: Storm, b: Storm, geo: Dictionary) -> int:
-	var r34a: float = float(geo["r34_a"])
-	var r34b: float = float(geo["r34_b"])
-	var ratio := maxf(r34a, r34b) / maxf(minf(r34a, r34b), 1.0)
-	var diff := absf(a.wind_kt - b.wind_kt)
 	var d_km: float = float(geo["d_km"])
 	var d_merge: float = float(geo["d_merge"])
 	if a.wind_kt < Const.MERGE_COLLAPSE_KT and b.wind_kt < Const.MERGE_COLLAPSE_KT \
@@ -482,19 +486,9 @@ func _classify_merge(a: Storm, b: Storm, geo: Dictionary) -> int:
 			and (a.sst_here < Const.MERGE_COLLAPSE_SST or b.sst_here < Const.MERGE_COLLAPSE_SST \
 				or a.shear > Const.MERGE_COLLAPSE_SHEAR or b.shear > Const.MERGE_COLLAPSE_SHEAR):
 		return Storm.MergeOutcome.COLLAPSE
-	if ratio >= Const.MERGE_ABSORB_SIZE_RATIO or diff >= Const.MERGE_ABSORB_KT_DIFF:
-		return Storm.MergeOutcome.ABSORB
-	if ratio >= Const.MERGE_EVEN_SIZE_MIN and ratio <= Const.MERGE_EVEN_SIZE_MAX \
-			and diff < Const.MERGE_EVEN_KT_DIFF:
-		return Storm.MergeOutcome.WEAKEN_BOTH
-	var r := _rng.randf()
-	if r < Const.MERGE_PROB_ABSORB:
-		return Storm.MergeOutcome.ABSORB
-	elif r < Const.MERGE_PROB_ABSORB + Const.MERGE_PROB_WEAKEN:
-		return Storm.MergeOutcome.WEAKEN_BOTH
-	elif r < Const.MERGE_PROB_ABSORB + Const.MERGE_PROB_WEAKEN + Const.MERGE_PROB_COLLAPSE:
-		return Storm.MergeOutcome.COLLAPSE
-	return Storm.MergeOutcome.DISAPPEAR_ONE
+	if _rng.randf() < Const.MERGE_PROB_ENHANCE:
+		return Storm.MergeOutcome.ENHANCE
+	return Storm.MergeOutcome.WEAKEN_BOTH
 
 
 ## 推进合并过渡（12h）；结束后结算结局。只由「对象 id 较小的一方」处理一次。
@@ -522,26 +516,18 @@ func _step_merge_transitions(dt_h: float, finished: Array[Storm]) -> void:
 		var surv: Storm = s.merge_survivor
 		if surv == null:
 			surv = s
-		var vic: Storm = p if surv == s else s
 		match outcome:
-			Storm.MergeOutcome.ABSORB:
-				var base := maxf(s.merge_initial_wind, p.merge_initial_wind)
-				var bonus := _rng.randf_range(Const.MERGE_BONUS_MIN_KT, Const.MERGE_BONUS_MAX_KT)
-				surv.wind_kt = minf(base + bonus, base + Const.MERGE_BONUS_CAP_KT)
-				surv.r34_scale *= 1.15
-				finished.append(vic)
-			Storm.MergeOutcome.WEAKEN_BOTH:
-				var bonus2 := _rng.randf_range(0.0, 5.0)
-				surv.wind_kt += bonus2
+			Storm.MergeOutcome.ENHANCE:
+				# 少数情况：幸存者得到水汽/环境补偿，小幅增强
+				surv.wind_kt += Const.MERGE_ENHANCE_BONUS_KT
 				surv.r34_scale *= 1.10
 				surv.merge_recover_h = Const.MERGE_REORG_DELAY_H
-				finished.append(vic)
 			Storm.MergeOutcome.COLLAPSE:
-				finished.append(s)
-				if p != s:
-					finished.append(p)
-			Storm.MergeOutcome.DISAPPEAR_ONE:
-				finished.append(vic)
+				# 两败俱伤：都降到 0，随后按正常消散结算
+				s.wind_kt = 0.0
+				p.wind_kt = 0.0
+			_:
+				pass
 		for st in [s, p]:
 			st.merge_state = Storm.MergeState.NONE
 			st.merge_outcome = Storm.MergeOutcome.NONE
@@ -1444,7 +1430,8 @@ func _finish_storm(storm: Storm) -> void:
 		path.absorb_view(view, _track_meta(storm, rec))
 	storm_views.erase(storm)
 	_sfx_state.erase(storm.get_instance_id())
-	_play_event_sfx("disperse")          # 事件音效：消散 / 转温（没素材就静音）
+	# 台风最终消散 / 路径结束这里**不播** disperse；残余环流（kt<15）和变性开始
+	# 由 _check_category_sfx() 负责播放（2026-11-29 用户要求）。
 	storms.erase(storm)
 	if selected_storm == storm:
 		selected_storm = storms[0] if not storms.is_empty() else null
@@ -1843,14 +1830,14 @@ func status_lines() -> PackedStringArray:
 	# 多台「半自动路径」状态（2026-11-29 B 模型 / 研究员参数）
 	if s.merge_state != Storm.MergeState.NONE:
 		match s.merge_outcome:
-			Storm.MergeOutcome.ABSORB:
-				out.append("状态：合并过渡中（大吞小）")
+			Storm.MergeOutcome.ENHANCE:
+				out.append("状态：藤原合并影响中（一方可能增强）")
 			Storm.MergeOutcome.WEAKEN_BOTH:
-				out.append("状态：合并过渡中（势均力敌 · 互相减弱）")
+				out.append("状态：藤原合并影响中（强度减弱）")
 			Storm.MergeOutcome.COLLAPSE:
-				out.append("状态：合并过渡中（两败俱伤）")
+				out.append("状态：藤原合并影响中（两败俱伤）")
 			_:
-				out.append("状态：合并过渡中")
+				out.append("状态：藤原合并影响中")
 	else:
 		var off_km := s.drift_offset.length() * Const.WORLD_PX_TO_KM
 		if s.drift_mode == Storm.DriftMode.DRIFTING:
