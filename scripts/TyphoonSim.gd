@@ -237,7 +237,17 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 		storm.tick_live()
 		view.set_live_position(pos, storm.wind_kt, storm.phase as int, storm.sst_here, storm.latitude, storm.subtype_st)
 		_on_phase_changed(storm, Storm.Phase.TRANSITIONING)
-	if storm.wind_kt <= 0.5 or auto_end or track_end:
+	# FREE（放弃回程、自由漂移）结束条件（2026-11-29 用户定）：
+	#   中心越过地图边界 +AUTO_EXIT_MARGIN（沿用自动模式出图规则）或 kt < 15 → 消散。
+	var free_end := false
+	if Game.multi_mode and storm.drift_mode == Storm.DriftMode.FREE:
+		if storm.wind_kt < 15.0:
+			free_end = true
+		elif pos.x < -AUTO_EXIT_MARGIN or pos.x > Const.MAP_W + AUTO_EXIT_MARGIN \
+				or pos.y < -AUTO_EXIT_MARGIN or pos.y > Const.MAP_H + AUTO_EXIT_MARGIN:
+			storm.out_of_map = true
+			free_end = true
+	if storm.wind_kt <= 0.5 or auto_end or track_end or free_end:
 		finished.append(storm)
 
 
