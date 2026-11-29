@@ -49,6 +49,8 @@ var last_dir_was_fallback := false
 ## 被延后的写盘（跨年台风还没结束时）
 var _pending_flush_year := 0
 var _pending_flush_dir := ""
+## 每场结束立即写时使用的稳定文件（同一年后续台风覆盖同一文件，避免每次新建重复文件）
+var _live_paths: Dictionary = {}
 
 
 ## 按 format_id 取一个 writer 实例（每次新建，writer 无状态）
@@ -107,7 +109,11 @@ func _flush_tracks(export_dir: String, year: int) -> String:
 		return ""
 	year_tracks = usable
 	tracks = remain
-	var path := _pick_file_path(export_dir, year)
+	# 每场结束即时写过同一年的文件 → 年份结算复用它（避免重复新建文件）
+	var path := str(_live_paths.get(year, ""))
+	_live_paths.erase(year)
+	if path == "":
+		path = _pick_file_path(export_dir, year)
 	if _write_file(path, year_tracks, year):
 		last_written_path = path
 		last_dir_was_fallback = false
@@ -139,6 +145,7 @@ func reset() -> void:
 	year_index = 1
 	tracks.clear()
 	_active.clear()
+	_live_paths.clear()
 	last_written_path = ""
 	last_dir_was_fallback = false
 
@@ -234,6 +241,50 @@ func end_track(storm) -> void:
 	# 如果这一年的文件因为「有同年台风还在跑」被延后了，现在看看能不能补写
 	if _pending_flush_year > 0 and not _has_active_born_in(_pending_flush_year):
 		_write_pending_flush()
+
+
+## 用户 2026-11-29：每场台风结束立即写盘（前提：最佳路径记录已开启）。
+## 不把 tracks 从内存移除——后续结束的台风会把同一年文件重写成「包含全部已结束台风」。
+func flush_finished_now(export_dir: String) -> String:
+	if not recording or tracks.is_empty():
+		return ""
+	var by_year: Dictionary = {}
+	for t in tracks:
+		var y := int(t.get("birth_year", year_index))
+		if not by_year.has(y):
+			by_year[y] = []
+		(by_year[y] as Array).append(t)
+	var last := ""
+	for y in by_year.keys():
+		var usable: Array[Dictionary] = []
+		for t in by_year[y]:
+			if not (t["samples"] as Array).is_empty():
+				usable.append(t)
+		if usable.is_empty():
+			continue
+		var year_key := int(y)
+		var path := str(_live_paths.get(year_key, ""))
+		if path == "":
+			path = _pick_file_path(export_dir, year_key)
+		if _write_file(path, usable, year_key):
+			_live_paths[year_key] = path
+			last_written_path = path
+			last_dir_was_fallback = false
+			last = path
+		else:
+			# 配置目录不可写 → 回退默认目录（只能选一次路径）
+			var fallback := default_export_dir()
+			if fallback != export_dir:
+				var p2 := _pick_file_path(fallback, year_key)
+				if _write_file(p2, usable, year_key):
+					_live_paths[year_key] = p2
+					last_written_path = p2
+					last_dir_was_fallback = true
+					last = p2
+					export_notice.emit("导出目录不可写（%s），已改存到 %s" % [export_dir, fallback])
+			else:
+				export_notice.emit("最佳路径写入失败：%s" % export_dir)
+	return last
 
 
 ## 年份切换时调一次：把「生成于这一年」的台风写盘。

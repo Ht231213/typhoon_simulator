@@ -11,6 +11,7 @@ const GRID_OVERLAY_PATH := "MapLayer/GridOverlay"
 
 @onready var map_area: PanelContainer = %MapArea
 @onready var map_layer: Node2D = %MapLayer
+@onready var fuji_overlay: Node2D = %FujiwharaOverlay
 @onready var map_sprite: Sprite2D = %MapSprite
 @onready var field: OceanField = %GridOverlay
 @onready var path_layer: PathLayer = %PathLayer
@@ -99,6 +100,7 @@ func _ready() -> void:
 	results_panel.visible = false
 
 	# 地图缩放 / 跟随 / 平移（2026-11-22，2026-11-29 改）
+	fuji_overlay.sim = sim
 	zoom_out_button.pressed.connect(_on_zoom_step.bind(-1))
 	zoom_in_button.pressed.connect(_on_zoom_step.bind(1))
 	follow_check.set_pressed_no_signal(true)
@@ -201,6 +203,20 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			if debug_panel != null:
 				debug_panel.toggle()
+			get_viewport().set_input_as_handled()
+		KEY_F7:
+			# 藤原效应显示开关（默认关；仅多台模式有意义）
+			if not Game.multi_mode or sim.storms.size() < 2:
+				sim.show_fujiwhara = false
+				sidebar._on_notice("单台模式无藤原效应（F7 关闭显示）" if not Game.multi_mode \
+					else "场上不足 2 场台风，无藤原效应（F7）")
+			else:
+				sim.show_fujiwhara = not sim.show_fujiwhara
+				sidebar._on_notice("藤原显示：%s（F7 %s）" % [
+					"开" if sim.show_fujiwhara else "关",
+					"关闭" if sim.show_fujiwhara else "开启"])
+			sim.state_changed.emit()
+			fuji_overlay.queue_redraw()
 			get_viewport().set_input_as_handled()
 
 

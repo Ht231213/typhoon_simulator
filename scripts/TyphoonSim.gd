@@ -39,6 +39,8 @@ var selected_storm: Storm = null
 var paused := false
 ## 暂停期间排队的投放路径（恢复模拟后按顺序执行；风季模式不排队）
 var pending_deploys: Array[PackedVector2Array] = []
+## F7：藤原效应可视化开关（默认关；仅多台模式有意义）
+var show_fujiwhara := false
 var season_over := false
 ## 本年度「正常结束」的台风场数（侧栏「本年完成 N 场」用）。
 ## 跨年时清零；点「停止模拟」的不算。2026-11-22 新增。
@@ -1355,6 +1357,9 @@ func _finish_storm(storm: Storm) -> void:
 	Game.storm_total += 1                # ① 台风总计数
 	_year_finished += 1                  # 本年度完成场数（侧栏用）
 	best_track.end_track(storm)          # 最佳路径：归档这条轨迹
+	# 用户 2026-11-29：每场结束立即落盘（ACE + 最佳路径），不必等风季结束
+	Game.persist_session_progress()
+	best_track.flush_finished_now(Const.EXPORT_BEST_TRACK_DIR)
 	# 1.3 ④：本局路径**一定保留** —— 把这场的视图轨迹收进主层历史归档，再释放视图
 	var view: PathLayer = storm_views.get(storm, null)
 	if view != null and is_instance_valid(view):
@@ -1628,6 +1633,8 @@ func cancel_storm(storm: Storm = null) -> void:
 	# 单台模式：台风结束（含点「停止模拟」移除）才开始冷却；多台模式投放时已起算
 	if not Game.multi_mode:
 		_schedule_deploy_cooldown()
+	# 2026-11-29：停止模拟也把「本局已完成」的 ACE 记录立即落盘（被停止的这场仍不计入）
+	Game.persist_session_progress()
 	notice.emit("已停止 %s（不计入编号 / 名称 / ACE）" % storm.number_text())
 	state_changed.emit()
 
@@ -1726,6 +1733,26 @@ func status_lines() -> PackedStringArray:
 	out.append("编号：%s" % s.number_text())
 	out.append("名称：%s" % s.name_label())        # 未命名时这里是空的
 	out.append("中心：%s" % s.latlon_text())
+	# F7：藤原可视化开启时，列出选中台风与其它台风的作用关系
+	if Game.multi_mode and show_fujiwhara and storms.size() > 1 and s == focus_storm():
+		var any := false
+		var nearest_d := 1e20
+		var nearest_range := 0.0
+		for other in storms:
+			if other == s:
+				continue
+			var geo: Dictionary = _pair_geometry(s, other)
+			var d_km: float = float(geo["d_km"])
+			var d_int: float = float(geo["d_int"])
+			if d_km < nearest_d:
+				nearest_d = d_km
+				nearest_range = d_int
+			if d_km <= d_int:
+				any = true
+				out.append("藤原：受 %s 影响（距离 %.0f km / 范围 %.0f km）" % [
+					other.number_text(), d_km, d_int])
+		if not any:
+			out.append("藤原：无（最近 %.0f km / 范围 %.0f km）" % [nearest_d, nearest_range])
 	out.append("强度：%s" % s.wind_text(wind_unit()))
 	out.append("类别：%s" % s.category_text())
 	out.append("气压：%d hPa" % int(roundf(s.central_pressure)))

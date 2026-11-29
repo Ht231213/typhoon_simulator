@@ -96,6 +96,9 @@ var name_cursor := Const.NAME_CURSOR_START
 ## 本局是否已经开始过
 var session_active := false
 
+## 本局存档条目的唯一时间戳（每场台风结束时原地更新这一条，不重复追加）
+var _session_saved_at := 0
+
 # ---- 编号计数器（两套独立计数，各自循环）----
 ## 台风胚胎编号：90 → 99 → 90
 var depression_cursor := Const.DEPRESSION_NUMBER_START
@@ -110,6 +113,15 @@ func begin_session() -> void:
 	depression_cursor = Const.DEPRESSION_NUMBER_START
 	storm_cursor = Const.STORM_NUMBER_START
 	session_active = true
+	# 每局有自己的存档条目时间戳；避免和旧存档里同秒条目撞车
+	_session_saved_at = int(Time.get_unix_time_from_system())
+	var used := {}
+	var data := load_save()
+	for list in (data.get("categories", {}) as Dictionary).values():
+		for e in list:
+			used[int(e.get("saved_at", -1))] = true
+	while used.has(_session_saved_at):
+		_session_saved_at += 1
 
 
 ## 取下一个台风胚胎编号（90–99 循环）
@@ -213,8 +225,16 @@ func load_save() -> Dictionary:
 
 ## 把本局成绩追加进存档，返回是否成功
 func commit_session_to_save() -> bool:
+	return persist_session_progress()
+
+
+## 立即把「本局目前已完成的所有台风」写进存档（每场结束调用 / 风季结束汇总也用它）。
+## 同一局只占一条 session 记录，反复调用是**原地更新**，不会重复追加。
+func persist_session_progress() -> bool:
 	if records.is_empty():
 		return false
+	if _session_saved_at <= 0:
+		_session_saved_at = int(Time.get_unix_time_from_system())
 	var data := load_save()
 	var categories: Dictionary = data["categories"]
 	var category := save_category()
@@ -222,13 +242,22 @@ func commit_session_to_save() -> bool:
 	var storms: Array = []
 	for rec in records:
 		storms.append(rec.to_dict())
-	list.append({
-		"saved_at": int(Time.get_unix_time_from_system()),
+	var entry := {
+		"saved_at": _session_saved_at,
 		"mode": mode_label(),
 		"total_ace": snappedf(total_ace, 0.01),
 		"storm_count": records.size(),
 		"storms": storms,
-	})
+	}
+	var found := -1
+	for i in list.size():
+		if int((list[i] as Dictionary).get("saved_at", -1)) == _session_saved_at:
+			found = i
+			break
+	if found >= 0:
+		list[found] = entry
+	else:
+		list.append(entry)
 	categories[category] = list
 	data["categories"] = categories
 

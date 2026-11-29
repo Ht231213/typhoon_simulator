@@ -10,6 +10,7 @@
 [ext_resource type="PackedScene" uid="uid://cwpp53cfhl3k7" path="res://ResultsPanel.tscn" id="8_results"]
 [ext_resource type="PackedScene" uid="uid://cwpp53abjjvq7" path="res://PauseLayer.tscn" id="9_pause"]
 
+[ext_resource type="Script" path="res://scripts/FujiwharaOverlay.gd" id="12_fuji"]
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bar"]
 bg_color = Color(0.96, 0.96, 0.97, 0.94)
 
@@ -69,6 +70,12 @@ script = ExtResource("3_field")
 [node name="PathLayer" type="Node2D" parent="View/TopRow/MapArea/MapLayer" unique_id=2143226245]
 unique_name_in_owner = true
 script = ExtResource("4_path")
+
+
+[node name="FujiwharaOverlay" type="Node2D" parent="View/TopRow/MapArea/MapLayer"]
+unique_name_in_owner = true
+z_index = 1
+script = ExtResource("12_fuji")
 
 [node name="TyphoonSim" type="Node2D" parent="View/TopRow/MapArea/MapLayer" unique_id=2108909530]
 unique_name_in_owner = true
