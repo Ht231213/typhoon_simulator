@@ -515,76 +515,83 @@ const EQUATOR_MAIN_KT_PER_DAY := 20.0
 ## 轻罚：<TS 在 ≤1°N 的削弱速率（kt/天）。用户目标 5~15 kt/天，取 8。
 const EQUATOR_LOW_KT_PER_DAY := 8.0
 
-# ------------------------- 多台「半自动路径」：藤原扰动 / 回程（2026-11-29）-------------------------
-# 仅 Game.multi_mode 生效；单台模式 drift 恒为 0（严格沿路径）。
-# 干扰参数等研究员给；公式在 TyphoonSim._step_interference() 里接。
+# ------------------------- 多台「半自动路径」（2026-11-29，研究员文档 13 号）-------------------------
+# 模型 B：路径=引导意图；路径时钟**不冻结**；藤原给 drift_vel（泄漏积分，τ=6h）；
+# 干扰消失后方向回正、偏移保留；横向用 6 km/h 慢回拉（0=纯 A 真实向）。
+# 单台模式 drift 恒 0（严格沿路径）。
 
-## 惯性阻尼时间常数（模拟小时）：干扰给 drift_vel 后，速度按 exp(-dt/τ) 衰减
-const DRAG_TAU_H := 18.0
-## FREE（放弃回程）后的慢阻尼
-const FREE_DRAG_TAU_H := 36.0
-## 回程临界阻尼弹簧角频率（1/小时）：settle ≈ 4/ω ≈ 8 小时
-const RETURN_OMEGA := 0.5
-## 回程速度上限 = 正常路径速度 × 系数
-const RETURN_MAX_SPEED_FACTOR := 2.0
-## 回程超时（模拟小时）→ 放弃、转 FREE
-const RETURN_TIMEOUT_H := 18.0
-## 放弃阈值（世界像素；1 px ≈ 10.3 km → 100 px ≈ 1030 km）
-const ABANDON_PX := 100.0
-## 回程终点吸附阈值（px）与速度阈值（px/h）
-const SNAP_PX := 1.0
-const SNAP_SPEED := 2.0
-## 干扰强度淡入淡出时长（模拟小时）：不要瞬间 on/off
+## 世界坐标 ↔ 公里（PathLayer.KM_TO_WORLD_PX 同一换算）
+const KM_TO_WORLD_PX := 0.0973
+const WORLD_PX_TO_KM := 1.0 / 0.0973
+
+## 引导调整时间常数（小时）：a = v_target/τ；研究员 §5.2
+const DRAG_TAU_H := 6.0
+## 藤原互旋公式 K：v_rel = K·(V1+V2)/d [km/h]（研究员 §2.3）
+const FUJIWHARA_K := 50.0
+## 单对每颗的互旋线速度上限（km/h）
+const FUJIWHARA_MAX_V_KMH := 12.0
+## 单对路径加速度上限（px/h²）：a = v_target/τ
+const FUJIWHARA_MAX_ACCEL := 0.35
+## N 体（≤6 台）叠加后的总加速度上限（px/h²）
+const MAX_INTERFERENCE_ACCEL := 0.7
+## drift 总速度上限（km/h，防多对叠加过大）
+const MAX_DRIFT_V_KMH := 20.0
+## 干扰强度淡入淡出时长（模拟小时）
 const INTERFERENCE_SMOOTH_H := 0.75
-## 干扰强度低于此值视为「无干扰」
 const INTERFERENCE_EPS := 0.01
 
-## 强度压制上限（kt/天，研究员占位）：两台风靠近但不合并时互相削弱
+## 横向慢回拉（B 型；0 = 纯 A 真实向）：只作用在法向，沿路径方向不拉
+const LATERAL_PULL_KMH := 6.0
+const LATERAL_PULL_MAX_KMH := 8.0
+const LATERAL_PULL_START_H := 12.0     # 交互结束后 12h 才启动
+const LATERAL_PULL_MIN_KM := 10.0      # 偏差小于 ~10km 不回拉
+## 偏差超过此值 → UI 显示「预报失效」（仅提示，不改变物理）
+const FORECAST_INVALID_PX := 100.0
+
+## 强度压制（研究员 §3.1/§8.3）：S = -6·g²·2w_j/(w_i+w_j) [kt/天]
 const SUPPRESS_MAX_KT_PER_DAY := 6.0
-## 合并距离系数（占位）：merge_px = max(15, MERGE_FACTOR*(R34_a+R34_b)*0.5)
-const MERGE_FACTOR := 0.35
-## 合并过渡时长（模拟小时）
-const MERGE_HOURS := 2.0
-## 合并三结局参数（2026-11-29 用户要求；以下全部「研究员占位」，等参数到了再调）
-## A 大吞小：R34 比 ≥ 此值 **或** 强度差 ≥ ABSORB_KT_DIFF → 大台风增强
-const MERGE_ABSORB_SIZE_RATIO := 2.0
+const SUPPRESS_TOTAL_CAP_KT_PER_DAY := 8.0
+## 距离衰减：g = clamp(1 - d/d_int, 0, 1)；d_int 见 pair_geometry
+
+## 合并（研究员 §2.5/§3.2/§8.4）
+const MERGE_KM_MIN := 150.0            # d_merge = clamp(0.5(R34a+R34b), 150, 420)
+const MERGE_KM_MAX := 420.0
+const MERGE_CAP_KM_MIN := 350.0        # d_cap = clamp(0.9(R34a+R34b), 350, 650)
+const MERGE_CAP_KM_MAX := 650.0
+const MERGE_HOURS := 12.0
+const MERGE_ABSORB_SIZE_RATIO := 1.8   # A 大吞小：R34 比 ≥1.8 或 kt 差 ≥40
 const MERGE_ABSORB_KT_DIFF := 40.0
-## 吞并后大台风增量（取大 + 增量，不相加）
-const MERGE_BONUS_KT := 3.0
-## B 势均力敌：R34 比 < EVEN_SIZE_RATIO 且 kt 差 < EVEN_KT_DIFF → 两者都减弱
-const MERGE_EVEN_SIZE_RATIO := 1.5
+const MERGE_BONUS_MIN_KT := 3.0        # 幸存者 = 取大 + 3~8（上限 +10）
+const MERGE_BONUS_MAX_KT := 8.0
+const MERGE_BONUS_CAP_KT := 10.0
+const MERGE_EVEN_SIZE_MIN := 0.67      # B 势均力敌：R34 比 0.67~1.5 且 |Δkt|<25
+const MERGE_EVEN_SIZE_MAX := 1.5
 const MERGE_EVEN_KT_DIFF := 25.0
-## 势均力敌时两者各自的强度变化（kt；负=减弱）
-const MERGE_WEAKEN_BOTH_KT := -10.0
-## WEAKEN_BOTH 后的结构重组延迟（小时；期间强度恢复受限）
-const MERGE_REORG_DELAY_H := 6.0
-## C 两败俱伤：都很弱（kt < COLLAPSE_KT）且距离极近（< merge 距离 × COLLAPSE_DIST_FACTOR）
-##             且环境差（海温 < COLLAPSE_SST 或切变 > COLLAPSE_SHEAR）→ 两者都消散
-const MERGE_COLLAPSE_KT := 40.0
+const MERGE_WEAKEN_BOTH_KT := 10.0     # 过渡期双方各 −10
+const MERGE_REORG_DELAY_H := 6.0       # B 合并后 6~12h 重组期
+const MERGE_COLLAPSE_KT := 40.0        # C 两败俱伤：双方 kt<40 且 d<0.5·d_merge 且环境差
 const MERGE_COLLAPSE_DIST_FACTOR := 0.5
 const MERGE_COLLAPSE_SST := 26.5
 const MERGE_COLLAPSE_SHEAR := 15.0
+const MERGE_PROB_ABSORB := 0.55        # 条件不明确时的概率（进入合并判定后）
+const MERGE_PROB_WEAKEN := 0.30
+const MERGE_PROB_COLLAPSE := 0.07
+## D（一方消失）占余下 8%
 
-## 影响范围按强度（不再依赖真实 R34）：R_outer(kt) = BASE + PER_KT × kt（km）
-## 举例：300 + 4×kt；强台风影响范围更大。研究员给最终公式前的占位。
-const FUJIWHARA_RADIUS_BASE_KM := 300.0
-const FUJIWHARA_RADIUS_PER_KT_KM := 4.0
-## N 体矢量叠加后的上限（防止 6 个台风挤在一起时干扰爆表）
-const MAX_INTERFERENCE_ACCEL := 60.0            # 世界 px / 模拟小时²
-const MAX_INTENSITY_INTERACT_KT_PER_DAY := 15.0 # kt/天（正负都夹）
-## 强度压制简化模型（只保留：强度差 + 距离 + 大小比；环境只作为乘数）
-## 不做「结构」与「移动速度」（缺 RMW 数据且过于复杂）
-const SUPPRESS_KT_WEIGHT := 0.15
-const SUPPRESS_DIST_WEIGHT := 1.0
-const SUPPRESS_ENV_COEF := 1.0
+## R34（34kt 风圈四象限平均半径）：峰值 103 kt ≈ 278 km，之后缓降；研究员 §4.2
+static func r34_km_from_kt(kt: float) -> float:
+	var r := 0.0
+	if kt <= 103.0:
+		r = 130.0 + 2.176 * (kt - 35.0)     # 35→130, 103→278
+	else:
+		r = 278.0 - 0.65 * (kt - 103.0)     # 103→278, 175→231
+	return clampf(r, 90.0, 400.0)
 
-## ===== 研究员待定参数（骨架阶段公式返回 0，先占位）=====
-## 藤原效应半径（km；旧参数，保留兼容）
-const FUJIWHARA_RADIUS_KM := 0.0
-## 最大路径干扰加速度（世界 px / 模拟小时²）
-const FUJIWHARA_MAX_ACCEL := 0.0
-## 距离衰减指数
-const FUJIWHARA_FALLOFF_EXP := 0.0
+## RMW（Willoughby 2006；研究员 §4.2）：仅展示/将来用
+static func rmw_km_from_kt(kt: float, lat: float) -> float:
+	var v_ms := kt * 0.514
+	var r := 46.4 * exp(-0.0155 * v_ms + 0.0169 * absf(lat))
+	return clampf(r, 10.0, 80.0)
 ## 随机游走幅度（参考：每 0.1 秒 `change 垂直风切变 by random(5, -5)`）
 const SHEAR_WALK_STEP := 5.0
 ## 随机游走的间隔（秒）

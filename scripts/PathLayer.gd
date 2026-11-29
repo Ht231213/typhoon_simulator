@@ -1277,9 +1277,9 @@ func _is_dashed(phase: int, kt: float) -> bool:
 	return kt < 15.0          # 热带：<15 kt 残余环流 → 虚线
 
 
-## 34 kt 风圈的**物理半径**（km）
+## 34 kt 风圈的**物理半径**（km）—— 研究员 §4.2：峰值 103kt≈278km（原来是反的）
 static func r34_radius_km(kt: float) -> float:
-	return clampf(300.0 - 1.3 * (kt - 34.0), 100.0, 300.0)
+	return Const.r34_km_from_kt(kt)
 
 
 ## 1 世界像素 = 多少 km
