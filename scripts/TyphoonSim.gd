@@ -405,8 +405,11 @@ func _step_intensity_interaction(a: Storm, b: Storm, dt_h: float, geo: Dictionar
 	if self_w + other_w <= 0.0:
 		return 0.0
 	var d_sup: float = float(geo.get("d_strength", geo["d_int"]))
-	var g2 := clampf(1.0 - float(geo["d_km"]) / maxf(d_sup, 1.0), 0.0, 1.0)
-	return -Const.SUPPRESS_MAX_KT_PER_DAY * g2 * g2 * (2.0 * other_w / (self_w + other_w))
+	# 100px 内平滑增强：d=0 → 满额，d=d_sup → 0（smoothstep，无硬切）
+	var t := clampf(1.0 - float(geo["d_km"]) / maxf(d_sup, 1.0), 0.0, 1.0)
+	var strength_scale := smoothstep(0.0, 1.0, t)
+	return -Const.SUPPRESS_MAX_KT_PER_DAY * strength_scale \
+		* (2.0 * other_w / (self_w + other_w))
 
 
 ## 合并/吞并：捕获（d_cap + 距离持续减小 6h）→ 先 roll 甩飞 → 否则 d_merge 内 12h 合并
