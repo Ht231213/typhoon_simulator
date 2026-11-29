@@ -47,6 +47,8 @@ var pause_timeline_check: CheckBox = null
 var show_tracks_check: CheckBox = null
 ## 「显示台风名称」勾选框（2026-11-29）
 var show_names_check: CheckBox = null
+## 「显示登陆信息」勾选框（2026-11-29）
+var show_landfall_check: CheckBox = null
 
 # 跟着权限一起压暗的标签（锁住的项如果只有控件变灰、标签还亮着，看起来像坏了）
 @onready var mode_label: Label = %ModeLabel
@@ -140,6 +142,16 @@ func _build_sections() -> void:
 	show_names_check.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	show_names_check.tooltip_text = "在台风图标右侧显示名称/编号；边框颜色按历史最高强度取色。"
 	show_names_check.toggled.connect(_on_show_names_toggled)
+	show_landfall_check = CheckBox.new()
+	show_landfall_check.text = "显示登陆信息"
+	show_landfall_check.custom_minimum_size = Vector2(200, 40)
+	show_landfall_check.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	show_landfall_check.tooltip_text = "登陆时在登陆点显示「风速 + 类别 + 气压」，2.5 秒淡出。"
+	show_landfall_check.toggled.connect(_on_show_landfall_toggled)
+	var names_row := HBoxContainer.new()
+	names_row.add_theme_constant_override("separation", 12)
+	names_row.add_child(show_names_check)
+	names_row.add_child(show_landfall_check)
 	# 原 tscn 里的控件 → 收进两个蓝框分组
 	var mode_row: Control = content.get_node("ModeRow")
 	var season_check: Control = content.get_node("SeasonCheck")
@@ -147,7 +159,7 @@ func _build_sections() -> void:
 	var mean_row: Control = content.get_node("MeanSstRow")
 	var amp_row: Control = content.get_node("SeasonalAmpRow")
 	var opt_box := SettingsStyleClass.group_box("模拟选项",
-		[mode_row, season_check, record_disturbances_check, show_tracks_check, show_names_check])
+		[mode_row, season_check, record_disturbances_check, show_tracks_check, names_row])
 	var env_box := SettingsStyleClass.group_box("环境参数（影响强度）",
 		[mean_row, amp_row, pause_timeline_check])
 	sep_mid2.queue_free()
@@ -168,6 +180,10 @@ func _on_pause_timeline_toggled(pressed: bool) -> void:
 
 
 ## 「显示台风路径」：只影响显示，写入 settings.cfg（1.3 ④）
+func _on_show_landfall_toggled(pressed: bool) -> void:
+	GameSettings.set_show_landfall_info(pressed)
+
+
 func _on_show_names_toggled(pressed: bool) -> void:
 	GameSettings.set_show_storm_names(pressed)
 
@@ -263,6 +279,8 @@ func refresh_from_store() -> void:
 		show_tracks_check.set_pressed_no_signal(GameSettings.show_tracks)
 	if show_names_check != null:
 		show_names_check.set_pressed_no_signal(GameSettings.show_storm_names)
+	if show_landfall_check != null:
+		show_landfall_check.set_pressed_no_signal(GameSettings.show_landfall_info)
 
 	record_disturbances_check.set_pressed_no_signal(GameSettings.record_disturbances)
 

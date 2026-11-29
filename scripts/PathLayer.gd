@@ -929,9 +929,11 @@ func set_storm_meta(display_name: String, peak_kt: float, named: bool) -> void:
 
 
 ## 登陆时显示「145kt ss 910 mb」：字体=当前 kt 上段色，阴影=峰值下段色
-func spawn_landfall_text(world_pos: Vector2, kt: float, peak_kt: float) -> void:
+func spawn_landfall_text(world_pos: Vector2, kt: float, peak_kt: float, pressure_hpa: float) -> void:
+	# 下一次登陆刷新旧文字，不叠加
+	landfall_texts.clear()
 	landfall_texts.append({"pos": world_pos, "kt": kt, "peak": peak_kt,
-		"age": 0.0, "ttl": 2.5})
+		"mb": pressure_hpa, "age": 0.0, "ttl": 2.5})
 	_redraw_icon()
 
 
@@ -1044,22 +1046,6 @@ func draw_icon_layer(ci: CanvasItem) -> void:
 			-1, fs, 3, border_col)
 		ci.draw_string(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
 			-1, fs, Color(1, 1, 1, 0.95))
-	# 登陆强度文字（短时 2.5s）
-	for tx in landfall_texts:
-		var tt := float(tx["age"]) / float(tx["ttl"])
-		var fade := clampf(1.0 - tt, 0.0, 1.0)
-		var fnt2 := ThemeDB.fallback_font
-		var fs2 := 22
-		var kt_now := float(tx["kt"])
-		var label2 := "%dkt %s %d mb" % [int(roundf(kt_now)),
-			Const.category_short(Const.category_from_wind(kt_now)),
-			int(roundf(kt_now * 2.5 + 800.0))]
-		var w2 := fnt2.get_string_size(label2, HORIZONTAL_ALIGNMENT_LEFT, -1, fs2).x
-		var p2: Vector2 = tx["pos"] + Vector2(-w2 * 0.5, -36.0 - 18.0 * tt)
-		ci.draw_string_outline(fnt2, p2, label2, HORIZONTAL_ALIGNMENT_LEFT, -1, fs2, 4,
-			Color(Const.name_color_bottom(float(tx["peak"])), fade * 0.9))
-		ci.draw_string(fnt2, p2, label2, HORIZONTAL_ALIGNMENT_LEFT, -1, fs2,
-			Color(Const.name_color_top(kt_now), fade))
 	# 风圈 + 程序化兜底图标（在登陆特效上面）
 	if not live_visible:
 		return
@@ -1074,8 +1060,8 @@ func draw_icon_layer(ci: CanvasItem) -> void:
 			Color(c, 0.28 * _icon_fade), 1.5, true)
 	elif _procedural_icon or (_icon_video != null and not _icon_video.visible and not _icon_fading):
 		_draw_procedural_icon_on(ci, c)
-	# 登陆强度文字最后画，避免被大图标盖住
-	for tx in landfall_texts:
+	# 登陆强度文字最后画，避免被大图标盖住（开关关闭时不画）
+	for tx in (landfall_texts if GameSettings.show_landfall_info else []):
 		var tt2 := float(tx["age"]) / float(tx["ttl"])
 		var fade2 := clampf(1.0 - tt2, 0.0, 1.0)
 		var fnt3 := ThemeDB.fallback_font
@@ -1083,7 +1069,7 @@ func draw_icon_layer(ci: CanvasItem) -> void:
 		var kt2 := float(tx["kt"])
 		var label3 := "%dkt %s %d mb" % [int(roundf(kt2)),
 			Const.category_short(Const.category_from_wind(kt2)),
-			int(roundf(kt2 * 2.5 + 800.0))]
+			int(roundf(float(tx["mb"])))]
 		var w3 := fnt3.get_string_size(label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3).x
 		var p3: Vector2 = tx["pos"] + Vector2(-w3 * 0.5, -58.0 - 18.0 * tt2)
 		ci.draw_string_outline(fnt3, p3, label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3, 4,
