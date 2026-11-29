@@ -262,6 +262,10 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 var interference_override: Callable = Callable()   # func(a,b)->Vector2（额外加速度 px/h²）
 var intensity_override: Callable = Callable()      # func(a,b)->float（额外 kt/天）
 var merge_override: Callable = Callable()          # func(a,b,dt_h,geo)->bool（强制合并结局测试）
+## 每对台风的捕获状态：中心距持续减小的小时数 / 上次距离 / 是否已 roll 甩飞
+var _pair_approach: Dictionary = {}
+## 每对台风的甩飞冷却（小时）
+var _pair_eject_cd: Dictionary = {}
 
 
 ## 每 tick 汇总所有台风之间的交互（仅多台模式）：先清空累加，再两两计算并矢量叠加。
@@ -278,6 +282,23 @@ func _step_multi_interactions(dt_h: float) -> void:
 			if a.merge_state != Storm.MergeState.NONE or b.merge_state != Storm.MergeState.NONE:
 				continue
 			var geo := _pair_geometry(a, b)
+			var key := _pair_key(a, b)
+			var d_km := float(geo["d_km"])
+			var d_cap := float(geo["d_cap"])
+			var cap: Dictionary = _pair_approach.get(key, {"hours": 0.0, "last_d": 1e20, "rolled": false})
+			var cd: float = float(_pair_eject_cd.get(key, 0.0))
+			if cd > 0.0:
+				_pair_eject_cd[key] = maxf(0.0, cd - dt_h)
+			# 捕获：中心距必须**持续减小** >= MERGE_APPROACH_H 小时
+			if d_km < d_cap and d_km < float(cap.get("last_d", 1e20)) - 0.01:
+				cap["hours"] = float(cap.get("hours", 0.0)) + dt_h
+			elif d_km >= d_cap:
+				cap["hours"] = 0.0
+				cap["rolled"] = false
+			else:
+				cap["hours"] = 0.0
+			cap["last_d"] = d_km
+			_pair_approach[key] = cap
 			if _step_merge(a, b, dt_h, geo):
 				continue
 			if geo["d_km"] >= geo["d_int"]:
@@ -313,6 +334,7 @@ func _pair_geometry(a: Storm, b: Storm) -> Dictionary:
 		"d_km": d_km, "r34_a": r34a, "r34_b": r34b,
 		"d_int": d_int, "d_merge": d_merge, "d_cap": d_cap,
 		"g": g, "T": T, "w_a": wa, "w_b": wb,
+		"storm_a": a, "storm_b": b,
 	}
 
 
@@ -321,9 +343,12 @@ func _step_fujiwhara(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> Vector
 	if interference_override.is_valid():
 		return interference_override.call(a, b)
 	var d_km: float = maxf(float(geo["d_km"]), 1.0)
-	var v_rel := Const.FUJIWHARA_K * (a.wind_kt + b.wind_kt) / d_km     # km/h
+	var v_rel := Const.FUJIWHARA_K * Const.FUJIWHARA_GAME_SCALE \
+		* (a.wind_kt + b.wind_kt) / d_km     # km/h（K × 游戏系数）
+	var self_w: float = float(geo["w_a"]) if a == geo.get("storm_a") else float(geo["w_b"])
+	var other_w: float = float(geo["w_b"]) if a == geo.get("storm_a") else float(geo["w_a"])
 	var v_self := minf(Const.FUJIWHARA_MAX_V_KMH,
-		v_rel * float(geo["w_b"]) / (float(geo["w_a"]) + float(geo["w_b"])) * float(geo["T"]))
+		v_rel * other_w / (self_w + other_w) * float(geo["T"]))
 	var r := a.actual_world_position() - b.actual_world_position()
 	var tang := Vector2(r.y, -r.x).normalized()      # 北半球气旋式；屏幕 y 向下
 	if not a.northern:
@@ -342,21 +367,37 @@ func _step_fujiwhara(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> Vector
 func _step_intensity_interaction(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> float:
 	if intensity_override.is_valid():
 		return float(intensity_override.call(a, b))
-	var wa: float = float(geo["w_a"])
-	var wb: float = float(geo["w_b"])
-	if wa + wb <= 0.0:
+	var self_w: float = float(geo["w_a"]) if a == geo.get("storm_a") else float(geo["w_b"])
+	var other_w: float = float(geo["w_b"]) if a == geo.get("storm_a") else float(geo["w_a"])
+	if self_w + other_w <= 0.0:
 		return 0.0
 	var g: float = float(geo["g"])
-	return -Const.SUPPRESS_MAX_KT_PER_DAY * g * g * (2.0 * wb / (wa + wb))
+	return -Const.SUPPRESS_MAX_KT_PER_DAY * g * g * (2.0 * other_w / (self_w + other_w))
 
 
-## 合并/吞并：距离 < d_merge 时进入 12h 过渡并判定结局（A/B/C/D）
+## 合并/吞并：捕获（d_cap + 距离持续减小 6h）→ 先 roll 甩飞 → 否则 d_merge 内 12h 合并
 func _step_merge(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> bool:
 	if merge_override.is_valid():
 		return bool(merge_override.call(a, b, dt_h, geo))
 	if a.merge_state != Storm.MergeState.NONE or b.merge_state != Storm.MergeState.NONE:
 		return false
-	if float(geo["d_km"]) >= float(geo["d_merge"]):
+	var key := _pair_key(a, b)
+	var cap: Dictionary = _pair_approach.get(key, {})
+	var hours := float(cap.get("hours", 0.0))
+	var d_km := float(geo["d_km"])
+	# 未完成捕获（没持续接近 6h）→ 不合并、不甩飞
+	if hours < Const.MERGE_APPROACH_H or d_km >= float(geo["d_cap"]):
+		return false
+	# 捕获后先 roll 甩飞（40%）；冷却期间不再甩
+	if not bool(cap.get("rolled", false)):
+		cap["rolled"] = true
+		_pair_approach[key] = cap
+		var cd: float = float(_pair_eject_cd.get(key, 0.0))
+		if cd <= 0.0 and _rng.randf() < Const.EJECT_PROB:
+			_eject_pair(a, b, geo, key)
+			return true
+	# 没被甩飞 → 到核心合并距离才进入 12h 合并
+	if d_km >= float(geo["d_merge"]):
 		return false
 	var outcome := _classify_merge(a, b, geo)
 	var wa: float = float(geo["w_a"])
@@ -389,6 +430,33 @@ func _step_merge(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> bool:
 		Storm.MergeOutcome.DISAPPEAR_ONE:
 			victim.merge_decay_per_h = victim.wind_kt / Const.MERGE_HOURS
 	return true
+
+
+## 同一对台风的稳定 key（实例 id 排序）
+func _pair_key(a: Storm, b: Storm) -> String:
+	var ia := a.get_instance_id()
+	var ib := b.get_instance_id()
+	return "%d_%d" % [mini(ia, ib), maxi(ia, ib)]
+
+
+## 甩飞：小者被弹开、大者轻微反冲；不扣强度、不进 MERGING
+func _eject_pair(a: Storm, b: Storm, geo: Dictionary, key: String) -> void:
+	var wa: float = float(geo["w_a"])
+	var wb: float = float(geo["w_b"])
+	var ej: Storm = a if wa <= wb else b
+	var other: Storm = b if ej == a else a
+	var dir := (ej.actual_world_position() - other.actual_world_position())
+	if dir.length() < 0.001:
+		dir = Vector2(1.0, 0.0)
+	dir = dir.normalized()
+	var speed_px := Const.EJECT_SPEED_KMH * Const.KM_TO_WORLD_PX
+	ej.drift_vel += dir * speed_px
+	other.drift_vel -= dir * speed_px * Const.EJECT_RECOIL
+	ej.drift_calm_h = 0.0
+	other.drift_calm_h = 0.0
+	_pair_eject_cd[key] = Const.EJECT_COOLDOWN_H
+	notice.emit("%s 被藤原效应甩飞（+%d km/h）" % [ej.number_text(), int(Const.EJECT_SPEED_KMH)])
+	state_changed.emit()
 
 
 ## 合并结局判定：先按条件（A/B/C），条件不明确时按 55/30/7/8 概率

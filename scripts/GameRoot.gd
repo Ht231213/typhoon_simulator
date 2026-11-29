@@ -30,8 +30,15 @@ var cell_probe: Node = null
 
 ## 地图缩放档位（2026-11-22 用户要求）：1x = 适应窗口看全图；≥2x 跟随选中台风
 const ZOOM_LEVELS: Array[float] = [1.0, 2.0, 4.0, 8.0]
-## 当前缩放档位下标（默认 0 = 1x，不写盘）
-var _zoom_index := 0
+## 目标倍率 / 当前倍率（连续缩放 1x~8x；滚轮 0.1x/格，按钮跳整数档）
+var _zoom_target := 1.0
+var _zoom_current := 1.0
+## 滚轮步长 / 平滑时间常数（秒，指数插值约 0.2~0.3s 稳定）
+const ZOOM_WHEEL_STEP := 0.1
+const ZOOM_SMOOTH_TAU := 0.09
+## 平滑目标位置（map_layer.position 的最终值）
+var _view_goal_pos := Vector2.ZERO
+var _view_goal_valid := false
 ## 「适应窗口」时地图的 scale（窗口尺寸变了要重算）
 var _fit_scale := 1.0
 ## F5 调试格子的显示状态：0=关 / 1=陆地格子 / 2=全部格子（陆地 + 192 格白框）
@@ -239,64 +246,61 @@ func _can_auto_place() -> bool:
 	return ok
 
 
-# ============================ 地图缩放 / 跟随 / 平移（2026-11-22；2026-11-29 加跟随勾选+右键拖动） ============================
-# 手写镜头：沿用 map_layer.scale / position。
-#   1x        = 适应窗口看全图
-#   2x~8x     = 放大地图；「跟随」勾选时跟选中台风，未勾选时保持手动位置/可右键拖动
-# 「跟随」默认勾选；没有台风时禁止跟随（但**允许放大**，此时只能拖动看地图）。
-# 右键拖动只在「放大 + 非投放环节」生效；投放环节右键仍然撤销路径点。
+# ============================ 地图缩放 / 跟随 / 平移（2026-11-22；2026-11-29 连续缩放+平滑） ============================
+# 1x = 适应窗口看全图；1x~8x 连续缩放（滚轮 0.1x/格），按钮跳 ZOOM_LEVELS 档。
+# 滚轮以鼠标位置为锚点，按钮以画面中心为锚点；缩放用指数插值平滑（约 0.2~0.3s）。
+# 「跟随」勾选时按选中台风；未勾选时保持手动位置/可右键拖动。
 
-## 窗口/地图区尺寸变了：重算「适应窗口」scale；未跟随时以当前画面中心为锚点重算
+## 窗口/地图区尺寸变了：重算「适应窗口」scale；以当前画面中心为锚点重算
 func _relayout() -> void:
 	var avail := map_area.size
 	if avail.x <= 1.0 or avail.y <= 1.0:
 		return
 	var world_center := _view_center_world()
 	_fit_scale = minf(avail.x / Const.MAP_W, avail.y / Const.MAP_H)
-	var zoom: float = ZOOM_LEVELS[_zoom_index]
-	var follow_now := _follow_enabled and sim.focus_storm() != null
-	if zoom > 1.0001 and not follow_now:
-		var s := _fit_scale * zoom
-		_manual_pos = avail * 0.5 - world_center * s
+	if not (_follow_enabled and sim.focus_storm() != null):
+		var s := _fit_scale * _zoom_target
+		_manual_pos = _clamp_view(avail * 0.5 - world_center * s,
+			Vector2(Const.MAP_W, Const.MAP_H) * s, avail)
 		_manual_valid = true
-	_apply_view()
+	_apply_view(true)
 
 
-## 当前画面中心对应的世界坐标（用于缩放/窗口变化时保持视觉锚点）
+## 当前画面中心对应的世界坐标（用**实际** scale，平滑中也能正确取锚点）
 func _view_center_world() -> Vector2:
-	var s := _fit_scale * ZOOM_LEVELS[_zoom_index]
+	var s := map_layer.scale.x
+	if s <= 0.001:
+		s = _fit_scale * _zoom_current
 	if s <= 0.001:
 		return Vector2(Const.MAP_W, Const.MAP_H) * 0.5
 	return (map_area.size * 0.5 - map_layer.position) / s
 
 
-## 按当前缩放档位 / 跟随状态计算 map_layer 的 scale / position
-func _apply_view() -> void:
+## 计算目标画面位置；immediate=true 时立即套用（重排窗口用）
+func _apply_view(immediate := false) -> void:
 	var avail := map_area.size
 	if avail.x <= 1.0 or avail.y <= 1.0:
 		return
-	var zoom: float = ZOOM_LEVELS[_zoom_index]
-	var s := _fit_scale * zoom
-	var map_size := Vector2(Const.MAP_W, Const.MAP_H) * s
+	var target_scale := _fit_scale * _zoom_target
+	var map_size := Vector2(Const.MAP_W, Const.MAP_H) * target_scale
 	var pos: Vector2
-	if zoom <= 1.0001:
-		pos = (avail - map_size) * 0.5          # 1x：适应窗口居中
-		_manual_valid = false
+	var focus := sim.focus_storm()
+	if _follow_enabled and focus != null:
+		pos = avail * 0.5 - _follow_position(focus) * target_scale
+	elif _manual_valid:
+		pos = _manual_pos
 	else:
-		var focus := sim.focus_storm()
-		if _follow_enabled and focus != null:
-			# 跟随选中台风（新生成的不抢镜头）
-			pos = avail * 0.5 - _follow_position(focus) * s
-		elif _manual_valid:
-			pos = _manual_pos                  # 手动平移位置
-		else:
-			pos = (avail - map_size) * 0.5
-		pos = _clamp_view(pos, map_size, avail)
+		pos = (avail - map_size) * 0.5
+	pos = _clamp_view(pos, map_size, avail)
+	_view_goal_pos = pos
+	_view_goal_valid = true
+	if immediate:
+		_zoom_current = _zoom_target
+		var s := _fit_scale * _zoom_current
+		map_layer.scale = Vector2(s, s)
+		map_layer.position = pos
 		_manual_pos = pos
 		_manual_valid = true
-	map_layer.scale = Vector2(s, s)
-	map_layer.position = pos
-	_refresh_zoom_buttons()
 
 
 ## 跟随目标的亚 tick 插值（8x 下每 tick 跳 8 倍像素，插值到 60fps 才平滑）
@@ -325,38 +329,76 @@ func _clamp_view(pos: Vector2, map_size: Vector2, avail: Vector2) -> Vector2:
 	return pos
 
 
-func _has_text_focus() -> bool:
-	var f := get_viewport().gui_get_focus_owner()
-	return f != null and (f is LineEdit or f is TextEdit)
-
-
-func _on_zoom_step(dir: int) -> void:
-	var world_center := _view_center_world()
+## 改变缩放目标。anchor_local：锚点在本控件内的坐标（滚轮=鼠标，按钮=画面中心）
+func _set_zoom_target(new_target: float, anchor_local: Vector2) -> void:
+	new_target = clampf(new_target, 1.0, ZOOM_LEVELS[ZOOM_LEVELS.size() - 1])
+	if absf(new_target - _zoom_target) < 0.0001:
+		return
 	var follow_now := _follow_enabled and sim.focus_storm() != null
-	_zoom_index = clampi(_zoom_index + dir, 0, ZOOM_LEVELS.size() - 1)
-	var zoom: float = ZOOM_LEVELS[_zoom_index]
-	if zoom > 1.0001 and not follow_now:
-		# 未跟随：以当前画面中心为锚点缩放，避免跳回地图中心
-		var s := _fit_scale * zoom
-		_manual_pos = map_area.size * 0.5 - world_center * s
+	if not follow_now:
+		var cur_s := map_layer.scale.x
+		if cur_s <= 0.001:
+			cur_s = _fit_scale * _zoom_current
+		cur_s = maxf(cur_s, 0.001)
+		# 鼠标/中心下的世界点，在目标倍率下仍保持在原屏幕位置
+		var anchor_world := (anchor_local - map_layer.position) / cur_s
+		var new_s := _fit_scale * new_target
+		_manual_pos = _clamp_view(anchor_local - anchor_world * new_s,
+			Vector2(Const.MAP_W, Const.MAP_H) * new_s, map_area.size)
 		_manual_valid = true
-	_apply_view()
-	if zoom <= 1.0:
+		_view_goal_pos = _manual_pos
+		_view_goal_valid = true
+	_zoom_target = new_target
+	_apply_view(false)
+
+
+## ＋/− 按钮：跳到「当前目标」的下一个/上一个整数档（滚轮 1.3x 时 + → 2x）
+func _on_zoom_step(dir: int) -> void:
+	var new_target := _zoom_target
+	if dir > 0:
+		for lv in ZOOM_LEVELS:
+			if lv > _zoom_target + 0.001:
+				new_target = lv
+				break
+	else:
+		for i in range(ZOOM_LEVELS.size() - 1, -1, -1):
+			if ZOOM_LEVELS[i] < _zoom_target - 0.001:
+				new_target = ZOOM_LEVELS[i]
+				break
+	_set_zoom_target(new_target, map_area.size * 0.5)
+	var zoom := _zoom_target
+	if zoom <= 1.0001:
 		sidebar._on_notice("地图缩放：1x（适应窗口看全图）")
 	elif _follow_enabled and sim.focus_storm() != null:
-		sidebar._on_notice("地图缩放：%dx（跟随 %s）" % [
-			int(zoom), sim.focus_storm().number_text()])
+		sidebar._on_notice("地图缩放：%.1fx（跟随 %s）" % [zoom, sim.focus_storm().number_text()])
 	else:
-		sidebar._on_notice("地图缩放：%dx（自由平移：右键拖动）" % int(zoom))
+		sidebar._on_notice("地图缩放：%.1fx（自由平移：右键拖动 / 滚轮连续缩放）" % zoom)
+
+
+## 鼠标滚轮：每次 ±0.1x，以鼠标位置为锚点（1x~8x）
+func _handle_wheel_zoom(event: InputEvent) -> bool:
+	if not (event is InputEventMouseButton):
+		return false
+	var mb := event as InputEventMouseButton
+	if not mb.pressed:
+		return false
+	if mb.button_index != MOUSE_BUTTON_WHEEL_UP and mb.button_index != MOUSE_BUTTON_WHEEL_DOWN:
+		return false
+	if not map_area.get_global_rect().has_point(mb.position):
+		return false
+	var dir := 1.0 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
+	var new_target := clampf(_zoom_target + dir * ZOOM_WHEEL_STEP, 1.0, ZOOM_LEVELS[ZOOM_LEVELS.size() - 1])
+	_set_zoom_target(new_target, mb.position - map_area.global_position)
+	get_viewport().set_input_as_handled()
+	return true
 
 
 func _refresh_zoom_buttons() -> void:
-	# 没台风也允许放大；投放环节也允许缩放（2026-11-29 用户改）
-	zoom_out_button.disabled = _zoom_index <= 0
-	zoom_in_button.disabled = _zoom_index >= ZOOM_LEVELS.size() - 1
+	zoom_out_button.disabled = _zoom_target <= 1.0001
+	zoom_in_button.disabled = _zoom_target >= ZOOM_LEVELS[ZOOM_LEVELS.size() - 1] - 0.0001
 
 
-## 「跟随」勾选框：没台风时禁用（但保持勾选状态，台风回来自动恢复跟随）
+## 「跟随」勾选框：没台风时禁用（保持勾选状态，台风回来自动恢复）
 func _refresh_follow_checkbox() -> void:
 	if follow_check == null:
 		return
@@ -373,14 +415,15 @@ func _set_follow_enabled(on: bool) -> void:
 func _on_follow_toggled(pressed: bool) -> void:
 	_follow_enabled = pressed
 	if pressed:
-		# 勾选「跟随」但当前没选中 → 自动选第一场
 		if sim.focus_storm() == null and not sim.storms.is_empty():
 			sim.select_storm_index(0)
-		_apply_view()
+		_view_goal_valid = false
+		_apply_view(false)
 	else:
-		# 取消跟随：以当前画面为手动位置
 		_manual_pos = map_layer.position
-		_manual_valid = _zoom_index > 0
+		_manual_valid = _zoom_target > 1.0001
+		_view_goal_pos = _manual_pos
+		_view_goal_valid = true
 
 
 ## 投放环节：**不再强制 1x**，可以正常缩放 / 右键拖动（2026-11-29 用户改）
@@ -399,26 +442,30 @@ func _on_storm_started(storm: Storm) -> void:
 	_follow_enabled = true
 	if follow_check != null:
 		follow_check.set_pressed_no_signal(true)
-	if _zoom_index > 0:
-		_manual_valid = false
-		_apply_view()
+	if _zoom_target > 1.0001:
+		_view_goal_valid = false
+		_apply_view(false)
 
 
-## 右键拖动平移：仅「放大 + 非投放环节」生效；拖动即取消「跟随」
+## 右键拖动平移：仅「放大（目标>1）+ 非日期弹窗」生效；拖动即取消「跟随」
 func _handle_pan_input(event: InputEvent) -> bool:
 	if get_tree().paused:
 		return false
 	if sidebar != null and sidebar.date_dialog.visible:
 		return false
-	if _zoom_index <= 0:
+	if _zoom_target <= 1.0001:
 		return false
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
 			if mb.pressed:
+				if not map_area.get_global_rect().has_point(mb.position):
+					return false
 				_panning = true
 				_manual_pos = map_layer.position
 				_manual_valid = true
+				_view_goal_pos = _manual_pos
+				_view_goal_valid = true
 				_set_follow_enabled(false)
 				sidebar._on_notice("拖动画面中（已取消跟随；可在侧栏重新勾选「跟随」）")
 			else:
@@ -427,31 +474,37 @@ func _handle_pan_input(event: InputEvent) -> bool:
 			return true
 	elif event is InputEventMouseMotion and _panning:
 		var mm := event as InputEventMouseMotion
-		var s := _fit_scale * ZOOM_LEVELS[_zoom_index]
+		var s := map_layer.scale.x
 		var map_size := Vector2(Const.MAP_W, Const.MAP_H) * s
 		_manual_pos = _clamp_view(_manual_pos + mm.relative, map_size, map_area.size)
 		_manual_valid = true
-		map_layer.position = _manual_pos
+		_view_goal_pos = _manual_pos
+		_view_goal_valid = true
+		map_layer.position = _manual_pos        # 拖动立即跟手，不走缩放平滑
 		get_viewport().set_input_as_handled()
 		return true
 	return false
 
 
-## 每帧：刷新按钮/勾选框状态；跟随有效时对准选中台风，否则保持手动位置
-func _process(_delta: float) -> void:
+## 每帧：刷新按钮/勾选框；缩放按指数插值逼近目标；跟随/手动位置都走同一个 goal
+func _process(delta: float) -> void:
 	if get_tree().paused:
 		return
 	_refresh_zoom_buttons()
 	_refresh_follow_checkbox()
-	if _zoom_index > 0:
-		if _follow_enabled and sim.focus_storm() == null:
-			# 台风没了：保持当前画面，不再强制回 1x（用户可以继续放大/拖动）
-			_manual_pos = map_layer.position
-			_manual_valid = true
-		_apply_view()
-
-
-
+	# 1x 时目标就是居中；>1x 用跟随/手动位置
+	_apply_view(false)
+	if not _view_goal_valid:
+		return
+	var t := 1.0 - exp(-delta / ZOOM_SMOOTH_TAU)
+	_zoom_current = lerpf(_zoom_current, _zoom_target, t)
+	var s := _fit_scale * _zoom_current
+	map_layer.scale = Vector2(s, s)
+	map_layer.position = map_layer.position.lerp(_view_goal_pos, t)
+	if absf(_zoom_current - _zoom_target) < 0.001:
+		_zoom_current = _zoom_target
+		map_layer.scale = Vector2(_fit_scale * _zoom_current, _fit_scale * _zoom_current)
+		map_layer.position = _view_goal_pos
 func _on_season_finished() -> void:
 	var saved := Game.commit_session_to_save()
 	results_panel.show_results(saved)

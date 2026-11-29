@@ -156,7 +156,7 @@ var r34_scale := 1.0
 enum MergeState { NONE, MERGING, CRASHING }
 ## 合并结局（研究员三+一结局）：
 ##   ABSORB 大吞小 / WEAKEN_BOTH 势均力敌双弱 / COLLAPSE 两败俱伤 / DISAPPEAR_ONE 一方消失
-enum MergeOutcome { NONE, ABSORB, WEAKEN_BOTH, COLLAPSE, DISAPPEAR_ONE }
+enum MergeOutcome { NONE, ABSORB, WEAKEN_BOTH, COLLAPSE, DISAPPEAR_ONE, EJECTION }
 var merge_state: MergeState = MergeState.NONE
 var merge_outcome: MergeOutcome = MergeOutcome.NONE
 var merge_partner: Storm = null
