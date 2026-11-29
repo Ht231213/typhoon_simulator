@@ -214,8 +214,8 @@ func _can_auto_place() -> bool:
 	if sim.season_over:
 		print("[auto-place] 拒绝第一下：风季已结束")
 		return false
-	if sim.paused:
-		print("[auto-place] 拒绝第一下：模拟已暂停")
+	if sim.paused and sim.season_mode:
+		print("[auto-place] 拒绝第一下：风季中暂停不能投放")
 		return false
 	var ok := sim.can_deploy_now()
 	if not ok:

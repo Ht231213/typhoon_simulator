@@ -35,6 +35,8 @@ var storm_views: Dictionary = {}
 ## 侧栏「选中台风」下拉选中的那场；无效时自动回落到第一场（见 focus_storm）。
 var selected_storm: Storm = null
 var paused := false
+## 暂停期间排队的投放路径（恢复模拟后按顺序执行；风季模式不排队）
+var pending_deploys: Array[PackedVector2Array] = []
 var season_over := false
 ## 本年度「正常结束」的台风场数（侧栏「本年完成 N 场」用）。
 ## 跨年时清零；点「停止模拟」的不算。2026-11-22 新增。
@@ -126,6 +128,9 @@ func _physics_process(delta: float) -> void:
 		return
 	var sim_delta := SimClock.days_from_seconds(delta)
 
+	# 暂停期间的待投放：容量/冷却释放后自动执行（恢复时也会立刻 flush 一次）
+	if not pending_deploys.is_empty() and can_deploy_now():
+		_flush_pending_deploys()
 	# 多台半自动路径：先汇总所有台风对的路径干扰 / 强度影响（骨架阶段公式返回 0）
 	if Game.multi_mode:
 		_step_multi_interactions(sim_delta * 24.0)
@@ -942,6 +947,12 @@ func _build_auto_waypoints() -> PackedVector2Array:
 ## 统一的投放入口。带冷却/上限检查，成功返回 true。
 ## ⑤A-1 多台风：已有台风时**也可以继续投放**（只要还没到 6 场上限）。
 func try_deploy() -> bool:
+	var pts := _current_deploy_waypoints()
+	return _deploy_waypoints_now(pts)
+
+
+## 用指定路径点立即投放（普通投放与「暂停队列恢复」共用）
+func _deploy_waypoints_now(pts_in: PackedVector2Array) -> bool:
 	var limit := Game.max_active_storms()
 	if storms.size() >= limit:
 		notice.emit(("单台模式只能有一场，切换多台模式请重新开始" if not Game.multi_mode \
@@ -953,7 +964,7 @@ func try_deploy() -> bool:
 	if on_deploy_cooldown():
 		notice.emit("还需等待 %.1f 天才能投放下一场" % days_until_deploy())
 		return false
-	var pts := _current_deploy_waypoints()
+	var pts := _sanitize_waypoints(pts_in)
 	if pts.size() < 2:
 		notice.emit("至少需要 2 个路径点")
 		return false
@@ -1547,6 +1558,38 @@ func toggle_pause() -> void:
 		SimClock.pause()
 	else:
 		SimClock.resume()
+		# 恢复模拟：立刻把暂停期间排队的投放放出来
+		_flush_pending_deploys()
+	state_changed.emit()
+
+
+## 暂停时点「投放台风」：入队（风季模式不排队，返回 false）
+func queue_deploy(waypoints: PackedVector2Array) -> bool:
+	if season_mode or waypoints.size() < 2:
+		return false
+	pending_deploys.append(_sanitize_waypoints(waypoints))
+	notice.emit("已加入待投放（%d 条路径），恢复模拟后生效" % pending_deploys.size())
+	state_changed.emit()
+	return true
+
+
+func pending_deploy_count() -> int:
+	return pending_deploys.size()
+
+
+## 把队列里的投放按顺序执行；受容量/冷却限制，执行不了的留在队列里
+func _flush_pending_deploys() -> void:
+	if paused or season_mode or pending_deploys.is_empty():
+		return
+	while not pending_deploys.is_empty() and can_deploy_now():
+		var pts: PackedVector2Array = pending_deploys[0]
+		if pts.size() < 2:
+			pending_deploys.pop_front()
+			continue
+		if not _deploy_waypoints_now(pts):
+			break
+		pending_deploys.pop_front()
+		notice.emit("待投放已生效（剩余 %d 条）" % pending_deploys.size())
 	state_changed.emit()
 
 
@@ -1664,6 +1707,9 @@ func status_state_lines() -> PackedStringArray:
 	if _show_cooldown() and storms.is_empty() and not season_over:
 		var cool_text := "还需 %.1f 天" % days_until_deploy() if on_deploy_cooldown() else "✓ 可投放"
 		out.append("投放冷却：%s" % cool_text)
+	# 暂停期间排队投放（③）
+	if not pending_deploys.is_empty():
+		out.append("待投放：%d 条路径（恢复模拟后生效）" % pending_deploys.size())
 	return out
 
 
