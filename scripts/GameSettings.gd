@@ -127,6 +127,8 @@ var pause_timeline := false
 ## 是否在游戏里显示台风路径折线（当前 + 历史）。1.3 ④ 新增，默认开。
 ## 只影响画面显示；**导出图片始终包含全部路径**（导出和显示是两回事，用户 2026-11-22 定）。
 var show_tracks := true
+## 显示台风名称/登陆强度文字（2026-11-29）。只影响画面，默认开。
+var show_storm_names := true
 ## 禁用圆滑路径线（2026-11-22 性能选项）：路径段数多时改画原始折线，减少绘制顶点。
 ## 默认 false = 保留圆滑曲线。
 var disable_smooth_track := false
@@ -164,6 +166,14 @@ func set_disable_smooth_track(enabled: bool) -> void:
 	if disable_smooth_track == enabled:
 		return
 	disable_smooth_track = enabled
+	_save()
+	changed.emit()
+
+
+func set_show_storm_names(enabled: bool) -> void:
+	if enabled == show_storm_names:
+		return
+	show_storm_names = enabled
 	_save()
 	changed.emit()
 
@@ -406,6 +416,7 @@ func _save() -> void:
 	cfg.set_value("video", "tier_variants_migrated_v120", true)
 	cfg.set_value("sim", "pause_timeline", pause_timeline)
 	cfg.set_value("sim", "show_tracks", show_tracks)
+	cfg.set_value("sim", "show_storm_names", show_storm_names)
 	# 模拟设置
 	cfg.set_value("sim", "mean_sst", mean_sst)
 	cfg.set_value("sim", "seasonal_amplitude", seasonal_amplitude)
@@ -461,6 +472,7 @@ func _load() -> void:
 		tier_variants = false
 	pause_timeline = bool(cfg.get_value("sim", "pause_timeline", pause_timeline))
 	show_tracks = bool(cfg.get_value("sim", "show_tracks", show_tracks))
+	show_storm_names = bool(cfg.get_value("sim", "show_storm_names", show_storm_names))
 	# 模拟设置（夹到界面允许的范围，防止手改配置文件搞出离谱值）
 	mean_sst = clampf(float(cfg.get_value("sim", "mean_sst", mean_sst)), 20.0, 100.0)
 	seasonal_amplitude = clampf(

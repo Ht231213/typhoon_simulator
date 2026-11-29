@@ -17,6 +17,8 @@ signal state_changed
 signal storm_finished(record: Game.StormRecord)
 ## 新台风开始（投放成功）。GameRoot 用来「投放后自动勾选跟随」。
 signal storm_started(storm: Storm)
+## 超顶超（>=170kt）登陆：GameRoot 用全屏闪白
+signal super_landfall
 signal season_finished
 signal notice(text: String)
 
@@ -230,6 +232,7 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	# 把当前中心气压写进所在格，气压图层才有东西显示。
 	field.set_pressure_at(cell, storm.central_pressure)
 	view.set_live_position(pos, storm.wind_kt, storm.phase as int, storm.sst_here, storm.latitude, storm.subtype_st)
+	_refresh_view_meta(view, storm)
 	# 类别与巅峰值连续更新（参考就是在每轮循环里调的）
 	storm.tick_live()
 	_check_category_sfx(storm)
@@ -247,6 +250,7 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 		storm.transition_days = 0.0
 		storm.tick_live()
 		view.set_live_position(pos, storm.wind_kt, storm.phase as int, storm.sst_here, storm.latitude, storm.subtype_st)
+		_refresh_view_meta(view, storm)
 		_on_phase_changed(storm, Storm.Phase.TRANSITIONING)
 	# 合并过渡后的重组期：强度增长受限（B 结局）
 	if storm.merge_recover_h > 0.0:
@@ -1530,6 +1534,14 @@ func _maybe_auto_deploy() -> void:
 
 
 # ============================ 登陆 ============================
+
+## 把名称/峰值注入显示层（名称颜色按历史峰值取色）
+func _refresh_view_meta(view: PathLayer, storm: Storm) -> void:
+	if view == null:
+		return
+	var display := storm.name_label() if storm.name_committed else storm.number_text()
+	view.set_storm_meta(display, storm.peak_wind_kt, storm.name_committed)
+
 
 func _on_landfall(storm: Storm) -> void:
 	# ⚠ 双保险：变性中/变性后**一律不判登陆**（含变性刚完成那一刻，不能补触发）

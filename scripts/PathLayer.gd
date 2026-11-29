@@ -134,6 +134,11 @@ var _icon_fading := false
 var pending_waypoints: Array[Vector2] = []
 ## 程序化登陆特效（视频缺失时的兜底）：[{pos, kt, age, ttl}]
 var landfall_effects: Array[Dictionary] = []
+## 名称/登陆文字：当前台风显示名、历史峰值、是否已正式命名
+var storm_display_name := ""
+var storm_peak_kt := 0.0
+var storm_named := false
+var landfall_texts: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -884,11 +889,14 @@ func _process(delta: float) -> void:
 		if _icon_fade <= 0.0:
 			_hide_icon()
 	# 程序化登陆特效（兜底）计时
-	if landfall_effects.is_empty():
+	if landfall_effects.is_empty() and landfall_texts.is_empty():
 		return
 	for fx in landfall_effects:
 		fx["age"] = float(fx["age"]) + delta
+	for tx in landfall_texts:
+		tx["age"] = float(tx["age"]) + delta
 	landfall_effects = landfall_effects.filter(func(fx): return float(fx["age"]) < float(fx["ttl"]))
+	landfall_texts = landfall_texts.filter(func(tx): return float(tx["age"]) < float(tx["ttl"]))
 	_redraw_icon()
 
 
@@ -911,6 +919,21 @@ func spawn_landfall_effect(world_pos: Vector2, kt: float) -> void:
 
 
 # ------------------------- 粒子 / 瞬间特效 -------------------------
+
+## 每 tick 由 TyphoonSim 注入名称信息（边框按历史峰值取色）
+func set_storm_meta(display_name: String, peak_kt: float, named: bool) -> void:
+	storm_display_name = display_name
+	storm_peak_kt = peak_kt
+	storm_named = named
+	_redraw_icon()
+
+
+## 登陆时显示「145kt ss 910 mb」：字体=当前 kt 上段色，阴影=峰值下段色
+func spawn_landfall_text(world_pos: Vector2, kt: float, peak_kt: float) -> void:
+	landfall_texts.append({"pos": world_pos, "kt": kt, "peak": peak_kt,
+		"age": 0.0, "ttl": 2.5})
+	_redraw_icon()
+
 
 ## 播放粒子特效：kind = "eri" / "note_ts"（事件 ID = particle.<kind>）
 ## ⚠ note_ts 不需要相位对齐（TD/L 图标没有悬臂，本来就不用对齐）
@@ -1010,6 +1033,33 @@ func draw_icon_layer(ci: CanvasItem) -> void:
 		ci.draw_arc(pos, 6.0 + 34.0 * t, 0.0, TAU, 32,
 			Color(1, 1, 1, (1.0 - t) * 0.7), 2.0, true)
 
+	# 名称：图标右侧；边框色=历史峰值下半段（未命名灰色）
+	if GameSettings.show_storm_names and storm_display_name != "":
+		var fnt := ThemeDB.fallback_font
+		var fs := 16
+		var border_col := Color(0.25, 0.25, 0.25) if not storm_named \
+			else Const.name_color_bottom(storm_peak_kt)
+		var np := _render_position + Vector2(30.0, 6.0)
+		ci.draw_string_outline(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
+			-1, fs, 3, border_col)
+		ci.draw_string(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
+			-1, fs, Color(1, 1, 1, 0.95))
+	# 登陆强度文字（短时 2.5s）
+	for tx in landfall_texts:
+		var tt := float(tx["age"]) / float(tx["ttl"])
+		var fade := clampf(1.0 - tt, 0.0, 1.0)
+		var fnt2 := ThemeDB.fallback_font
+		var fs2 := 22
+		var kt_now := float(tx["kt"])
+		var label2 := "%dkt %s %d mb" % [int(roundf(kt_now)),
+			Const.category_short(Const.category_from_wind(kt_now)),
+			int(roundf(kt_now * 2.5 + 800.0))]
+		var w2 := fnt2.get_string_size(label2, HORIZONTAL_ALIGNMENT_LEFT, -1, fs2).x
+		var p2: Vector2 = tx["pos"] + Vector2(-w2 * 0.5, -36.0 - 18.0 * tt)
+		ci.draw_string_outline(fnt2, p2, label2, HORIZONTAL_ALIGNMENT_LEFT, -1, fs2, 4,
+			Color(Const.name_color_bottom(float(tx["peak"])), fade * 0.9))
+		ci.draw_string(fnt2, p2, label2, HORIZONTAL_ALIGNMENT_LEFT, -1, fs2,
+			Color(Const.name_color_top(kt_now), fade))
 	# 风圈 + 程序化兜底图标（在登陆特效上面）
 	if not live_visible:
 		return
@@ -1024,6 +1074,22 @@ func draw_icon_layer(ci: CanvasItem) -> void:
 			Color(c, 0.28 * _icon_fade), 1.5, true)
 	elif _procedural_icon or (_icon_video != null and not _icon_video.visible and not _icon_fading):
 		_draw_procedural_icon_on(ci, c)
+	# 登陆强度文字最后画，避免被大图标盖住
+	for tx in landfall_texts:
+		var tt2 := float(tx["age"]) / float(tx["ttl"])
+		var fade2 := clampf(1.0 - tt2, 0.0, 1.0)
+		var fnt3 := ThemeDB.fallback_font
+		var fs3 := 22
+		var kt2 := float(tx["kt"])
+		var label3 := "%dkt %s %d mb" % [int(roundf(kt2)),
+			Const.category_short(Const.category_from_wind(kt2)),
+			int(roundf(kt2 * 2.5 + 800.0))]
+		var w3 := fnt3.get_string_size(label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3).x
+		var p3: Vector2 = tx["pos"] + Vector2(-w3 * 0.5, -58.0 - 18.0 * tt2)
+		ci.draw_string_outline(fnt3, p3, label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3, 4,
+			Color(Const.name_color_bottom(float(tx["peak"])), fade2 * 0.9))
+		ci.draw_string(fnt3, p3, label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3,
+			Color(Const.name_color_top(kt2), fade2))
 
 
 ## 程序化图标：

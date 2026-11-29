@@ -45,6 +45,8 @@ const ROW_FONT_SIZE := 19
 var pause_timeline_check: CheckBox = null
 ## 「显示台风路径」勾选框（1.3 ④，2026-11-22）
 var show_tracks_check: CheckBox = null
+## 「显示台风名称」勾选框（2026-11-29）
+var show_names_check: CheckBox = null
 
 # 跟着权限一起压暗的标签（锁住的项如果只有控件变灰、标签还亮着，看起来像坏了）
 @onready var mode_label: Label = %ModeLabel
@@ -132,6 +134,12 @@ func _build_sections() -> void:
 	show_tracks_check.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	show_tracks_check.tooltip_text = "显示当前台风和历史台风的路径折线。只影响画面，不影响导出的图片。"
 	show_tracks_check.toggled.connect(_on_show_tracks_toggled)
+	show_names_check = CheckBox.new()
+	show_names_check.text = "显示台风名称"
+	show_names_check.custom_minimum_size = Vector2(200, 40)
+	show_names_check.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	show_names_check.tooltip_text = "在台风图标右侧显示名称/编号；边框颜色按历史最高强度取色。"
+	show_names_check.toggled.connect(_on_show_names_toggled)
 	# 原 tscn 里的控件 → 收进两个蓝框分组
 	var mode_row: Control = content.get_node("ModeRow")
 	var season_check: Control = content.get_node("SeasonCheck")
@@ -139,7 +147,7 @@ func _build_sections() -> void:
 	var mean_row: Control = content.get_node("MeanSstRow")
 	var amp_row: Control = content.get_node("SeasonalAmpRow")
 	var opt_box := SettingsStyleClass.group_box("模拟选项",
-		[mode_row, season_check, record_disturbances_check, show_tracks_check])
+		[mode_row, season_check, record_disturbances_check, show_tracks_check, show_names_check])
 	var env_box := SettingsStyleClass.group_box("环境参数（影响强度）",
 		[mean_row, amp_row, pause_timeline_check])
 	sep_mid2.queue_free()
@@ -160,6 +168,10 @@ func _on_pause_timeline_toggled(pressed: bool) -> void:
 
 
 ## 「显示台风路径」：只影响显示，写入 settings.cfg（1.3 ④）
+func _on_show_names_toggled(pressed: bool) -> void:
+	GameSettings.set_show_storm_names(pressed)
+
+
 func _on_show_tracks_toggled(pressed: bool) -> void:
 	GameSettings.show_tracks = pressed
 	_persist()
@@ -249,6 +261,8 @@ func refresh_from_store() -> void:
 		pause_timeline_check.set_pressed_no_signal(GameSettings.pause_timeline)
 	if show_tracks_check != null:
 		show_tracks_check.set_pressed_no_signal(GameSettings.show_tracks)
+	if show_names_check != null:
+		show_names_check.set_pressed_no_signal(GameSettings.show_storm_names)
 
 	record_disturbances_check.set_pressed_no_signal(GameSettings.record_disturbances)
 

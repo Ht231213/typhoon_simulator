@@ -23,6 +23,8 @@ const GRID_OVERLAY_PATH := "MapLayer/GridOverlay"
 @onready var zoom_out_button: Button = %ZoomOutButton
 @onready var zoom_in_button: Button = %ZoomInButton
 @onready var follow_check: CheckBox = %FollowCheck
+## 170+ 登陆全屏闪白
+var _flash_rect: ColorRect = null
 
 ## 调试面板（F6）。运行到 _ready 时才会被实例化出来。
 var debug_panel: Node = null
@@ -108,6 +110,7 @@ func _ready() -> void:
 	results_panel.visible = false
 
 	# 地图缩放 / 跟随 / 平移（2026-11-22，2026-11-29 改）
+	flash_init()
 	fuji_overlay.sim = sim
 	original_path_overlay.sim = sim
 	zoom_out_button.pressed.connect(_on_zoom_step.bind(-1))
@@ -117,6 +120,7 @@ func _ready() -> void:
 	# 投放环节强制 1x（规则④）：进入锁 1x、退出恢复原倍数
 	path_editor.placement_changed.connect(_on_placement_changed)
 	sim.storm_started.connect(_on_storm_started)
+	sim.super_landfall.connect(_on_super_landfall)
 	# 点击地图但当前不能投放（冷却 / 暂停 / 上限）→ 把原因显示到侧栏，不再静默吞掉
 	path_editor.placement_blocked.connect(
 		func(msg: String) -> void: sidebar._on_notice(msg))
@@ -524,3 +528,27 @@ func _on_season_finished() -> void:
 func _exit_tree() -> void:
 	# 离开模拟场景 → 停模拟音乐（标题画面会自己播 music.titlescreen）
 	MusicManager.stop_sim()
+
+## 全屏闪白：170+ 超顶超登陆时触发
+func flash_init() -> void:
+	_flash_rect = ColorRect.new()
+	_flash_rect.color = Color(1, 1, 1, 0)
+	_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_flash_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_flash_rect.z_index = 100
+	add_child(_flash_rect)
+
+
+func _on_super_landfall() -> void:
+	if _flash_rect == null:
+		return
+	_flash_rect.visible = true
+	_flash_rect.color = Color(1, 1, 1, 0.85)
+	var tw := create_tween()
+	tw.tween_property(_flash_rect, "color:a", 0.0, 1.0)
+	tw.finished.connect(_on_flash_finished)
+
+
+func _on_flash_finished() -> void:
+	if _flash_rect != null:
+		_flash_rect.visible = false
