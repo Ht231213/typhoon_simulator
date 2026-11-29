@@ -134,6 +134,9 @@ func _physics_process(delta: float) -> void:
 	var finished: Array[Storm] = []
 	for storm in storms:
 		_step_storm(storm, sim_delta, finished)
+	# 合并过渡（12h）：推进衰减 / 结算结局；结束时把被吞并/崩解方塞进 finished
+	if Game.multi_mode:
+		_step_merge_transitions(sim_delta * 24.0, finished)
 	for storm in finished:
 		_finish_storm(storm)
 	# 背景循环音效只跟「选中的那一场」走（多台时不会几个 bgs 叠在一起）
@@ -146,18 +149,17 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	if storm == null:
 		return
 	var view := _view_of(storm)
-	# ① 多台「半自动路径」：先推进 drift 状态机（单台模式为空操作，drift 恒 0）
+	# ① 多台「半自动路径」：先推进漂移速度/偏移（B 模型；单台模式为空操作，drift 恒 0）
 	if Game.multi_mode:
 		_step_drift(storm, sim_delta * 24.0)
-	# ①.1 推进路径（纯时间插值）。干扰中 / 回程中**冻结路径时钟**（回到同一段点后再继续）。
+	# ①.1 推进路径（B 模型：**路径时钟不冻结**，始终正常前进）
 	#    参考在每走完一段之后才 CALL 更新ACE，所以这里也要按段结算。
 	var seg_before := storm.segment
-	if not (Game.multi_mode and storm.is_path_frozen()):
-		storm.advance_track(sim_delta)
-		# ③ 自动模式：路径快用完就向前延伸（用户 2026-11-07）——每场独立判断
-		_extend_auto_track(storm)
-		for _i in range(storm.segment - seg_before):
-			storm.settle_segment()
+	storm.advance_track(sim_delta)
+	# ③ 自动模式：路径快用完就向前延伸（用户 2026-11-07）——每场独立判断
+	_extend_auto_track(storm)
+	for _i in range(storm.segment - seg_before):
+		storm.settle_segment()
 
 	# ② 位置：物理/海温/陆地/显示都用**实际位置**（路径位置 + 藤原偏移）
 	var pos := storm.actual_world_position()
@@ -237,30 +239,23 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 		storm.tick_live()
 		view.set_live_position(pos, storm.wind_kt, storm.phase as int, storm.sst_here, storm.latitude, storm.subtype_st)
 		_on_phase_changed(storm, Storm.Phase.TRANSITIONING)
-	# FREE（放弃回程、自由漂移）结束条件（2026-11-29 用户定）：
-	#   中心越过地图边界 +AUTO_EXIT_MARGIN（沿用自动模式出图规则）或 kt < 15 → 消散。
-	var free_end := false
-	if Game.multi_mode and storm.drift_mode == Storm.DriftMode.FREE:
-		if storm.wind_kt < 15.0:
-			free_end = true
-		elif pos.x < -AUTO_EXIT_MARGIN or pos.x > Const.MAP_W + AUTO_EXIT_MARGIN \
-				or pos.y < -AUTO_EXIT_MARGIN or pos.y > Const.MAP_H + AUTO_EXIT_MARGIN:
-			storm.out_of_map = true
-			free_end = true
-	if storm.wind_kt <= 0.5 or auto_end or track_end or free_end:
+	# 合并过渡后的重组期：强度增长受限（B 结局）
+	if storm.merge_recover_h > 0.0:
+		storm.merge_recover_h = maxf(0.0, storm.merge_recover_h - sim_delta * 24.0)
+	if storm.wind_kt <= 0.5 or auto_end or track_end:
 		finished.append(storm)
 
 
-## ==================== 多台「半自动路径」：藤原 / 强度 / 合并（2026-11-29 v2 惯性模型） ====================
-## 骨架阶段三个交互函数先返回 0/false；研究员参数到了只改这三个函数。
-## 测试钩子：给 overrides 赋 Callable 即可注入假力（探针用）。
-var interference_override: Callable = Callable()   # func(a: Storm, b: Storm) -> Vector2（加速度 px/h²）
-var intensity_override: Callable = Callable()      # func(a: Storm, b: Storm) -> float（kt/天）
-var merge_override: Callable = Callable()          # func(a: Storm, b: Storm, dt_h: float) -> bool
+## ==================== 多台「半自动路径」：B 模型（2026-11-29，研究员文档 13 号） ====================
+## 路径时钟**不冻结**；藤原给 drift 目标速度（泄漏积分 τ=6h），方向回正、偏移保留；
+## 交互结束 12h 后按法向 6 km/h 慢回拉；强度压制/合并按研究员公式。
+## 三个交互函数保留 overrides 测试钩子（探针注入假力用）。
+var interference_override: Callable = Callable()   # func(a,b)->Vector2（额外加速度 px/h²）
+var intensity_override: Callable = Callable()      # func(a,b)->float（额外 kt/天）
+var merge_override: Callable = Callable()          # func(a,b,dt_h,geo)->bool（强制合并结局测试）
 
 
-## 每 tick 汇总所有台风之间的交互（仅多台模式）：
-## 先清空本 tick 的干扰/强度累加，再遍历所有台风对，分别累加路径加速度与强度影响（kt/天）。
+## 每 tick 汇总所有台风之间的交互（仅多台模式）：先清空累加，再两两计算并矢量叠加。
 func _step_multi_interactions(dt_h: float) -> void:
 	if not Game.multi_mode:
 		return
@@ -271,119 +266,247 @@ func _step_multi_interactions(dt_h: float) -> void:
 		for j in range(i + 1, storms.size()):
 			var a: Storm = storms[i]
 			var b: Storm = storms[j]
-			if _step_merge(a, b, dt_h):
+			if a.merge_state != Storm.MergeState.NONE or b.merge_state != Storm.MergeState.NONE:
 				continue
-			a.interference += _step_fujiwhara(a, b, dt_h)
-			b.interference += _step_fujiwhara(b, a, dt_h)
-			a.intensity_interact_per_day += _step_intensity_interaction(a, b, dt_h)
-			b.intensity_interact_per_day += _step_intensity_interaction(b, a, dt_h)
-	# N 体矢量叠加后 clamp（防 6 台同场挤在一起时数值爆表）
+			var geo := _pair_geometry(a, b)
+			if _step_merge(a, b, dt_h, geo):
+				continue
+			if geo["d_km"] >= geo["d_int"]:
+				continue
+			a.interference += _step_fujiwhara(a, b, dt_h, geo)
+			b.interference += _step_fujiwhara(b, a, dt_h, geo)
+			a.intensity_interact_per_day += _step_intensity_interaction(a, b, dt_h, geo)
+			b.intensity_interact_per_day += _step_intensity_interaction(b, a, dt_h, geo)
+	# N 体矢量叠加后的 clamp
 	for s in storms:
 		if s.interference.length() > Const.MAX_INTERFERENCE_ACCEL:
 			s.interference = s.interference.normalized() * Const.MAX_INTERFERENCE_ACCEL
-		s.intensity_interact_per_day = clampf(s.intensity_interact_per_day,
-			-Const.MAX_INTENSITY_INTERACT_KT_PER_DAY,
-			Const.MAX_INTENSITY_INTERACT_KT_PER_DAY)
+		# 强度压制只有负值，且单台上限 -8 kt/天
+		s.intensity_interact_per_day = maxf(s.intensity_interact_per_day,
+			-Const.SUPPRESS_TOTAL_CAP_KT_PER_DAY)
 
 
-## 藤原影响半径（km，按强度）：研究员给最终公式前的占位；多台风时 R_outer = f(kt_a)+f(kt_b)
-func fujiwhara_radius_km(kt: float) -> float:
-	return maxf(0.0, Const.FUJIWHARA_RADIUS_BASE_KM + Const.FUJIWHARA_RADIUS_PER_KT_KM * kt)
+## 单对几何：距离 / R34 / d_int / d_merge / d_cap / g / T / 权重（路径和强度共用）
+func _pair_geometry(a: Storm, b: Storm) -> Dictionary:
+	var d_px := a.actual_world_position().distance_to(b.actual_world_position())
+	var d_km := d_px * Const.WORLD_PX_TO_KM
+	var r34a := a.r34_km()
+	var r34b := b.r34_km()
+	var d_int := clampf(1200.0 + r34a + r34b, 1400.0, 1900.0)
+	var d_merge := clampf(0.5 * (r34a + r34b), Const.MERGE_KM_MIN, Const.MERGE_KM_MAX)
+	var d_cap := clampf(0.9 * (r34a + r34b), Const.MERGE_CAP_KM_MIN, Const.MERGE_CAP_KM_MAX)
+	var g := clampf(1.0 - d_km / maxf(d_int, 1.0), 0.0, 1.0)
+	var t_raw := clampf((d_int - d_km) / (0.30 * d_int), 0.0, 1.0)
+	var T := smoothstep(0.0, 1.0, t_raw)
+	var wa := clampf((a.wind_kt / 100.0) * (r34a / 250.0), 0.2, 5.0)
+	var wb := clampf((b.wind_kt / 100.0) * (r34b / 250.0), 0.2, 5.0)
+	return {
+		"d_km": d_km, "r34_a": r34a, "r34_b": r34b,
+		"d_int": d_int, "d_merge": d_merge, "d_cap": d_cap,
+		"g": g, "T": T, "w_a": wa, "w_b": wb,
+	}
 
 
-## 研究员公式：a 受到 b 的**路径干扰加速度**（世界 px / 模拟小时²）。骨架返回 0。
-func _step_fujiwhara(a: Storm, b: Storm, dt_h: float) -> Vector2:
+## 研究员公式：a 受到 b 的路径干扰（返回加速度 px/h²；v_target = K·(V1+V2)/d，按 w 分配）
+func _step_fujiwhara(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> Vector2:
 	if interference_override.is_valid():
 		return interference_override.call(a, b)
-	return Vector2.ZERO
+	var d_km: float = maxf(float(geo["d_km"]), 1.0)
+	var v_rel := Const.FUJIWHARA_K * (a.wind_kt + b.wind_kt) / d_km     # km/h
+	var v_self := minf(Const.FUJIWHARA_MAX_V_KMH,
+		v_rel * float(geo["w_b"]) / (float(geo["w_a"]) + float(geo["w_b"])) * float(geo["T"]))
+	var r := a.actual_world_position() - b.actual_world_position()
+	var tang := Vector2(r.y, -r.x).normalized()      # 北半球气旋式；屏幕 y 向下
+	if not a.northern:
+		tang = -tang
+	var radial := Vector2.ZERO
+	if d_km < 0.8 * float(geo["d_int"]):
+		radial = -r.normalized() * (0.15 * v_rel * float(geo["T"]))  # 朝对方
+	var v_target_px_h := (tang * v_self + radial) * Const.KM_TO_WORLD_PX
+	var accel := v_target_px_h / Const.DRAG_TAU_H
+	if accel.length() > Const.FUJIWHARA_MAX_ACCEL:
+		accel = accel.normalized() * Const.FUJIWHARA_MAX_ACCEL
+	return accel
 
 
-## 研究员公式：a 受到 b 的**强度影响**（kt/天，负=削弱）。骨架返回 0。
-func _step_intensity_interaction(a: Storm, b: Storm, dt_h: float) -> float:
+## 研究员公式：a 受到 b 的强度压制（kt/天，负=削弱）：−6·g²·2w_b/(w_a+w_b)
+func _step_intensity_interaction(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> float:
 	if intensity_override.is_valid():
 		return float(intensity_override.call(a, b))
-	return 0.0
+	var wa: float = float(geo["w_a"])
+	var wb: float = float(geo["w_b"])
+	if wa + wb <= 0.0:
+		return 0.0
+	var g: float = float(geo["g"])
+	return -Const.SUPPRESS_MAX_KT_PER_DAY * g * g * (2.0 * wb / (wa + wb))
 
 
-## 研究员公式：**合并/吞并**过渡（2h）。骨架返回 false（不合并）。
-func _step_merge(a: Storm, b: Storm, dt_h: float) -> bool:
+## 合并/吞并：距离 < d_merge 时进入 12h 过渡并判定结局（A/B/C/D）
+func _step_merge(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> bool:
 	if merge_override.is_valid():
-		return bool(merge_override.call(a, b, dt_h))
-	return false
+		return bool(merge_override.call(a, b, dt_h, geo))
+	if a.merge_state != Storm.MergeState.NONE or b.merge_state != Storm.MergeState.NONE:
+		return false
+	if float(geo["d_km"]) >= float(geo["d_merge"]):
+		return false
+	var outcome := _classify_merge(a, b, geo)
+	var wa: float = float(geo["w_a"])
+	var wb: float = float(geo["w_b"])
+	var survivor: Storm = a if wa >= wb else b
+	var victim: Storm = b if survivor == a else a
+	a.merge_state = Storm.MergeState.CRASHING if outcome == Storm.MergeOutcome.COLLAPSE else Storm.MergeState.MERGING
+	b.merge_state = a.merge_state
+	a.merge_outcome = outcome
+	b.merge_outcome = outcome
+	a.merge_partner = b
+	b.merge_partner = a
+	a.merge_survivor = survivor
+	b.merge_survivor = survivor
+	a.merge_elapsed_h = 0.0
+	b.merge_elapsed_h = 0.0
+	a.merge_initial_wind = a.wind_kt
+	b.merge_initial_wind = b.wind_kt
+	a.merge_decay_per_h = 0.0
+	b.merge_decay_per_h = 0.0
+	match outcome:
+		Storm.MergeOutcome.ABSORB:
+			victim.merge_decay_per_h = victim.wind_kt / Const.MERGE_HOURS
+		Storm.MergeOutcome.WEAKEN_BOTH:
+			a.merge_decay_per_h = Const.MERGE_WEAKEN_BOTH_KT / Const.MERGE_HOURS
+			b.merge_decay_per_h = a.merge_decay_per_h
+		Storm.MergeOutcome.COLLAPSE:
+			a.merge_decay_per_h = maxf(0.0, a.wind_kt - 10.0) / Const.MERGE_HOURS
+			b.merge_decay_per_h = maxf(0.0, b.wind_kt - 10.0) / Const.MERGE_HOURS
+		Storm.MergeOutcome.DISAPPEAR_ONE:
+			victim.merge_decay_per_h = victim.wind_kt / Const.MERGE_HOURS
+	return true
 
 
-## 每 tick 更新一场台风的 drift 状态机（仅多台模式；单台恒 PATH，drift 恒 0）
-## PATH → DRIFTING（干扰出现，冻结路径时钟）→ RETURNING（弹簧回程到冻结段点）
-##                        ↘ 干扰期间偏移 > ABANDON_PX → FREE（放弃回程，自由漂移）
+## 合并结局判定：先按条件（A/B/C），条件不明确时按 55/30/7/8 概率
+func _classify_merge(a: Storm, b: Storm, geo: Dictionary) -> int:
+	var r34a: float = float(geo["r34_a"])
+	var r34b: float = float(geo["r34_b"])
+	var ratio := maxf(r34a, r34b) / maxf(minf(r34a, r34b), 1.0)
+	var diff := absf(a.wind_kt - b.wind_kt)
+	var d_km: float = float(geo["d_km"])
+	var d_merge: float = float(geo["d_merge"])
+	if a.wind_kt < Const.MERGE_COLLAPSE_KT and b.wind_kt < Const.MERGE_COLLAPSE_KT \
+			and d_km < d_merge * Const.MERGE_COLLAPSE_DIST_FACTOR \
+			and (a.sst_here < Const.MERGE_COLLAPSE_SST or b.sst_here < Const.MERGE_COLLAPSE_SST \
+				or a.shear > Const.MERGE_COLLAPSE_SHEAR or b.shear > Const.MERGE_COLLAPSE_SHEAR):
+		return Storm.MergeOutcome.COLLAPSE
+	if ratio >= Const.MERGE_ABSORB_SIZE_RATIO or diff >= Const.MERGE_ABSORB_KT_DIFF:
+		return Storm.MergeOutcome.ABSORB
+	if ratio >= Const.MERGE_EVEN_SIZE_MIN and ratio <= Const.MERGE_EVEN_SIZE_MAX \
+			and diff < Const.MERGE_EVEN_KT_DIFF:
+		return Storm.MergeOutcome.WEAKEN_BOTH
+	var r := _rng.randf()
+	if r < Const.MERGE_PROB_ABSORB:
+		return Storm.MergeOutcome.ABSORB
+	elif r < Const.MERGE_PROB_ABSORB + Const.MERGE_PROB_WEAKEN:
+		return Storm.MergeOutcome.WEAKEN_BOTH
+	elif r < Const.MERGE_PROB_ABSORB + Const.MERGE_PROB_WEAKEN + Const.MERGE_PROB_COLLAPSE:
+		return Storm.MergeOutcome.COLLAPSE
+	return Storm.MergeOutcome.DISAPPEAR_ONE
+
+
+## 推进合并过渡（12h）；结束后结算结局。只由「对象 id 较小的一方」处理一次。
+func _step_merge_transitions(dt_h: float, finished: Array[Storm]) -> void:
+	if not Game.multi_mode:
+		return
+	for s in storms.duplicate():
+		if s.merge_state == Storm.MergeState.NONE:
+			continue
+		var p: Storm = s.merge_partner
+		if p == null or not is_instance_valid(p) or not storms.has(p):
+			s.merge_state = Storm.MergeState.NONE
+			s.merge_partner = null
+			continue
+		if s.get_instance_id() > p.get_instance_id():
+			continue
+		for st in [s, p]:
+			if st.merge_decay_per_h > 0.0:
+				st.wind_kt = maxf(0.0, st.wind_kt - st.merge_decay_per_h * dt_h)
+		s.merge_elapsed_h += dt_h
+		p.merge_elapsed_h = s.merge_elapsed_h
+		if s.merge_elapsed_h < Const.MERGE_HOURS:
+			continue
+		var outcome: int = int(s.merge_outcome)
+		var surv: Storm = s.merge_survivor
+		if surv == null:
+			surv = s
+		var vic: Storm = p if surv == s else s
+		match outcome:
+			Storm.MergeOutcome.ABSORB:
+				var base := maxf(s.merge_initial_wind, p.merge_initial_wind)
+				var bonus := _rng.randf_range(Const.MERGE_BONUS_MIN_KT, Const.MERGE_BONUS_MAX_KT)
+				surv.wind_kt = minf(base + bonus, base + Const.MERGE_BONUS_CAP_KT)
+				surv.r34_scale *= 1.15
+				finished.append(vic)
+			Storm.MergeOutcome.WEAKEN_BOTH:
+				var bonus2 := _rng.randf_range(0.0, 5.0)
+				surv.wind_kt += bonus2
+				surv.r34_scale *= 1.10
+				surv.merge_recover_h = Const.MERGE_REORG_DELAY_H
+				finished.append(vic)
+			Storm.MergeOutcome.COLLAPSE:
+				finished.append(s)
+				if p != s:
+					finished.append(p)
+			Storm.MergeOutcome.DISAPPEAR_ONE:
+				finished.append(vic)
+		for st in [s, p]:
+			st.merge_state = Storm.MergeState.NONE
+			st.merge_outcome = Storm.MergeOutcome.NONE
+			st.merge_partner = null
+			st.merge_survivor = null
+			st.merge_elapsed_h = 0.0
+			st.merge_decay_per_h = 0.0
+
+
+## 当前段路径切线方向（横向回拉只拉法向，不拉沿路径方向）
+func _path_tangent_dir(storm: Storm) -> Vector2:
+	if storm.waypoints.size() < 2:
+		return Vector2(1.0, 0.0)
+	var i := clampi(storm.segment, 0, storm.waypoints.size() - 2)
+	var d := storm.waypoints[i + 1] - storm.waypoints[i]
+	if d.length() < 0.001:
+		return Vector2(1.0, 0.0)
+	return d.normalized()
+
+
+## 每 tick 更新漂移速度/偏移（B 模型：泄漏积分逼近藤原目标速度；不冻结路径时钟）
 func _step_drift(storm: Storm, dt_h: float) -> void:
 	var force := storm.interference
 	var have_force := force.length() > 0.0001
 	var want := 1.0 if have_force else 0.0
 	storm.interference_level = move_toward(storm.interference_level, want,
 		dt_h / Const.INTERFERENCE_SMOOTH_H)
-	var active := storm.interference_level > Const.INTERFERENCE_EPS
-	match storm.drift_mode:
-		Storm.DriftMode.PATH:
-			if active:
-				# 干扰出现：冻结路径时钟，进入漂移
-				storm.drift_mode = Storm.DriftMode.DRIFTING
-				storm.drift_vel = Vector2.ZERO
-				storm.return_elapsed_h = 0.0
-		Storm.DriftMode.DRIFTING:
-			# 惯性：加速度 → 速度，阻尼衰减，再积分位移
-			storm.drift_vel += force * storm.interference_level * dt_h
-			storm.drift_vel *= exp(-dt_h / Const.DRAG_TAU_H)
-			storm.drift_offset += storm.drift_vel * dt_h
-			if not active:
-				if storm.drift_offset.length() > Const.ABANDON_PX:
-					# 离冻结段点太远 → 放弃回程，自由漂移
-					storm.drift_mode = Storm.DriftMode.FREE
-				else:
-					# 干扰消失 → 临界阻尼弹簧回程到冻结段点
-					storm.drift_mode = Storm.DriftMode.RETURNING
-					storm.return_target = storm.path_position()
-					storm.return_elapsed_h = 0.0
-		Storm.DriftMode.RETURNING:
-			if active:
-				# 回程中再次被干扰 → 放弃本次回程，继续漂移
-				storm.drift_mode = Storm.DriftMode.DRIFTING
-				storm.return_elapsed_h = 0.0
-			else:
-				# 临界阻尼弹簧：a = −ω²·d − 2ω·v
-				var omega := Const.RETURN_OMEGA
-				var accel := -storm.drift_offset * (omega * omega) \
-					- storm.drift_vel * (2.0 * omega)
-				storm.drift_vel += accel * dt_h
-				var max_speed := _path_speed_px_per_h(storm) * Const.RETURN_MAX_SPEED_FACTOR
-				if storm.drift_vel.length() > max_speed:
-					storm.drift_vel = storm.drift_vel.normalized() * max_speed
-				storm.drift_offset += storm.drift_vel * dt_h
-				storm.return_elapsed_h += dt_h
-				if storm.drift_offset.length() <= Const.SNAP_PX \
-						and storm.drift_vel.length() <= Const.SNAP_SPEED:
-					storm.drift_offset = Vector2.ZERO
-					storm.drift_vel = Vector2.ZERO
-					storm.drift_mode = Storm.DriftMode.PATH
-				elif storm.return_elapsed_h > Const.RETURN_TIMEOUT_H \
-						or storm.drift_offset.length() > Const.ABANDON_PX * 1.2:
-					storm.drift_mode = Storm.DriftMode.FREE
-		Storm.DriftMode.FREE:
-			# 自由漂移：保留惯性 + 慢阻尼；不再回路径（未来可加环境引导）
-			storm.drift_vel += force * storm.interference_level * dt_h
-			storm.drift_vel *= exp(-dt_h / Const.FREE_DRAG_TAU_H)
-			storm.drift_offset += storm.drift_vel * dt_h
+	var target_v := force * Const.DRAG_TAU_H * storm.interference_level
+	var k := 1.0 - exp(-dt_h / Const.DRAG_TAU_H)
+	storm.drift_vel = storm.drift_vel.lerp(target_v, k)
+	var max_v := Const.MAX_DRIFT_V_KMH * Const.KM_TO_WORLD_PX
+	if storm.drift_vel.length() > max_v:
+		storm.drift_vel = storm.drift_vel.normalized() * max_v
+	storm.drift_offset += storm.drift_vel * dt_h
+	storm.drift_mode = Storm.DriftMode.DRIFTING if storm.interference_level > Const.INTERFERENCE_EPS \
+		else Storm.DriftMode.PATH
+	if storm.interference_level > Const.INTERFERENCE_EPS:
+		storm.drift_calm_h = 0.0
+	else:
+		storm.drift_calm_h += dt_h
+	var offset_len := storm.drift_offset.length()
+	if storm.drift_calm_h >= Const.LATERAL_PULL_START_H \
+			and offset_len > Const.LATERAL_PULL_MIN_KM * Const.KM_TO_WORLD_PX:
+		var dir := _path_tangent_dir(storm)
+		var lateral := storm.drift_offset - dir * storm.drift_offset.dot(dir)
+		var pull_px_h := minf(Const.LATERAL_PULL_KMH, Const.LATERAL_PULL_MAX_KMH) * Const.KM_TO_WORLD_PX
+		var step := pull_px_h * dt_h
+		if lateral.length() <= step:
+			storm.drift_offset -= lateral
+		else:
+			storm.drift_offset -= lateral.normalized() * step
 	storm.interference = Vector2.ZERO
-
-
-## 当前段「正常路径前进速度」（世界 px / 模拟小时）；用于回程速度上限
-func _path_speed_px_per_h(storm: Storm) -> float:
-	if storm.waypoints.size() < 2:
-		return 1.0
-	var i := clampi(storm.segment, 0, storm.waypoints.size() - 2)
-	var seg_len := storm.waypoints[i].distance_to(storm.waypoints[i + 1])
-	return maxf(seg_len / float(Const.HOURS_PER_SEGMENT), 0.01)
-
-
 ## 原「计算风速增量」。返回值单位：节/天。
 ##
 ## 原「计算风速增量」。
@@ -512,8 +635,11 @@ func _wind_delta_rate(storm: Storm) -> float:
 	# ⑦ 赤道惩罚（kt/天 → 每 tick）
 	delta += equator_per_day / Const.TICKS_PER_DAY
 
-	# ⑦.1 多台风强度相互影响（kt/天 → 每 tick；骨架阶段为 0，等研究员公式）
+	# ⑦.1 多台风强度相互影响（kt/天 → 每 tick；研究员 §3.1 公式）
 	delta += storm.intensity_interact_per_day / Const.TICKS_PER_DAY
+	# B 结局合并后的「结构重组期」：增强速率减半
+	if storm.merge_recover_h > 0.0 and delta > 0.0:
+		delta *= 0.5
 
 	# ⑧ 变性附加衰减。参考没有这一项（它只靠「类型=-4」走温和公式）；
 	#    这是你决定保留的本工程附加项，原来按「节/天」写，
@@ -1559,17 +1685,24 @@ func status_lines() -> PackedStringArray:
 	out.append("海温：%.1f ℃    风切：%.1f" % [s.sst_here, s.shear_display])
 	out.append("巅峰：%d kt    ACE：%.2f" % [int(roundf(s.peak_wind_kt)), s.ace])
 	out.append("路径：%d / %d 段" % [s.segment, s.waypoints.size() - 1])
-	# 多台「半自动路径」状态（2026-11-29 v2）
+	# 多台「半自动路径」状态（2026-11-29 B 模型 / 研究员参数）
 	if s.merge_state != Storm.MergeState.NONE:
-		out.append("状态：合并过渡中")
+		match s.merge_outcome:
+			Storm.MergeOutcome.ABSORB:
+				out.append("状态：合并过渡中（大吞小）")
+			Storm.MergeOutcome.WEAKEN_BOTH:
+				out.append("状态：合并过渡中（势均力敌 · 互相减弱）")
+			Storm.MergeOutcome.COLLAPSE:
+				out.append("状态：合并过渡中（两败俱伤）")
+			_:
+				out.append("状态：合并过渡中")
 	else:
-		match s.drift_mode:
-			Storm.DriftMode.DRIFTING:
-				out.append("偏离：藤原干扰中（偏移 %.1f px）" % s.drift_offset.length())
-			Storm.DriftMode.RETURNING:
-				out.append("偏离：回程中（已 %.1f 小时）" % s.return_elapsed_h)
-			Storm.DriftMode.FREE:
-				out.append("偏离：自由漂移（已脱离路径）")
+		var off_km := s.drift_offset.length() * Const.WORLD_PX_TO_KM
+		if s.drift_mode == Storm.DriftMode.DRIFTING:
+			out.append("偏离：藤原干扰中（偏移 %.0f km）" % off_km)
+		elif off_km >= 1.0:
+			var warn := " · 预报失效" if s.drift_offset.length() > Const.FORECAST_INVALID_PX else ""
+			out.append("偏离：预报偏差 %.0f km%s" % [off_km, warn])
 	match s.phase:
 		Storm.Phase.TRANSITIONING:
 			out.append("状态：变性中 %.0f%%" % (s.transition_progress() * 100.0))
