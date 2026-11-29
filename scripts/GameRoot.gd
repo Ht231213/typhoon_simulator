@@ -535,7 +535,7 @@ func flash_init() -> void:
 	_flash_rect.color = Color(1, 1, 1, 0)
 	_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_flash_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_flash_rect.z_index = 100
+	_flash_rect.z_index = 30
 	add_child(_flash_rect)
 
 
