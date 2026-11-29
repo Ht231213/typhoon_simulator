@@ -20,6 +20,7 @@ const GRID_OVERLAY_PATH := "MapLayer/GridOverlay"
 @onready var results_panel: Control = %ResultsPanel
 @onready var zoom_out_button: Button = %ZoomOutButton
 @onready var zoom_in_button: Button = %ZoomInButton
+@onready var follow_check: CheckBox = %FollowCheck
 
 ## 调试面板（F6）。运行到 _ready 时才会被实例化出来。
 var debug_panel: Node = null
@@ -41,6 +42,13 @@ var _zoom_before_place := -1
 var _follow_storm: Storm = null
 var _follow_prev := Vector2.ZERO
 var _follow_cur := Vector2.ZERO
+## 「跟随」勾选框：默认勾选（放大时跟随选中台风）；没台风时禁用
+var _follow_enabled := true
+## 右键拖动平移（非投放环节、放大状态）
+var _panning := false
+## 不跟随时的手动画面位置（map_layer.position）
+var _manual_pos := Vector2.ZERO
+var _manual_valid := false
 
 
 func _ready() -> void:
@@ -93,9 +101,13 @@ func _ready() -> void:
 	sidebar.visible = true
 	results_panel.visible = false
 
-	# 地图缩放 / 跟随（2026-11-22）：侧栏底部 − / ＋ 两个按钮
+	# 地图缩放 / 跟随 / 平移（2026-11-22，2026-11-29 改）
 	zoom_out_button.pressed.connect(_on_zoom_step.bind(-1))
 	zoom_in_button.pressed.connect(_on_zoom_step.bind(1))
+	follow_check.add_theme_icon_override("unchecked", _make_check_icon(false))
+	follow_check.add_theme_icon_override("checked", _make_check_icon(true))
+	follow_check.set_pressed_no_signal(true)
+	follow_check.toggled.connect(_on_follow_toggled)
 	# 投放环节强制 1x（规则④）：进入锁 1x、退出恢复原倍数
 	path_editor.placement_changed.connect(_on_placement_changed)
 	# 点击地图但当前不能投放（冷却 / 暂停 / 上限）→ 把原因显示到侧栏，不再静默吞掉
@@ -112,6 +124,9 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# 右键拖动平移（非投放环节 / 放大状态）；投放环节的右键仍交给 PathEditor 撤销
+	if _handle_pan_input(event):
+		return
 	if not (event is InputEventKey) or not event.pressed or event.echo:
 		return
 	match (event as InputEventKey).keycode:
@@ -194,23 +209,38 @@ func _can_auto_place() -> bool:
 	return ok
 
 
-# ============================ 地图缩放 / 跟随（2026-11-22） ============================
-# 手写镜头：沿用 map_layer.scale / position（不引入 Camera2D，UI 不受影响）。
-#   1x        = 适应窗口看全图（原有行为）
-#   2x ~ 8x   = 只放大地图，并把「侧栏选中的那场台风」放到 MapArea 中心；
-#               没有活跃台风时保持地图中心。
-# 跟随到地图边缘时把 position 夹紧，保证地图边不会缩进 MapArea（不露深色底）。
+# ============================ 地图缩放 / 跟随 / 平移（2026-11-22；2026-11-29 加跟随勾选+右键拖动） ============================
+# 手写镜头：沿用 map_layer.scale / position。
+#   1x        = 适应窗口看全图
+#   2x~8x     = 放大地图；「跟随」勾选时跟选中台风，未勾选时保持手动位置/可右键拖动
+# 「跟随」默认勾选；没有台风时禁止跟随（但**允许放大**，此时只能拖动看地图）。
+# 右键拖动只在「放大 + 非投放环节」生效；投放环节右键仍然撤销路径点。
 
-## 窗口/地图区尺寸变了：重算「适应窗口」scale，再按当前档位套用
+## 窗口/地图区尺寸变了：重算「适应窗口」scale；未跟随时以当前画面中心为锚点重算
 func _relayout() -> void:
 	var avail := map_area.size
 	if avail.x <= 1.0 or avail.y <= 1.0:
 		return
+	var world_center := _view_center_world()
 	_fit_scale = minf(avail.x / Const.MAP_W, avail.y / Const.MAP_H)
+	var zoom: float = ZOOM_LEVELS[_zoom_index]
+	var follow_now := _follow_enabled and sim.focus_storm() != null
+	if zoom > 1.0001 and not follow_now:
+		var s := _fit_scale * zoom
+		_manual_pos = avail * 0.5 - world_center * s
+		_manual_valid = true
 	_apply_view()
 
 
-## 按当前缩放档位计算 map_layer 的 scale / position
+## 当前画面中心对应的世界坐标（用于缩放/窗口变化时保持视觉锚点）
+func _view_center_world() -> Vector2:
+	var s := _fit_scale * ZOOM_LEVELS[_zoom_index]
+	if s <= 0.001:
+		return Vector2(Const.MAP_W, Const.MAP_H) * 0.5
+	return (map_area.size * 0.5 - map_layer.position) / s
+
+
+## 按当前缩放档位 / 跟随状态计算 map_layer 的 scale / position
 func _apply_view() -> void:
 	var avail := map_area.size
 	if avail.x <= 1.0 or avail.y <= 1.0:
@@ -218,20 +248,28 @@ func _apply_view() -> void:
 	var zoom: float = ZOOM_LEVELS[_zoom_index]
 	var s := _fit_scale * zoom
 	var map_size := Vector2(Const.MAP_W, Const.MAP_H) * s
-	var pos := (avail - map_size) * 0.5          # 默认：地图居中
-	if zoom > 1.0001:
+	var pos: Vector2
+	if zoom <= 1.0001:
+		pos = (avail - map_size) * 0.5          # 1x：适应窗口居中
+		_manual_valid = false
+	else:
 		var focus := sim.focus_storm()
-		if focus != null:
-			# 把**侧栏选中的台风**放到 MapArea 中心（新生成的不抢镜头）；再去夹紧
+		if _follow_enabled and focus != null:
+			# 跟随选中台风（新生成的不抢镜头）
 			pos = avail * 0.5 - _follow_position(focus) * s
+		elif _manual_valid:
+			pos = _manual_pos                  # 手动平移位置
+		else:
+			pos = (avail - map_size) * 0.5
 		pos = _clamp_view(pos, map_size, avail)
+		_manual_pos = pos
+		_manual_valid = true
 	map_layer.scale = Vector2(s, s)
 	map_layer.position = pos
 	_refresh_zoom_buttons()
 
 
-## 跟随目标的亚 tick 插值：台风世界坐标每物理 tick（30Hz）才变一次，
-## 8x 下直接跟会每 tick 跳 8 倍像素；这里插值到 60fps，镜头才平滑。
+## 跟随目标的亚 tick 插值（8x 下每 tick 跳 8 倍像素，插值到 60fps 才平滑）
 func _follow_position(storm: Storm) -> Vector2:
 	var w := storm.actual_world_position()
 	if storm != _follow_storm:
@@ -259,28 +297,60 @@ func _clamp_view(pos: Vector2, map_size: Vector2, avail: Vector2) -> Vector2:
 
 func _on_zoom_step(dir: int) -> void:
 	if _zoom_locked:
-		return                       # 投放环节锁定 1x（规则④）
-	if dir > 0 and sim.focus_storm() == null:
-		return                       # 没有台风可跟随 → 不能放大（强制 1x）
+		return                       # 投放环节锁定 1x
+	var world_center := _view_center_world()
+	var follow_now := _follow_enabled and sim.focus_storm() != null
 	_zoom_index = clampi(_zoom_index + dir, 0, ZOOM_LEVELS.size() - 1)
-	_apply_view()
 	var zoom: float = ZOOM_LEVELS[_zoom_index]
+	if zoom > 1.0001 and not follow_now:
+		# 未跟随：以当前画面中心为锚点缩放，避免跳回地图中心
+		var s := _fit_scale * zoom
+		_manual_pos = map_area.size * 0.5 - world_center * s
+		_manual_valid = true
+	_apply_view()
 	if zoom <= 1.0:
 		sidebar._on_notice("地图缩放：1x（适应窗口看全图）")
-	else:
-		var focus := sim.focus_storm()
+	elif _follow_enabled and sim.focus_storm() != null:
 		sidebar._on_notice("地图缩放：%dx（跟随 %s）" % [
-			int(zoom), focus.number_text() if focus != null else "地图中心"])
+			int(zoom), sim.focus_storm().number_text()])
+	else:
+		sidebar._on_notice("地图缩放：%dx（自由平移：右键拖动）" % int(zoom))
 
 
 func _refresh_zoom_buttons() -> void:
-	# 没有台风可跟随时**不能放大**（用户 2026-11-22：没台风就强制 1x，按钮禁用）
-	var can_follow := sim.focus_storm() != null
+	# 没台风也允许放大（只是不能跟随）；只有投放锁定时禁用
 	zoom_out_button.disabled = _zoom_locked or _zoom_index <= 0
-	zoom_in_button.disabled = _zoom_locked or not can_follow or _zoom_index >= ZOOM_LEVELS.size() - 1
+	zoom_in_button.disabled = _zoom_locked or _zoom_index >= ZOOM_LEVELS.size() - 1
 
 
-## 规则④（2026-11-22）：进入投放环节强制 1x 并锁定缩放；退出后恢复原倍数
+## 「跟随」勾选框：没台风时禁用（但保持勾选状态，台风回来自动恢复跟随）
+func _refresh_follow_checkbox() -> void:
+	if follow_check == null:
+		return
+	follow_check.disabled = sim.focus_storm() == null
+	follow_check.set_pressed_no_signal(_follow_enabled)
+
+
+func _set_follow_enabled(on: bool) -> void:
+	_follow_enabled = on
+	if follow_check != null:
+		follow_check.set_pressed_no_signal(on)
+
+
+func _on_follow_toggled(pressed: bool) -> void:
+	_follow_enabled = pressed
+	if pressed:
+		# 勾选「跟随」但当前没选中 → 自动选第一场
+		if sim.focus_storm() == null and not sim.storms.is_empty():
+			sim.select_storm_index(0)
+		_apply_view()
+	else:
+		# 取消跟随：以当前画面为手动位置
+		_manual_pos = map_layer.position
+		_manual_valid = _zoom_index > 0
+
+
+## 规则④：进入投放环节强制 1x 并锁定缩放；退出后恢复原倍数
 func _on_placement_changed(in_placement: bool) -> void:
 	_zoom_locked = in_placement
 	if in_placement:
@@ -295,24 +365,81 @@ func _on_placement_changed(in_placement: bool) -> void:
 			_apply_view()
 		_zoom_before_place = -1
 	_refresh_zoom_buttons()
+	_refresh_follow_checkbox()
 
 
-## 放大状态下每帧更新跟随目标：
-##   · 跟随目标 = 侧栏选中的台风（focus_storm；新生成台风不会抢镜头）
-##   · 选中台风消散时由 TyphoonSim 自动切到下一场；全部消散 → 自动回 1x（规则③）
+## 右键拖动平移：仅「放大 + 非投放环节」生效；拖动即取消「跟随」
+func _handle_pan_input(event: InputEvent) -> bool:
+	if path_editor != null and path_editor.in_placement:
+		return false
+	if _zoom_index <= 0:
+		return false
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed:
+				_panning = true
+				_manual_pos = map_layer.position
+				_manual_valid = true
+				_set_follow_enabled(false)
+				sidebar._on_notice("拖动画面中（已取消跟随；可在侧栏重新勾选「跟随」）")
+			else:
+				_panning = false
+			get_viewport().set_input_as_handled()
+			return true
+	elif event is InputEventMouseMotion and _panning:
+		var mm := event as InputEventMouseMotion
+		var s := _fit_scale * ZOOM_LEVELS[_zoom_index]
+		var map_size := Vector2(Const.MAP_W, Const.MAP_H) * s
+		_manual_pos = _clamp_view(_manual_pos + mm.relative, map_size, map_area.size)
+		_manual_valid = true
+		map_layer.position = _manual_pos
+		get_viewport().set_input_as_handled()
+		return true
+	return false
+
+
+## 每帧：刷新按钮/勾选框状态；跟随有效时对准选中台风，否则保持手动位置
 func _process(_delta: float) -> void:
-	# ESC 全暂停时锁定画面：本节点是 ALWAYS，不能让跟随插值在暂停时继续改动镜头
 	if get_tree().paused:
 		return
 	_refresh_zoom_buttons()
+	_refresh_follow_checkbox()
 	if _zoom_locked:
 		return
 	if _zoom_index > 0:
-		if sim.focus_storm() == null:
-			# 用户 2026-11-22：没有台风可跟随时强制回 1x（按钮也禁用）
-			_zoom_index = 0
-			sidebar._on_notice("地图缩放：1x（暂无活跃台风）")
+		if _follow_enabled and sim.focus_storm() == null:
+			# 台风没了：保持当前画面，不再强制回 1x（用户可以继续放大/拖动）
+			_manual_pos = map_layer.position
+			_manual_valid = true
 		_apply_view()
+
+
+## 自绘 18×18 checkbox 图标（深色主题下原生图标对比度太低，和设置页一致）
+func _make_check_icon(on: bool) -> ImageTexture:
+	var s := 18
+	var img := Image.create(s, s, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var border := Color(0.78, 0.82, 0.9, 1.0)
+	var fill := Color(0.22, 0.25, 0.32, 1.0)
+	for x in s:
+		for y in s:
+			var edge := (x == 0 or y == 0 or x == s - 1 or y == s - 1)
+			if edge:
+				img.set_pixel(x, y, border)
+			elif (x == 1 or y == 1 or x == s - 2 or y == s - 2):
+				img.set_pixel(x, y, border.darkened(0.25))
+			else:
+				img.set_pixel(x, y, fill)
+	if on:
+		var white := Color(1, 1, 1, 1)
+		for k in range(3, 9):
+			img.set_pixel(k, 8 + (k - 3) / 2, white)
+			img.set_pixel(k, 9 + (k - 3) / 2, white)
+		for k in range(8, 15):
+			img.set_pixel(k, 12 - (k - 8), white)
+			img.set_pixel(k, 13 - (k - 8), white)
+	return ImageTexture.create_from_image(img)
 
 
 # ============================ 风季结束 ============================
