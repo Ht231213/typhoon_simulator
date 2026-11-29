@@ -412,7 +412,7 @@ func _build_export_page() -> void:
 	page.add_child(SettingsStyleClass.group_box("最佳路径数据集",
 		[best_track_check, fmt_row, best_track_dir_label]))
 
-'	# ── ③ 模拟参数重置（只重置 simulation.cfg，下一局生效；不碰 GameSettings）──
+	# ── ③ 模拟参数重置（只重置 simulation.cfg，下一局生效；不碰 GameSettings）──
 	reset_config_button = Button.new()
 	reset_config_button.custom_minimum_size = Vector2(320, 44)
 	reset_config_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -430,7 +430,7 @@ func _build_export_page() -> void:
 	reset_config_confirm.confirmed.connect(_on_reset_config_confirmed)
 	add_child(reset_config_confirm)
 
-	_setup_best_track_format_options()'
+	_setup_best_track_format_options()
 
 
 ## 「导出方式」下拉：顺序/允许值以 `GameSettings.BEST_TRACK_FORMATS` 为唯一真源，
