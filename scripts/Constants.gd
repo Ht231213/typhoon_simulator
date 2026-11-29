@@ -526,16 +526,18 @@ const WORLD_PX_TO_KM := 1.0 / 0.0973
 
 ## 引导调整时间常数（小时）：a = v_target/τ；研究员 §5.2
 const DRAG_TAU_H := 6.0
-## 藤原互旋公式 K：v_rel = K·(V1+V2)/d [km/h]（研究员 §2.3）
+## 藤原互旋公式 K：v_rel = K·(V1+V2)/d [km/h]（研究员真实值 50）
 const FUJIWHARA_K := 50.0
-## 单对每颗的互旋线速度上限（km/h）
-const FUJIWHARA_MAX_V_KMH := 12.0
+## 游戏性放大系数（2026-11-29 用户：影响幅度太小；建议 ×2，可回退 1.0）
+const FUJIWHARA_GAME_SCALE := 2.0
+## 单对每颗的互旋线速度上限（km/h；配合 GAME_SCALE 提到 20）
+const FUJIWHARA_MAX_V_KMH := 20.0
 ## 单对路径加速度上限（px/h²）：a = v_target/τ
 const FUJIWHARA_MAX_ACCEL := 0.35
 ## N 体（≤6 台）叠加后的总加速度上限（px/h²）
 const MAX_INTERFERENCE_ACCEL := 0.7
 ## drift 总速度上限（km/h，防多对叠加过大）
-const MAX_DRIFT_V_KMH := 20.0
+const MAX_DRIFT_V_KMH := 25.0
 ## 干扰强度淡入淡出时长（模拟小时）
 const INTERFERENCE_SMOOTH_H := 0.75
 const INTERFERENCE_EPS := 0.01
@@ -549,8 +551,8 @@ const LATERAL_PULL_MIN_KM := 10.0      # 偏差小于 ~10km 不回拉
 const FORECAST_INVALID_PX := 100.0
 
 ## 强度压制（研究员 §3.1/§8.3）：S = -6·g²·2w_j/(w_i+w_j) [kt/天]
-const SUPPRESS_MAX_KT_PER_DAY := 6.0
-const SUPPRESS_TOTAL_CAP_KT_PER_DAY := 8.0
+const SUPPRESS_MAX_KT_PER_DAY := 8.0
+const SUPPRESS_TOTAL_CAP_KT_PER_DAY := 10.0
 ## 距离衰减：g = clamp(1 - d/d_int, 0, 1)；d_int 见 pair_geometry
 
 ## 合并（研究员 §2.5/§3.2/§8.4）
@@ -559,6 +561,15 @@ const MERGE_KM_MAX := 420.0
 const MERGE_CAP_KM_MIN := 350.0        # d_cap = clamp(0.9(R34a+R34b), 350, 650)
 const MERGE_CAP_KM_MAX := 650.0
 const MERGE_HOURS := 12.0
+## 捕获阶段：中心距持续减小 >= 此小时数才允许合并/甩飞（2026-11-29 用户批）
+const MERGE_APPROACH_H := 6.0
+## 捕获后先 roll 甩飞：40% 甩飞 / 60% 进入合并
+const EJECT_PROB := 0.4
+## 被甩者获得的速度（km/h）与给对方的反冲比例
+const EJECT_SPEED_KMH := 25.0
+const EJECT_RECOIL := 0.25
+## 同一对台风甩飞后的冷却（小时），防反复甩
+const EJECT_COOLDOWN_H := 48.0
 const MERGE_ABSORB_SIZE_RATIO := 1.8   # A 大吞小：R34 比 ≥1.8 或 kt 差 ≥40
 const MERGE_ABSORB_KT_DIFF := 40.0
 const MERGE_BONUS_MIN_KT := 3.0        # 幸存者 = 取大 + 3~8（上限 +10）
