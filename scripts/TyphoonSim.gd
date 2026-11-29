@@ -264,6 +264,24 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 ## 所以台风可以一路涨到几百节——参考工程自己的存档里 `巅峰风速 = 503.54`。
 ##
 ## ⚠ 山区（参考里额外 −1）暂缺：没有山区掩膜，你决定先不做。
+## 赤道惩罚：返回 kt/天（负数 = 削弱）。2026-11-29 用户规则：
+##   纬度 > 2°N → 0；
+##   1°N < 纬度 ≤ 2°N → 仅 TS+（kt≥34）主罚；
+##   纬度 ≤ 1°N（含跨赤道/南半球）→ 所有等级：TS+ 主罚，<34 轻罚。
+## ⚠ 单位是 kt/天（不是每 tick）；调用方要除以 Const.TICKS_PER_DAY 再叠加。
+func equator_penalty_per_day(storm: Storm) -> float:
+	var lat := storm.latitude
+	if lat > Const.EQUATOR_MAIN_LAT:
+		return 0.0
+	if lat > Const.EQUATOR_ALL_LAT:
+		if storm.wind_kt >= Const.EQUATOR_TS_KT:
+			return -Const.EQUATOR_MAIN_KT_PER_DAY
+		return 0.0
+	if storm.wind_kt >= Const.EQUATOR_TS_KT:
+		return -Const.EQUATOR_MAIN_KT_PER_DAY
+	return -Const.EQUATOR_LOW_KT_PER_DAY
+
+
 func _wind_delta_rate(storm: Storm) -> float:
 	# ① 海温效应。
 	#    ⚠ 参考原文在这里是三段分支（ΔT>3.5 → ×0.8 / 1<ΔT<3.5 → ×0.3 / 其余 → ×0.8），
@@ -287,15 +305,9 @@ func _wind_delta_rate(storm: Storm) -> float:
 	if storm.shear > 10.0:
 		shear_effect = (storm.shear - 10.0) * -0.002
 
-	# ③ 地转偏向力。参考按**半球**分开判断：
-	#    北半球看「纬度 < 2」，南半球看「−2 < 纬度」
-	var coriolis_effect := 0.0
-	if storm.northern:
-		if storm.latitude < 2.0:
-			coriolis_effect = -1.0
-	else:
-		if -2.0 < storm.latitude:
-			coriolis_effect = -1.0
+	# ③ 赤道惩罚（2026-11-29 用户新规则，用**带符号纬度**，不再按 northern 分支）：
+	#    详见 Const.EQUATOR_*；单位是 kt/天，后面按 TICKS_PER_DAY 换算成每 tick 增量。
+	var equator_per_day := equator_penalty_per_day(storm)
 
 	# ④ 主体增量。参考判的是 `类型 = -4`（温带气旋）；
 	#    本工程用 phase 表达（你决定保留双条件+渐变那套）。
@@ -347,8 +359,8 @@ func _wind_delta_rate(storm: Storm) -> float:
 	if storm.phase == Storm.Phase.SUBTROPICAL:
 		delta -= 1.5 / float(Const.TICKS_PER_DAY)
 
-	# ⑦ 科氏项
-	delta += coriolis_effect * (storm.wind_kt / 20.0)
+	# ⑦ 赤道惩罚（kt/天 → 每 tick）
+	delta += equator_per_day / Const.TICKS_PER_DAY
 
 	# ⑧ 变性附加衰减。参考没有这一项（它只靠「类型=-4」走温和公式）；
 	#    这是你决定保留的本工程附加项，原来按「节/天」写，
@@ -897,10 +909,10 @@ func _check_particle_events(storm: Storm, prev: int, cat: int, st: Dictionary) -
 	while not hist.is_empty() and now - int(hist[0]["ms"]) > 1000:
 		hist.pop_front()
 	var view := _view_of(storm)
-	# note_ts：TD → TS 的瞬间
-	if prev == Const.CAT_DEPRESSION and cat == Const.CAT_TROPICAL_STORM:
+	# note_ts：增强为 TS 的瞬间（任何 <TS 档 → TS+）。
+	# ⚠ 只放粒子不动音效：声音由 _check_category_sfx 里的 ts 分支统一处理，避免重复播。
+	if prev < Const.CAT_TROPICAL_STORM and cat >= Const.CAT_TROPICAL_STORM:
 		view.play_effect_video("note_ts", storm.current_world_position())
-		_play_event_sfx("ts")
 	# ERI：统计 1 秒内的累计升幅
 	var gain := 0
 	for e in hist:

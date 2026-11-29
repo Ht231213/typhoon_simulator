@@ -521,6 +521,16 @@ func _base_icon_kind() -> String:
 		return "x"
 
 
+## 图标 ID 对应的等级是否 **低于 TS**（x/l/d/sd）→ 不记录旋转相位
+## ID 形如 "mainicon.icon.north.<kind>"；内置方案不走这里。
+func _icon_id_below_ts(id: String) -> bool:
+	if id == "":
+		return true
+	var parts := id.split(".")
+	var kind := str(parts[parts.size() - 1]) if not parts.is_empty() else ""
+	return kind in ["x", "l", "d", "sd"]
+
+
 ## 登陆特效 ID（TD 以下没有）
 func _landfall_id(kt: float) -> String:
 	if kt >= 137.0:
@@ -601,7 +611,11 @@ func _update_icon() -> void:
 	_procedural_icon = false
 	if id != _icon_video_id or _icon_video.stream == null:
 		var phase := 0.0
-		if _icon_video_id != "" and _icon_video.visible:
+		# 2026-11-29 用户规则：等级 < TS（x/l/d/sd）**不记录旋转相位**；
+		# 升到 TS 时新图标 **从第 0 帧开始播**（不再接着低档素材的相位）。
+		# TS 及以上之间保持相位对齐（旋转连续）。
+		if _icon_video_id != "" and _icon_video.visible \
+				and not _icon_id_below_ts(_icon_video_id):
 			phase = fmod(maxf(_icon_video.stream_position, 0.0), VIDEO_PHASE_SECONDS)
 		# 旧视频留到 prev 里继续播 → 0.25 s 叠化
 		if _icon_video.visible and _icon_video.stream != null:
@@ -615,6 +629,9 @@ func _update_icon() -> void:
 		_icon_video.stream = stream
 		_icon_video.play()
 		_icon_video.stream_position = phase
+		# 从 <TS 升到 TS+：强制从 0 开始（play() 本身从 0，再显式归零防边界）
+		if _icon_id_below_ts(_icon_video_id) == false and phase == 0.0:
+			_icon_video.stream_position = 0.0
 	_icon_fade = 1.0
 	_icon_fading = false
 	var d := icon_diameter_for(icon_diameter, live_intensity)
