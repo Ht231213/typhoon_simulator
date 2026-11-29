@@ -1,0 +1,149 @@
+extends Node
+## 可调模拟参数（2026-11-29）：config/simulation.cfg 的 [fujiwhara]/[merge]/[equator]/[path] 等段。
+## 物理/藤原/合并参数改了要**下一局生效**；图标方案/窗口/音量走 GameSettings，立即生效。
+## 这里只保存“值”；使用方读取 Config.f(group,key,默认值)。Constants.gd 仍是代码默认值来源。
+
+const CONFIG_RES := "res://config/simulation.cfg"
+const CONFIG_EXE_NAME := "simulation.cfg"
+const DEFAULTS_RES := "res://config/simulation_defaults.cfg"
+
+var values: Dictionary = {}
+var load_source := "（内置默认值）"
+var _cfg: ConfigFile = ConfigFile.new()
+
+
+func _ready() -> void:
+	reload()
+
+
+func _defaults() -> Dictionary:
+	return {
+		"fujiwhara": {
+			"k": Const.FUJIWHARA_K,
+			"game_scale": Const.FUJIWHARA_GAME_SCALE,
+			"max_v_kmh": Const.FUJIWHARA_MAX_V_KMH,
+			"max_accel": Const.FUJIWHARA_MAX_ACCEL,
+			"max_drift_kmh": Const.MAX_DRIFT_V_KMH,
+			"near_boost": Const.FUJIWHARA_NEAR_BOOST,
+			"drag_tau_h": Const.DRAG_TAU_H,
+			"lateral_pull_kmh": Const.LATERAL_PULL_KMH,
+			"lateral_pull_max_kmh": Const.LATERAL_PULL_MAX_KMH,
+			"lateral_pull_start_h": Const.LATERAL_PULL_START_H,
+			"lateral_pull_min_km": Const.LATERAL_PULL_MIN_KM,
+			"abandon_px": Const.FORECAST_INVALID_PX,
+			"strength_max_px": Const.STRENGTH_RANGE_MAX_PX,
+			"strength_min_px": Const.STRENGTH_RANGE_MIN_PX,
+			"strength_full_kt": Const.STRENGTH_RANGE_FULL_KT,
+			"suppress_max_kt_day": Const.SUPPRESS_MAX_KT_PER_DAY,
+			"suppress_cap_kt_day": Const.SUPPRESS_TOTAL_CAP_KT_PER_DAY,
+		},
+		"merge": {
+			"hours": Const.MERGE_HOURS,
+			"approach_h": Const.MERGE_APPROACH_H,
+			"eject_prob": Const.EJECT_PROB,
+			"eject_speed_kmh": Const.EJECT_SPEED_KMH,
+			"eject_recoil": Const.EJECT_RECOIL,
+			"eject_cooldown_h": Const.EJECT_COOLDOWN_H,
+			"merge_km_min": Const.MERGE_KM_MIN,
+			"merge_km_max": Const.MERGE_KM_MAX,
+			"cap_km_min": Const.MERGE_CAP_KM_MIN,
+			"cap_km_max": Const.MERGE_CAP_KM_MAX,
+			"absorb_size_ratio": Const.MERGE_ABSORB_SIZE_RATIO,
+			"absorb_kt_diff": Const.MERGE_ABSORB_KT_DIFF,
+			"weaken_both_kt": Const.MERGE_WEAKEN_BOTH_KT,
+			"reorg_delay_h": Const.MERGE_REORG_DELAY_H,
+			"collapse_kt": Const.MERGE_COLLAPSE_KT,
+			"collapse_dist_factor": Const.MERGE_COLLAPSE_DIST_FACTOR,
+			"collapse_sst": Const.MERGE_COLLAPSE_SST,
+			"collapse_shear": Const.MERGE_COLLAPSE_SHEAR,
+			"mature_remaining_kt": Const.MERGE_REMAINING_MATURE_KT,
+			"develop_remaining_kt": Const.MERGE_REMAINING_DEVELOP_KT,
+			"env_sst_min": Const.MERGE_ENV_SST_MIN,
+			"env_shear_max": Const.MERGE_ENV_SHEAR_MAX,
+			"weaken_median_kt": Const.MERGE_WEAKEN_MEDIAN_KT,
+			"weaken_min_kt": Const.MERGE_WEAKEN_MIN_KT,
+			"enhance_median_kt": Const.MERGE_ENHANCE_MEDIAN_KT,
+			"enhance_min_kt": Const.MERGE_ENHANCE_MIN_KT,
+			"enhance_max_kt": Const.MERGE_ENHANCE_MAX_KT,
+			"prob_mature_weaken": 0.80,
+			"prob_mature_neutral": 0.12,
+			"prob_mature_enhance": 0.08,
+			"prob_develop_weaken": 0.40,
+			"prob_develop_neutral": 0.22,
+			"prob_develop_enhance": 0.38,
+			"prob_unknown_weaken": 0.65,
+			"prob_unknown_neutral": 0.18,
+			"prob_unknown_enhance": 0.17,
+		},
+		"equator": {
+			"main_lat": Const.EQUATOR_MAIN_LAT,
+			"all_lat": Const.EQUATOR_ALL_LAT,
+			"ts_kt": Const.EQUATOR_TS_KT,
+			"main_kt_day": Const.EQUATOR_MAIN_KT_PER_DAY,
+			"low_kt_day": Const.EQUATOR_LOW_KT_PER_DAY,
+		},
+		"path": {
+			"drag_tau_h": Const.DRAG_TAU_H,
+			"lateral_pull_kmh": Const.LATERAL_PULL_KMH,
+			"lateral_pull_max_kmh": Const.LATERAL_PULL_MAX_KMH,
+			"lateral_pull_start_h": Const.LATERAL_PULL_START_H,
+			"lateral_pull_min_km": Const.LATERAL_PULL_MIN_KM,
+			"abandon_px": Const.FORECAST_INVALID_PX,
+		},
+	}
+
+
+func reload() -> void:
+	values = _defaults()
+	var path := CONFIG_RES
+	var over := OS.get_executable_path().get_base_dir().path_join(CONFIG_EXE_NAME)
+	if FileAccess.file_exists(over):
+		path = over
+	load_source = path
+	var err := _cfg.load(path)
+	if err != OK:
+		# 兼容 BOM：手动读文本再 parse
+		_cfg = ConfigFile.new()
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f == null:
+			return
+		var text := f.get_as_text()
+		f.close()
+		if text.length() > 0 and text.unicode_at(0) == 0xFEFF:
+			text = text.substr(1)
+		_cfg.parse(text)
+	for group in values.keys():
+		for key in (values[group] as Dictionary).keys():
+			var section: String = group
+			var lookup_key: String = key
+			if _cfg.has_section_key(section, lookup_key):
+				var v: Variant = _cfg.get_value(section, lookup_key)
+				if typeof(v) in [TYPE_INT, TYPE_FLOAT]:
+					values[group][key] = float(v)
+				elif typeof(v) == TYPE_BOOL:
+					values[group][key] = 1.0 if bool(v) else 0.0
+
+
+func f(group: String, key: String, fallback: float) -> float:
+	if values.has(group) and (values[group] as Dictionary).has(key):
+		return float(values[group][key])
+	return fallback
+
+
+## 把当前默认值写回 config/simulation.cfg（不重启，物理参数下一局生效）
+func reset_to_defaults() -> bool:
+	var defaults := _defaults()
+	var lines := PackedStringArray()
+	lines.append("; 由游戏内「重置设置文件」生成；物理参数下一局生效")
+	for group in defaults.keys():
+		lines.append("")
+		lines.append("[%s]" % group)
+		for key in (defaults[group] as Dictionary).keys():
+			lines.append("%s=%.6f" % [key, float(defaults[group][key])])
+	var f := FileAccess.open(CONFIG_RES, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string("\n".join(lines) + "\n")
+	f.close()
+	reload()
+	return true

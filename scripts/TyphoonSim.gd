@@ -333,7 +333,7 @@ func _step_multi_interactions(dt_h: float) -> void:
 			s.interference = s.interference.normalized() * Const.MAX_INTERFERENCE_ACCEL
 		# 强度压制只有负值，且单台上限 -8 kt/天
 		s.intensity_interact_per_day = maxf(s.intensity_interact_per_day,
-			-Const.SUPPRESS_TOTAL_CAP_KT_PER_DAY)
+			-GameConfig.f("fujiwhara", "suppress_cap_kt_day", Const.SUPPRESS_TOTAL_CAP_KT_PER_DAY))
 
 
 ## 单对几何：距离 / R34 / d_int / d_merge / d_cap / g / T / 权重（路径和强度共用）
@@ -348,9 +348,9 @@ func _pair_geometry(a: Storm, b: Storm) -> Dictionary:
 	var d_int := clampf(rf_a + rf_b, 1400.0, 1900.0)
 	# 第二阶段（强度）：约 100px 起步；C2 以下随平均 kt 降低而收缩（极弱≈30px）
 	var avg_kt := (a.wind_kt + b.wind_kt) * 0.5
-	var kt_t := clampf(avg_kt / Const.STRENGTH_RANGE_FULL_KT, 0.0, 1.0)
-	var d_strength_px := lerpf(Const.STRENGTH_RANGE_MIN_PX,
-		Const.STRENGTH_RANGE_MAX_PX, kt_t * kt_t)
+	var kt_t := clampf(avg_kt / GameConfig.f("fujiwhara", "strength_full_kt", Const.STRENGTH_RANGE_FULL_KT), 0.0, 1.0)
+	var d_strength_px := lerpf(GameConfig.f("fujiwhara", "strength_min_px", Const.STRENGTH_RANGE_MIN_PX),
+		GameConfig.f("fujiwhara", "strength_max_px", Const.STRENGTH_RANGE_MAX_PX), kt_t * kt_t)
 	var d_strength := d_strength_px * Const.WORLD_PX_TO_KM
 	var d_merge := clampf(0.5 * (r34a + r34b), Const.MERGE_KM_MIN, Const.MERGE_KM_MAX)
 	var d_cap := clampf(0.9 * (r34a + r34b), Const.MERGE_CAP_KM_MIN, Const.MERGE_CAP_KM_MAX)
@@ -374,13 +374,13 @@ func _step_fujiwhara(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> Vector
 	if interference_override.is_valid():
 		return interference_override.call(a, b)
 	var d_km: float = maxf(float(geo["d_km"]), 1.0)
-	var near_boost := 1.0 + Const.FUJIWHARA_NEAR_BOOST \
+	var near_boost := 1.0 + GameConfig.f("fujiwhara", "near_boost", Const.FUJIWHARA_NEAR_BOOST) \
 		* clampf(1.0 - d_km / maxf(float(geo["d_int"]), 1.0), 0.0, 1.0)
-	var v_rel := Const.FUJIWHARA_K * Const.FUJIWHARA_GAME_SCALE \
+	var v_rel := GameConfig.f("fujiwhara", "k", Const.FUJIWHARA_K) * GameConfig.f("fujiwhara", "game_scale", Const.FUJIWHARA_GAME_SCALE) \
 		* (a.wind_kt + b.wind_kt) / d_km * near_boost     # km/h（K × 游戏系数 × 近距增强）
 	var self_w: float = float(geo["w_a"]) if a == geo.get("storm_a") else float(geo["w_b"])
 	var other_w: float = float(geo["w_b"]) if a == geo.get("storm_a") else float(geo["w_a"])
-	var v_self := minf(Const.FUJIWHARA_MAX_V_KMH,
+	var v_self := minf(GameConfig.f("fujiwhara", "max_v_kmh", Const.FUJIWHARA_MAX_V_KMH),
 		v_rel * other_w / (self_w + other_w) * float(geo["T"]))
 	var r := a.actual_world_position() - b.actual_world_position()
 	var tang := Vector2(r.y, -r.x).normalized()      # 北半球气旋式；屏幕 y 向下
@@ -390,9 +390,9 @@ func _step_fujiwhara(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> Vector
 	if d_km < 0.8 * float(geo["d_int"]):
 		radial = -r.normalized() * (0.15 * v_rel * float(geo["T"]))  # 朝对方
 	var v_target_px_h := (tang * v_self + radial) * Const.KM_TO_WORLD_PX
-	var accel := v_target_px_h / Const.DRAG_TAU_H
-	if accel.length() > Const.FUJIWHARA_MAX_ACCEL:
-		accel = accel.normalized() * Const.FUJIWHARA_MAX_ACCEL
+	var accel := v_target_px_h / GameConfig.f("fujiwhara", "drag_tau_h", Const.DRAG_TAU_H)
+	if accel.length() > GameConfig.f("fujiwhara", "max_accel", Const.FUJIWHARA_MAX_ACCEL):
+		accel = accel.normalized() * GameConfig.f("fujiwhara", "max_accel", Const.FUJIWHARA_MAX_ACCEL)
 	return accel
 
 
@@ -408,7 +408,7 @@ func _step_intensity_interaction(a: Storm, b: Storm, dt_h: float, geo: Dictionar
 	# 100px 内平滑增强：d=0 → 满额，d=d_sup → 0（smoothstep，无硬切）
 	var t := clampf(1.0 - float(geo["d_km"]) / maxf(d_sup, 1.0), 0.0, 1.0)
 	var strength_scale := smoothstep(0.0, 1.0, t)
-	return -Const.SUPPRESS_MAX_KT_PER_DAY * strength_scale \
+	return -GameConfig.f("fujiwhara", "suppress_max_kt_day", Const.SUPPRESS_MAX_KT_PER_DAY) * strength_scale \
 		* (2.0 * other_w / (self_w + other_w))
 
 
@@ -629,10 +629,10 @@ func _step_drift(storm: Storm, dt_h: float) -> void:
 	var want := 1.0 if have_force else 0.0
 	storm.interference_level = move_toward(storm.interference_level, want,
 		dt_h / Const.INTERFERENCE_SMOOTH_H)
-	var target_v := force * Const.DRAG_TAU_H * storm.interference_level
-	var k := 1.0 - exp(-dt_h / Const.DRAG_TAU_H)
+	var target_v := force * GameConfig.f("fujiwhara", "drag_tau_h", Const.DRAG_TAU_H) * storm.interference_level
+	var k := 1.0 - exp(-dt_h / GameConfig.f("fujiwhara", "drag_tau_h", Const.DRAG_TAU_H))
 	storm.drift_vel = storm.drift_vel.lerp(target_v, k)
-	var max_v := Const.MAX_DRIFT_V_KMH * Const.KM_TO_WORLD_PX
+	var max_v := GameConfig.f("fujiwhara", "max_drift_kmh", Const.MAX_DRIFT_V_KMH) * Const.KM_TO_WORLD_PX
 	if storm.drift_vel.length() > max_v:
 		storm.drift_vel = storm.drift_vel.normalized() * max_v
 	storm.drift_offset += storm.drift_vel * dt_h
@@ -643,11 +643,11 @@ func _step_drift(storm: Storm, dt_h: float) -> void:
 	else:
 		storm.drift_calm_h += dt_h
 	var offset_len := storm.drift_offset.length()
-	if storm.drift_calm_h >= Const.LATERAL_PULL_START_H \
-			and offset_len > Const.LATERAL_PULL_MIN_KM * Const.KM_TO_WORLD_PX:
+	if storm.drift_calm_h >= GameConfig.f("fujiwhara", "lateral_pull_start_h", Const.LATERAL_PULL_START_H) \
+			and offset_len > GameConfig.f("fujiwhara", "lateral_pull_min_km", Const.LATERAL_PULL_MIN_KM) * Const.KM_TO_WORLD_PX:
 		var dir := _path_tangent_dir(storm)
 		var lateral := storm.drift_offset - dir * storm.drift_offset.dot(dir)
-		var pull_px_h := minf(Const.LATERAL_PULL_KMH, Const.LATERAL_PULL_MAX_KMH) * Const.KM_TO_WORLD_PX
+		var pull_px_h := minf(GameConfig.f("fujiwhara", "lateral_pull_kmh", Const.LATERAL_PULL_KMH), GameConfig.f("fujiwhara", "lateral_pull_max_kmh", Const.LATERAL_PULL_MAX_KMH)) * Const.KM_TO_WORLD_PX
 		var step := pull_px_h * dt_h
 		if lateral.length() <= step:
 			storm.drift_offset -= lateral
@@ -691,15 +691,15 @@ func _step_drift(storm: Storm, dt_h: float) -> void:
 ## ⚠ 单位是 kt/天（不是每 tick）；调用方要除以 Const.TICKS_PER_DAY 再叠加。
 func equator_penalty_per_day(storm: Storm) -> float:
 	var lat := storm.latitude
-	if lat > Const.EQUATOR_MAIN_LAT:
+	if lat > GameConfig.f("equator", "main_lat", Const.EQUATOR_MAIN_LAT):
 		return 0.0
-	if lat > Const.EQUATOR_ALL_LAT:
-		if storm.wind_kt >= Const.EQUATOR_TS_KT:
-			return -Const.EQUATOR_MAIN_KT_PER_DAY
+	if lat > GameConfig.f("equator", "all_lat", Const.EQUATOR_ALL_LAT):
+		if storm.wind_kt >= GameConfig.f("equator", "ts_kt", Const.EQUATOR_TS_KT):
+			return -GameConfig.f("equator", "main_kt_day", Const.EQUATOR_MAIN_KT_PER_DAY)
 		return 0.0
-	if storm.wind_kt >= Const.EQUATOR_TS_KT:
-		return -Const.EQUATOR_MAIN_KT_PER_DAY
-	return -Const.EQUATOR_LOW_KT_PER_DAY
+	if storm.wind_kt >= GameConfig.f("equator", "ts_kt", Const.EQUATOR_TS_KT):
+		return -GameConfig.f("equator", "main_kt_day", Const.EQUATOR_MAIN_KT_PER_DAY)
+	return -GameConfig.f("equator", "low_kt_day", Const.EQUATOR_LOW_KT_PER_DAY)
 
 
 func _wind_delta_rate(storm: Storm) -> float:
