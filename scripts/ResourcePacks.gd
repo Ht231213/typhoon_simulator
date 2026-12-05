@@ -22,67 +22,36 @@ const META_FILES := ["pack.json", "effects.json", "options.json"]
 
 
 static func pack_dir() -> String:
-	# 导出版优先 exe 同目录 resources（首次启动自动释放）；否则用 pck 内置 res://
+	# 资源包不打包进 pck：导出版只读 exe 同目录 resources
 	if not OS.has_feature("editor"):
-		ensure_extracted()
 		var ext := OS.get_executable_path().get_base_dir().path_join("resources")
 		if DirAccess.dir_exists_absolute(ext):
 			return ext
+		return ""
 	return PACK_ROOT_RES
 
 
-## 导出版首次启动：把 pck 内 res://resources 释放到 exe 同目录/resources
-static func ensure_extracted(force: bool = false) -> bool:
-	if not force and not OS.has_feature("template"):
-		return false
-	var dst_root := OS.get_executable_path().get_base_dir().path_join("resources")
-	if DirAccess.dir_exists_absolute(dst_root):
-		return true
-	# ⚠ 不能 globalize_path 到磁盘：导出版 resources 在 pck 内，必须用 res:// 直接读
-	_copy_tree(PACK_ROOT_RES, dst_root)
-	print("[ResourcePacks] 已释放 resources → %s" % dst_root)
-	return DirAccess.dir_exists_absolute(dst_root)
-
-
-static func _copy_tree(src: String, dst: String) -> void:
-	var d := DirAccess.open(src)
-	if d == null:
-		push_error("[ResourcePacks] 打开资源源目录失败：%s" % src)
-		return
-	DirAccess.make_dir_recursive_absolute(dst)
-	for f in d.get_files():
-		if f.ends_with(".import"):
-			continue
-		var sf := src.path_join(f)
-		var df := dst.path_join(f)
-		var data := FileAccess.get_file_as_bytes(sf)
-		if data.is_empty():
-			push_error("[ResourcePacks] 读取失败：%s" % sf)
-			continue
-		var out := FileAccess.open(df, FileAccess.WRITE)
-		if out == null:
-			push_error("[ResourcePacks] 写入失败：%s" % df)
-			continue
-		out.store_buffer(data)
-		out.close()
-	for sub in d.get_directories():
-		_copy_tree(src.path_join(sub), dst.path_join(sub))
-
-
 static func pack_root(pack: String) -> String:
+	if pack_dir() == "":
+		return ""
 	return pack_dir().path_join(pack)
 
 
-## 所有含 pack.json 的包名（按名字排序）
+## 所有含 pack.json 的包名（按名字排序）；external resources 缺失时兜底 Default
 static func pack_names() -> Array[String]:
 	var out: Array[String] = []
-	var d := DirAccess.open(pack_dir())
+	var root := pack_dir()
+	if root == "":
+		return ["Default"]
+	var d := DirAccess.open(root)
 	if d == null:
-		return out
+		return ["Default"]
 	for sub in d.get_directories():
-		if FileAccess.file_exists(pack_dir().path_join(sub).path_join("pack.json")):
+		if FileAccess.file_exists(root.path_join(sub).path_join("pack.json")):
 			out.append(sub)
 	out.sort()
+	if not out.has("Default"):
+		out.insert(0, "Default")
 	return out
 
 
