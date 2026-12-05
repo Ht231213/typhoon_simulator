@@ -80,6 +80,8 @@ var _name_intro_ease := 1.0
 var _name_old_text := ""
 var _name_out_time := 0.1
 var _name_out_ease := 1.0
+var _name_delay := 0.0
+var _frozen := false
 
 
 func play_spawn_scale() -> void:
@@ -883,7 +885,16 @@ func _hide_icon() -> void:
 	_redraw_icon()
 
 
+func set_frozen(p: bool) -> void:
+	_frozen = p
+	if not p:
+		_prev_live_position = live_position
+		_render_position = live_position
+
+
 func _process(delta: float) -> void:
+	if _frozen:
+		return
 	_advance_video_fade(delta)
 	# 亚 tick 插值（2026-11-22）：数据位置每物理 tick（30Hz）才更新，放大 2x~8x 后
 	# 每 tick 的屏幕位移被放大 → 图标/文字「一卡一卡」。这里按物理帧内进度插值到 60fps。
@@ -902,13 +913,15 @@ func _process(delta: float) -> void:
 		_spawn_scale = 1.0
 		_apply_spawn_scale()
 	# 名称入场/出场推进
-	if _name_intro_time < 0.1:
+	if _name_delay > 0.0:
+		_name_delay = maxf(0.0, _name_delay - delta)
+	if _name_intro_time < 0.1 and _name_delay <= 0.0:
 		_name_intro_time = minf(0.1, _name_intro_time + delta)
 		_name_intro_ease = pow(_name_intro_time / 0.1, 0.65)
 	if _name_out_time < 0.1:
 		_name_out_time = minf(0.1, _name_out_time + delta)
 		_name_out_ease = pow(_name_out_time / 0.1, 0.65)
-	elif _name_old_text != "":
+	elif _name_old_text != "" and _name_delay <= 0.0:
 		_name_old_text = ""
 	if _icon_anchor != null and _icon_video != null and _icon_video.visible:
 		_icon_anchor.position = _render_position - _icon_video.size * 0.5
@@ -995,7 +1008,9 @@ func spawn_landfall_effect(world_pos: Vector2, kt: float) -> void:
 ## 每 tick 由 TyphoonSim 注入名称信息（边框按历史峰值取色）
 func set_storm_meta(display_name: String, peak_kt: float, named: bool) -> void:
 	if display_name != storm_display_name and display_name != "":
-		if storm_display_name != "":
+		if storm_display_name == "":
+			_name_delay = 1.2
+		else:
 			_name_old_text = storm_display_name
 			_name_out_time = 0.0
 			_name_out_ease = 0.0
@@ -1146,12 +1161,12 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 		var border_col := Color(0.25, 0.25, 0.25) if not storm_named \
 			else _name_color("bottom", color_kt)
 		# 旧名称：1.0→1.4 + 右下 + 淡出
-		if _name_old_text != "":
+		if _name_old_text != "" and _name_delay <= 0.0:
 			var os := 1.0 + (1.4 - 1.0) * _name_out_ease
 			var ofs := maxi(6, int(roundf(14.0 * os)))
 			var ow := fnt.get_string_size(_name_old_text, HORIZONTAL_ALIGNMENT_LEFT, -1, ofs).x
 			var ooff := Vector2(12.0, 8.0) * _name_out_ease
-			var op := _render_position + Vector2(disc_r - 2.0 - ow, -6.0) + ooff
+			var op := _render_position + Vector2(disc_r + 6.0, -6.0) + ooff
 			var oa := clampf(1.0 - _name_out_ease, 0.0, 1.0)
 			ci.draw_string_outline(fnt, op, _name_old_text, HORIZONTAL_ALIGNMENT_LEFT,
 				-1, ofs, 3, Color(border_col, oa))
@@ -1163,7 +1178,7 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 			var fs := maxi(6, int(roundf(14.0 * ns)))
 			var noff := Vector2(12.0, 8.0) * (1.0 - _name_intro_ease)
 			var nw := fnt.get_string_size(storm_display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-			var np := _render_position + Vector2(disc_r - 2.0 - nw, -6.0) + noff
+			var np := _render_position + Vector2(disc_r + 6.0, -6.0) + noff
 			ci.draw_string_outline(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
 				-1, fs, 3, border_col)
 			ci.draw_string(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,

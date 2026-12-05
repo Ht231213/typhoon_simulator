@@ -578,6 +578,8 @@ static func effects_enabled(pack: String) -> bool:
 
 ## 应用资源包字体到全局 ThemeDB（带默认字体 fallback，避免中文缺字方块）
 static var _base_theme_font: Font = null
+static var _pack_font: Font = null
+static var _font_hook_installed := false
 static func apply_pack_font(pack: String) -> void:
 	var fonts := load_fonts(pack)
 	if fonts.is_empty():
@@ -590,3 +592,30 @@ static func apply_pack_font(pack: String) -> void:
 	if _base_theme_font != null and _base_theme_font != f:
 		f.fallbacks = [_base_theme_font]
 	ThemeDB.fallback_font = f
+	_pack_font = f
+	f.multichannel_signed_distance_field = true
+	f.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+	f.msdf_pixel_range = 8
+	f.msdf_size = 48
+	f.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_DISABLED
+	var th: Theme = load("res://assets/theme/main_theme.tres").duplicate(true)
+	th.default_font = f
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null:
+		tree.root.theme = th
+		_apply_font_to_controls(tree.root, f)
+		if not _font_hook_installed:
+			_font_hook_installed = true
+			tree.node_added.connect(_on_ui_node_added_font)
+
+
+static func _apply_font_to_controls(node: Node, f: Font) -> void:
+	if node is Control and not (node is Window):
+		(node as Control).add_theme_font_override("font", f)
+	for c in node.get_children():
+		_apply_font_to_controls(c, f)
+
+
+static func _on_ui_node_added_font(node: Node) -> void:
+	if _pack_font != null:
+		_apply_font_to_controls(node, _pack_font)

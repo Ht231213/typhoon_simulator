@@ -1201,6 +1201,8 @@ func _view_of(storm: Storm) -> PathLayer:
 	if view == null or not is_instance_valid(view):
 		view = path.create_storm_view()
 		storm_views[storm] = view
+		if paused:
+			view.set_frozen(true)
 	return view
 
 
@@ -1718,6 +1720,9 @@ func season_progress_ratio() -> float:
 ## 导致每次「继续」都跳回 1月1日，表现就是「日期不增加」。
 func toggle_pause() -> void:
 	paused = not paused
+	for v in storm_views.values():
+		if v != null and is_instance_valid(v):
+			(v as PathLayer).set_frozen(paused)
 	if paused:
 		SimClock.pause()
 	else:
