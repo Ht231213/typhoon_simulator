@@ -705,6 +705,9 @@ var _data_options: VBoxContainer = null
 var _data_status: Label = null
 var _data_hover_pack := ""
 var _data_options_title: Label = null
+var _data_applied_box: VBoxContainer = null
+var _data_options_sep: HSeparator = null
+var _data_options_scroll: ScrollContainer = null
 
 
 var _data_apply_button: Button = null
@@ -723,12 +726,21 @@ func _build_data_page() -> void:
 	row.add_theme_constant_override("separation", 18)
 	page.add_child(row)
 
-	# 左栏：标题 + 可滚动列表 + 固定底部按钮
+	# 左栏：已应用固定区 + 可滚动列表 + 固定底部按钮
 	var left := VBoxContainer.new()
 	left.custom_minimum_size = Vector2(380, 0)
 	left.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	left.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	left.add_theme_constant_override("separation", 10)
+	left.add_theme_constant_override("separation", 6)
+	var applied_hdr := Label.new()
+	applied_hdr.text = "已应用数据包"
+	applied_hdr.add_theme_font_size_override("font_size", 18)
+	left.add_child(applied_hdr)
+	_data_applied_box = VBoxContainer.new()
+	_data_applied_box.custom_minimum_size = Vector2(0, 104)
+	_data_applied_box.add_theme_constant_override("separation", 4)
+	left.add_child(_data_applied_box)
+	left.add_child(HSeparator.new())
 	var title_l := Label.new()
 	title_l.text = "数据包列表"
 	title_l.add_theme_font_size_override("font_size", 20)
@@ -770,19 +782,21 @@ func _build_data_page() -> void:
 	intro_scroll.add_child(_data_preview)
 	right.add_child(HSeparator.new())
 	# 选项区：独立 ScrollContainer
+	_data_options_sep = HSeparator.new()
+	right.add_child(_data_options_sep)
 	_data_options_title = Label.new()
 	_data_options_title.text = "选项"
 	_data_options_title.add_theme_font_size_override("font_size", 18)
 	right.add_child(_data_options_title)
-	var options_scroll := ScrollContainer.new()
-	options_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	options_scroll.size_flags_stretch_ratio = 1.0
-	options_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	right.add_child(options_scroll)
+	_data_options_scroll = ScrollContainer.new()
+	_data_options_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_data_options_scroll.size_flags_stretch_ratio = 1.0
+	_data_options_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	right.add_child(_data_options_scroll)
 	_data_options = VBoxContainer.new()
 	_data_options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_data_options.add_theme_constant_override("separation", 6)
-	options_scroll.add_child(_data_options)
+	_data_options_scroll.add_child(_data_options)
 	_data_version_label = _hint_text("")
 	right.add_child(_data_version_label)
 	_data_status = _hint_text("")
@@ -804,6 +818,51 @@ func _build_data_page() -> void:
 
 	_data_selected_pack = GameSettings.icon_pack
 	_refresh_data_page()
+
+
+func _refresh_applied_card() -> void:
+	if _data_applied_box == null:
+		return
+	for c in _data_applied_box.get_children():
+		c.queue_free()
+	var pack := str(GameSettings.icon_pack)
+	var meta := ResourcePacksClass.load_meta(pack)
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(0, 88)
+	card.add_theme_stylebox_override("panel",
+		_card_style(Color(0.10, 0.20, 0.34, 0.9), Color(0.35, 0.65, 1.0, 0.8)))
+	var h := HBoxContainer.new()
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_theme_constant_override("separation", 10)
+	card.add_child(h)
+	var icon := TextureRect.new()
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.custom_minimum_size = Vector2(56, 56)
+	icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	icon.clip_contents = true
+	icon.texture = _pack_cover(pack)
+	h.add_child(icon)
+	var texts := VBoxContainer.new()
+	texts.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	texts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	texts.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_child(texts)
+	var title := Label.new()
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title.text = str(meta.get("title", pack))
+	title.add_theme_font_size_override("font_size", 19)
+	texts.add_child(title)
+	var intro := Label.new()
+	intro.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	intro.text = str(meta.get("intro", ""))
+	intro.add_theme_font_size_override("font_size", 14)
+	intro.add_theme_color_override("font_color", Color(0.78, 0.82, 0.88))
+	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	texts.add_child(intro)
+	_data_applied_box.add_child(card)
 
 
 func _pack_version_status(pack: String) -> Dictionary:
@@ -915,6 +974,7 @@ func _refresh_data_page() -> void:
 		return
 	if not names.has(_data_selected_pack):
 		_data_selected_pack = names[0]
+	_refresh_applied_card()
 	_refresh_card_styles()
 	_select_data_pack(_data_selected_pack)
 
