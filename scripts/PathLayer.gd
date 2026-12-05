@@ -604,7 +604,14 @@ func _update_icon() -> void:
 	if _single_sprite != null:
 		_single_sprite.visible = false
 	# 档内 +/- 变体：计算基础图标、变体图标与权重（连续交叉淡化，不再 0.5 硬切）
-	var id := current_icon_id()
+	var target_id := current_icon_id()
+	var id := target_id
+	# 用户 2026-12-05：目标等级图标缺失时保留上一级，不回落默认
+	var stream: VideoStream = IconPacksLoader.video(icon_pack, id)
+	if stream == null and _icon_video_id != "" and _icon_video != null \
+			and _icon_video.stream != null:
+		id = _icon_video_id
+		stream = _icon_video.stream
 	_icon_tier = id.get_slice(".", 3) if id.count(".") >= 3 else id
 	# ⚠ 2026-11-10 性能修复（④ 卡顿）：_update_icon() 是每个物理 tick 都被调用的，
 	#   同档时没必要每次都做资源查找；只更新「尺寸/位置」和「强度变化时的调色」。
@@ -619,9 +626,8 @@ func _update_icon() -> void:
 			_update_tier_bright_target()
 			_apply_video_tint()
 		return
-	var stream: VideoStream = IconPacksLoader.video(icon_pack, id)
 	if stream == null:
-		# 方案包没有这个 ID（或没有方案）→ 程序化渲染
+		# 方案包没有这个 ID（且没有上一级可保留）→ 程序化渲染
 		_stop_icon_videos()
 		_procedural_icon = true
 		_icon_fade = 1.0
@@ -1328,6 +1334,10 @@ func _draw_dashed_polyline(smooth: PackedVector2Array, cols: PackedColorArray) -
 
 ## 当前位置的颜色：变性后用白/浅蓝，否则按强度
 func _track_color_at(kt: float, phase: int) -> Color:
+	# 数据包 line.json 优先；没有则走下面的内置默认表
+	var spec := IconPacksLoader.line_for(icon_pack, _line_icon_id(kt, phase))
+	if not spec.is_empty() and spec.has("color"):
+		return spec["color"]
 	# 用户 2026-11-08 官方表分 3 组；2026-11-10 修正「变性中」：
 	#   A 热带（**仅 phase=TROPICAL**）：按风速 10 段（Const.track_color）
 	#   B 副热带 ST：≤33 #40BFFF 浅蓝 / ≥34 #40FFCF 青绿
@@ -1347,11 +1357,38 @@ func _track_color_at(kt: float, phase: int) -> Color:
 ## 线型：实线 = 热带（含 ≤21 kt 的 L）+ 副热带 ST；
 ##       虚线 = 残余环流（热带且 <15 kt）+ 变性中 + 温带。
 func _is_dashed(phase: int, kt: float) -> bool:
+	# 数据包 line.json 优先
+	var spec := IconPacksLoader.line_for(icon_pack, _line_icon_id(kt, phase))
+	if not spec.is_empty() and spec.has("dashed"):
+		return bool(spec["dashed"])
 	if phase == int(Storm.Phase.SUBTROPICAL):
 		return true           # ST：2026-11-29 用户要求也改虚线（和变性中/温带一致）
 	if phase != int(Storm.Phase.TROPICAL):
 		return true           # 变性中 / 温带 → 虚线
 	return kt < 15.0          # 热带：<15 kt 残余环流 → 虚线
+
+
+## 轨迹线取色/线型用的“游戏图标 ID”（不含 +/- 变体）
+func _line_icon_id(kt: float, phase: int) -> String:
+	if phase == int(Storm.Phase.SUBTROPICAL):
+		return "mainicon.icon.north.sd" if kt < 34.0 else "mainicon.icon.north.ss"
+	if phase != int(Storm.Phase.TROPICAL):
+		return "mainicon.icon.north.ex"
+	if kt >= 137.0:
+		return "mainicon.icon.north.c5"
+	if kt >= 113.0:
+		return "mainicon.icon.north.c4"
+	if kt >= 97.0:
+		return "mainicon.icon.north.c3"
+	if kt >= 83.0:
+		return "mainicon.icon.north.c2"
+	if kt >= 64.0:
+		return "mainicon.icon.north.c1"
+	if kt >= 34.0:
+		return "mainicon.icon.north.ts"
+	if kt >= 22.0:
+		return "mainicon.icon.north.d"
+	return "mainicon.icon.north.l"
 
 
 ## 34 kt 风圈的**物理半径**（km）—— 研究员 §4.2：峰值 103kt≈278km（原来是反的）
