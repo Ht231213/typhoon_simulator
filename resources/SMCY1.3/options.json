@@ -1,0 +1,25 @@
+{
+  "options": [
+    {
+      "objects": [
+        "mainicon.icon.north.ts_plus",
+        "mainicon.icon.north.c2_minus",
+        "mainicon.icon.north.c3_minus",
+        "mainicon.icon.north.c4_plus"
+      ],
+      "title": "启用扩展图标"
+    },
+    {
+      "objects": [
+        "music.*"
+      ],
+      "title": "启用音乐"
+    },
+    {
+      "objects": [
+        "effect.*"
+      ],
+      "title": "启用视频特效"
+    }
+  ]
+}

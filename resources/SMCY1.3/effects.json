@@ -1,0 +1,32 @@
+[
+  {
+    "mainicon.icon.north.c4": {
+      "bgs": "mainicon.bgs.c4",
+      "speed": 113.0
+    }
+  },
+  {
+    "mainicon.icon.north.c5": {
+      "bgs": "mainicon.bgs.c4",
+      "speed": 137.0
+    }
+  },
+  {
+    "mainicon.icon.north.c5": {
+      "bgs": "mainicon.bgs.c5_170",
+      "gradient": 1.0,
+      "hue_shift": -50.0,
+      "speed": 170.0
+    }
+  },
+  {
+    "mainicon.bgs.c4": {
+      "gradient": 1.0
+    }
+  },
+  {
+    "mainicon.bgs.c5_170": {
+      "gradient": 1.0
+    }
+  }
+]
