@@ -819,21 +819,32 @@ func _refresh_card_styles() -> void:
 	if _data_pack_list == null:
 		return
 	for b in _data_pack_list.get_children():
-		if not (b is Button):
+		if not (b is PanelContainer):
 			continue
 		var pack := str(b.get_meta("pack", ""))
-		var bg := Color(0.10, 0.13, 0.18, 0.85)
-		var border := Color(0.25, 0.30, 0.38, 0.6)
+		var bg := Color(0.12, 0.14, 0.18, 0.92)
+		var border := Color(0.28, 0.32, 0.38, 0.7)
 		if pack == str(GameSettings.icon_pack):
 			bg = Color(0.10, 0.28, 0.55, 0.95)
 			border = Color(0.35, 0.65, 1.0, 0.95)
 		elif pack == _data_selected_pack and not bool(_pack_version_status(pack).get("ok", true)):
 			bg = Color(0.38, 0.30, 0.05, 0.95)
 			border = Color(1.0, 0.82, 0.20, 0.95)
-		var st := _card_style(bg, border)
-		b.add_theme_stylebox_override("normal", st)
-		b.add_theme_stylebox_override("hover", st)
-		b.add_theme_stylebox_override("pressed", st)
+		b.add_theme_stylebox_override("panel", _card_style(bg, border))
+
+
+func _pack_cover(pack: String) -> Texture2D:
+	var meta := ResourcePacksClass.load_meta(pack)
+	var rel := str(meta.get("image", ""))
+	if rel == "":
+		return null
+	var p := ResourcePacksClass.pack_root(pack).path_join(rel)
+	if p == "" or not FileAccess.file_exists(p):
+		return null
+	var img := Image.new()
+	if img.load(p) != OK:
+		return null
+	return ImageTexture.create_from_image(img)
 
 
 func _refresh_data_page() -> void:
@@ -844,14 +855,38 @@ func _refresh_data_page() -> void:
 	var names := ResourcePacksClass.pack_names()
 	for pack in names:
 		var meta := ResourcePacksClass.load_meta(pack)
-		var b := Button.new()
-		b.text = str(meta.get("title", pack))
-		b.tooltip_text = str(meta.get("intro", ""))
-		b.custom_minimum_size = Vector2(0, 38)
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.set_meta("pack", pack)
-		b.pressed.connect(func(): _select_data_pack(pack))
-		_data_pack_list.add_child(b)
+		var card := PanelContainer.new()
+		card.custom_minimum_size = Vector2(0, 80)
+		card.mouse_filter = Control.MOUSE_FILTER_STOP
+		card.set_meta("pack", pack)
+		card.gui_input.connect(func(ev: InputEvent):
+			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+				_select_data_pack(pack))
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 12)
+		card.add_child(h)
+		var icon := TextureRect.new()
+		icon.custom_minimum_size = Vector2(64, 64)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		var tex := _pack_cover(pack)
+		icon.texture = tex
+		h.add_child(icon)
+		var texts := VBoxContainer.new()
+		texts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		texts.alignment = BoxContainer.ALIGNMENT_CENTER
+		h.add_child(texts)
+		var title := Label.new()
+		title.text = str(meta.get("title", pack))
+		title.add_theme_font_size_override("font_size", 20)
+		texts.add_child(title)
+		var intro := Label.new()
+		intro.text = str(meta.get("intro", ""))
+		intro.add_theme_font_size_override("font_size", 15)
+		intro.add_theme_color_override("font_color", Color(0.78, 0.82, 0.88))
+		intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		texts.add_child(intro)
+		_data_pack_list.add_child(card)
 	if names.is_empty():
 		return
 	if not names.has(_data_selected_pack):

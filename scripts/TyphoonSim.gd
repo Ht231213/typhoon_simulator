@@ -232,7 +232,7 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	field.update_cooling(storm, cell)
 	# 把当前中心气压写进所在格，气压图层才有东西显示。
 	field.set_pressure_at(cell, storm.central_pressure)
-	view.set_live_position(pos, storm.wind_kt, storm.phase as int, storm.sst_here, storm.latitude, storm.subtype_st)
+	view.set_live_position(pos, storm.wind_kt, storm.phase as int, storm.sst_here, storm.latitude, storm.subtype_st, storm.northern)
 	_refresh_view_meta(view, storm)
 	# 类别与巅峰值连续更新（参考就是在每轮循环里调的）
 	storm.tick_live()
@@ -250,7 +250,7 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 		storm.phase = Storm.Phase.EXTRATROPICAL
 		storm.transition_days = 0.0
 		storm.tick_live()
-		view.set_live_position(pos, storm.wind_kt, storm.phase as int, storm.sst_here, storm.latitude, storm.subtype_st)
+		view.set_live_position(pos, storm.wind_kt, storm.phase as int, storm.sst_here, storm.latitude, storm.subtype_st, storm.northern)
 		_refresh_view_meta(view, storm)
 		_on_phase_changed(storm, Storm.Phase.TRANSITIONING)
 	# 合并过渡后的重组期：强度增长受限（B 结局）
