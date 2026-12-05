@@ -576,3 +576,17 @@ static func colors_enabled(pack: String) -> bool:
 static func effects_enabled(pack: String) -> bool:
 	return option_allows(pack, "effect")
 
+## 应用资源包字体到全局 ThemeDB（带默认字体 fallback，避免中文缺字方块）
+static var _base_theme_font: Font = null
+static func apply_pack_font(pack: String) -> void:
+	var fonts := load_fonts(pack)
+	if fonts.is_empty():
+		if _base_theme_font != null:
+			ThemeDB.fallback_font = _base_theme_font
+		return
+	if _base_theme_font == null:
+		_base_theme_font = ThemeDB.fallback_font
+	var f := fonts[0]
+	if _base_theme_font != null and _base_theme_font != f:
+		f.fallbacks = [_base_theme_font]
+	ThemeDB.fallback_font = f

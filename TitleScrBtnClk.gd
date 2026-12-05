@@ -25,6 +25,7 @@ var ace_archive: Control = null
 
 
 func _ready() -> void:
+	ResourcePacks.apply_pack_font(GameSettings.icon_pack)
 	# ⚠ 音乐总线必须在代码里挂。
 	# 场景里写 `bus = &"Music"` 不管用——Godot 编辑器保存场景时会把这个属性丢掉
 	# （实测被重写掉两次），结果「音乐音量滑块怎么拖都没反应」。
