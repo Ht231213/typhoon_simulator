@@ -26,4 +26,4 @@ func _draw() -> void:
 			continue
 		var selected := storm == focus
 		var col := Color(0.72, 0.84, 1.0, 0.22 if selected else 0.12)
-		draw_polyline(storm.waypoints, col, 1.0 if not selected else 1.5, true)
+		draw_polyline(storm.waypoints, col, 1.0 if not selected else 1.5, false)

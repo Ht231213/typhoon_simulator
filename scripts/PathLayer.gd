@@ -78,7 +78,7 @@ var _spawn_ease := 1.0
 
 func play_spawn_scale() -> void:
 	_spawn_time = 0.0
-	_spawn_scale = 1.3
+	_spawn_scale = 1.4
 	_spawn_ease = 0.0
 	_apply_spawn_scale()
 
@@ -889,7 +889,7 @@ func _process(delta: float) -> void:
 		var st := _spawn_time / SPAWN_SCALE_SECONDS
 		# 缓出曲线：从放大 2.5 倍缩回正常 1.0
 		_spawn_ease = pow(st, 0.65)
-		_spawn_scale = 1.3 + (1.0 - 2.5) * _spawn_ease
+		_spawn_scale = maxf(0.0, 1.4 + (1.0 - 1.4) * _spawn_ease)
 		_apply_spawn_scale()
 	elif _spawn_ease < 1.0:
 		_spawn_ease = 1.0
@@ -1117,7 +1117,7 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 		return
 	var d_icon := icon_diameter_for(icon_diameter, live_intensity)
 	var disc_r := d_icon * 0.30
-	var name_scale := 1.3 + (1.0 - 1.3) * _spawn_ease
+	var name_scale := 1.4 + (1.0 - 1.4) * _spawn_ease
 	if GameSettings.show_storm_names and storm_display_name != "":
 		var fnt := ThemeDB.fallback_font
 		var fs := maxi(6, int(roundf(14.0 * name_scale)))
@@ -1301,7 +1301,7 @@ func _draw_track_commands(cmds: Array) -> void:
 		if bool(c["dashed"]):
 			_draw_dashed_polyline(sub, sub_cols)
 		else:
-			draw_polyline_colors(sub, sub_cols, TRACK_WIDTH, true)
+			draw_polyline_colors(sub, sub_cols, TRACK_WIDTH, false)
 
 
 ## 曲线细分数（每两个原始点之间采样的段数）
