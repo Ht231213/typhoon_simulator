@@ -725,8 +725,8 @@ func _build_data_page() -> void:
 
 	# 左栏：标题 + 可滚动列表 + 固定底部按钮
 	var left := VBoxContainer.new()
-	left.custom_minimum_size = Vector2(360, 0)
-	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.custom_minimum_size = Vector2(380, 0)
+	left.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	left.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left.add_theme_constant_override("separation", 10)
 	var title_l := Label.new()
@@ -750,32 +750,39 @@ func _build_data_page() -> void:
 
 	# 右栏：可滚动内容 + 固定底部状态/按钮
 	var right := VBoxContainer.new()
-	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.custom_minimum_size = Vector2(760, 0)
+	right.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	right.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right.add_theme_constant_override("separation", 10)
+	right.add_theme_constant_override("separation", 8)
 	var title_r := Label.new()
 	title_r.text = "数据包设置"
 	title_r.add_theme_font_size_override("font_size", 20)
 	right.add_child(title_r)
-	var right_scroll := ScrollContainer.new()
-	right_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	right.add_child(right_scroll)
-	var right_body := VBoxContainer.new()
-	right_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_body.add_theme_constant_override("separation", 8)
-	right_scroll.add_child(right_body)
+	# 介绍区：独立 ScrollContainer
+	var intro_scroll := ScrollContainer.new()
+	intro_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	intro_scroll.size_flags_stretch_ratio = 1.3
+	intro_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	right.add_child(intro_scroll)
 	_data_preview = VBoxContainer.new()
+	_data_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_data_preview.add_theme_constant_override("separation", 6)
-	right_body.add_child(_data_preview)
-	right_body.add_child(HSeparator.new())
+	intro_scroll.add_child(_data_preview)
+	right.add_child(HSeparator.new())
+	# 选项区：独立 ScrollContainer
 	_data_options_title = Label.new()
 	_data_options_title.text = "选项"
 	_data_options_title.add_theme_font_size_override("font_size", 18)
-	right_body.add_child(_data_options_title)
+	right.add_child(_data_options_title)
+	var options_scroll := ScrollContainer.new()
+	options_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	options_scroll.size_flags_stretch_ratio = 1.0
+	options_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	right.add_child(options_scroll)
 	_data_options = VBoxContainer.new()
+	_data_options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_data_options.add_theme_constant_override("separation", 6)
-	right_body.add_child(_data_options)
+	options_scroll.add_child(_data_options)
 	_data_version_label = _hint_text("")
 	right.add_child(_data_version_label)
 	_data_status = _hint_text("")
