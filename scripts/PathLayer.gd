@@ -1080,7 +1080,7 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 		# 单台：按当前强度实时取色；多台：按历史峰值取色
 		var color_kt := storm_peak_kt if Game.multi_mode else live_intensity
 		var border_col := Color(0.25, 0.25, 0.25) if not storm_named \
-			else Const.name_color_bottom(color_kt)
+			else _name_color("bottom", color_kt)
 		var np := _render_position + Vector2(rr * 0.35, -rr * 0.9)
 		ci.draw_string_outline(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
 			-1, fs, 3, border_col)
@@ -1098,9 +1098,17 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 		var w3 := fnt3.get_string_size(label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3).x
 		var p3: Vector2 = tx["pos"] + Vector2(-w3 * 0.5, -58.0 - 18.0 * tt2)
 		ci.draw_string_outline(fnt3, p3, label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3, 4,
-			Color(Const.name_color_bottom(float(tx["peak"])), fade2 * 0.9))
+			Color(_name_color("bottom", float(tx["peak"])), fade2 * 0.9))
 		ci.draw_string(fnt3, p3, label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3,
-			Color(Const.name_color_top(kt2), fade2))
+			Color(_name_color("top", kt2), fade2))
+
+
+## 名称/登陆文字颜色：数据包 colors.json 优先，缺失回落内置表
+func _name_color(kind: String, kt: float) -> Color:
+	var c: Color = IconPacksLoader.name_color(icon_pack, kind, kt)
+	if c.a > 0.0:
+		return c
+	return Const.name_color_top(kt) if kind == "top" else Const.name_color_bottom(kt)
 
 
 ## 程序化图标：
