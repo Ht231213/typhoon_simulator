@@ -1,15 +1,15 @@
 extends Node
+## 背景音乐（2026-12-05 新数据包格式）：
+## 标题画面 → 当前数据包 music/titlescreen/ 下随机一首
+## 模拟中   → 当前数据包 music/simulation/ 下随机一首（避免连续重复）
+## 目录空 → 静音；「音乐音量」滑块显示条件 = 两目录任一有文件。
+
 const ResourcePacksClass := preload("res://scripts/ResourcePacks.gd")
-## ⚠ 说明：这是 autoload（MusicManager）。由 project.godot 的 [autoload] 注册。
-## 背景音乐播放器（用户 2026-11-06）：
-##   标题画面 → music.titlescreen
-##   模拟过程 → 从 music.simu.1 .. simu.20 里**随机抽一首**，避免连续重复，一曲结束自动下一曲
-##   音量走 Music 总线（设置里的「音乐音量」滑块；没有音乐 ID 时滑块隐藏）
-## 素材来自**当前方案包**（IconPacks）；方案包没有 music.* → 静音。
 
 var _title: AudioStreamPlayer = null
 var _sim: AudioStreamPlayer = null
-var _last_ty_id := ""
+var _last_title := ""
+var _last_sim := ""
 
 
 func _ready() -> void:
@@ -25,32 +25,32 @@ func _make_player() -> AudioStreamPlayer:
 	return p
 
 
-## 当前方案包里的所有音乐 ID
-func music_ids() -> Array[String]:
-	var out: Array[String] = []
-	for id in ResourcePacksClass.objects(GameSettings.icon_pack).keys():
-		if str(id).begins_with("music."):
-			out.append(str(id))
-	out.sort()
-	return out
+func _files(kind: String) -> Array[String]:
+	return ResourcePacksClass.music_files(GameSettings.icon_pack, kind)
 
 
-## 方案包有没有任何音乐（→ 决定设置里「音乐音量」滑块显示/隐藏）
 func has_music() -> bool:
-	return not music_ids().is_empty()
+	return not _files("titlescreen").is_empty() or not _files("simulation").is_empty()
 
 
-func _sim_track_ids() -> Array[String]:
-	var out: Array[String] = []
-	for id in music_ids():
-		if id.begins_with("music.simu."):
-			out.append(id)
-	return out
+func _pick(files: Array[String], last: String) -> String:
+	if files.is_empty():
+		return ""
+	var pick := files[randi() % files.size()]
+	if files.size() > 1 and pick == last:
+		pick = files[(files.find(pick) + 1) % files.size()]
+	return pick
 
 
 func play_title() -> void:
 	_sim.stop()
-	var st := ResourcePacksClass.audio(GameSettings.icon_pack, "music.titlescreen")
+	var files := _files("titlescreen")
+	var path := _pick(files, _last_title)
+	if path == "":
+		_title.stop()
+		return
+	_last_title = path
+	var st := ResourcePacksClass.load_audio_file(path)
 	if st == null:
 		_title.stop()
 		return
@@ -59,30 +59,27 @@ func play_title() -> void:
 
 
 func play_sim() -> void:
-	# 用户 2026-11-06：进入模拟场景时标题音乐必须停
 	_title.stop()
-	_last_ty_id = ""
+	_last_sim = ""
 	_play_next_sim_track()
 
 
 func _play_next_sim_track() -> void:
-	var ids := _sim_track_ids()
-	if ids.is_empty():
+	var files := _files("simulation")
+	var path := _pick(files, _last_sim)
+	if path == "":
 		_sim.stop()
 		return
-	# 随机抽，排除上一首（避免连续重复）
-	var pick := ids[randi() % ids.size()]
-	if ids.size() > 1 and pick == _last_ty_id:
-		pick = ids[(ids.find(pick) + 1) % ids.size()]
-	_last_ty_id = pick
-	var st := ResourcePacksClass.audio(GameSettings.icon_pack, pick)
+	_last_sim = path
+	var st := ResourcePacksClass.load_audio_file(path)
 	if st == null:
+		_sim.stop()
 		return
 	_sim.stream = st
 	_sim.play()
 
 
-## ESC 全暂停：暂停正在播放的 BGM（stream_paused 只冻结播放位置，恢复后接着放）
+## ESC 全暂停
 func set_paused(p: bool) -> void:
 	for pl in [_title, _sim]:
 		if pl != null and pl.playing:
@@ -93,8 +90,8 @@ func stop_sim() -> void:
 	_sim.stop()
 
 
-## 方案包换了 → 重新开始播（标题画面/模拟中调用方各自再触发一次）
 func refresh_pack() -> void:
 	_title.stop()
 	_sim.stop()
-	_last_ty_id = ""
+	_last_title = ""
+	_last_sim = ""

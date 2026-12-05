@@ -22,12 +22,43 @@ const META_FILES := ["pack.json", "effects.json", "options.json"]
 
 
 static func pack_dir() -> String:
-	# 导出版优先 exe 同目录 resources（方便玩家替换数据包）；否则用 pck 内置 res://
+	# 导出版优先 exe 同目录 resources（首次启动自动释放）；否则用 pck 内置 res://
 	if not OS.has_feature("editor"):
+		ensure_extracted()
 		var ext := OS.get_executable_path().get_base_dir().path_join("resources")
 		if DirAccess.dir_exists_absolute(ext):
 			return ext
 	return PACK_ROOT_RES
+
+
+## 导出版首次启动：把 pck 内 res://resources 释放到 exe 同目录/resources
+static func ensure_extracted(force: bool = false) -> bool:
+	if not force and not OS.has_feature("template"):
+		return false
+	var dst_root := OS.get_executable_path().get_base_dir().path_join("resources")
+	if DirAccess.dir_exists_absolute(dst_root):
+		return true
+	_copy_tree(ProjectSettings.globalize_path(PACK_ROOT_RES), dst_root)
+	return DirAccess.dir_exists_absolute(dst_root)
+
+
+static func _copy_tree(src: String, dst: String) -> void:
+	var d := DirAccess.open(src)
+	if d == null:
+		return
+	DirAccess.make_dir_recursive_absolute(dst)
+	for f in d.get_files():
+		if f.ends_with(".import"):
+			continue
+		var sf := src.path_join(f)
+		var df := dst.path_join(f)
+		var data := FileAccess.get_file_as_bytes(sf)
+		var out := FileAccess.open(df, FileAccess.WRITE)
+		if out != null:
+			out.store_buffer(data)
+			out.close()
+	for sub in d.get_directories():
+		_copy_tree(src.path_join(sub), dst.path_join(sub))
 
 
 static func pack_root(pack: String) -> String:
@@ -383,9 +414,10 @@ static func _load_texture(path: String) -> Texture2D:
 
 static func _load_audio(path: String) -> AudioStream:
 	if path.begins_with("res://"):
-		var st := load(path) as AudioStream
-		if st != null:
-			return st
+		if ResourceLoader.exists(path):
+			var st := load(path) as AudioStream
+			if st != null:
+				return st
 		# 未经过 import 的 res 文件（开发期直接拷入 resources/）→ 按磁盘文件读
 		path = ProjectSettings.globalize_path(path)
 	var ext := path.get_extension().to_lower()
@@ -409,3 +441,20 @@ static func image(pack: String, id: String) -> Texture2D:
 static func audio(pack: String, id: String) -> AudioStream:
 	var abs := resolve(pack, id)
 	return null if abs == "" else _load_audio(abs)
+
+## 按绝对路径加载音频（music 目录随机取曲用）
+static func load_audio_file(path: String) -> AudioStream:
+	if path == "":
+		return null
+	return _load_audio(path)
+
+
+## 加载 pack 的 front/ 字体（先只返回 Font，不自动应用）
+static func load_fonts(pack: String) -> Array[Font]:
+	var out: Array[Font] = []
+	for path in font_files(pack):
+		var f := FontFile.new()
+		var err := f.load_dynamic_font(path)
+		if err == OK:
+			out.append(f)
+	return out
