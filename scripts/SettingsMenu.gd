@@ -703,6 +703,8 @@ var _data_pack_list: VBoxContainer = null
 var _data_preview: VBoxContainer = null
 var _data_options: VBoxContainer = null
 var _data_status: Label = null
+var _data_hover_pack := ""
+var _data_options_title: Label = null
 
 
 var _data_apply_button: Button = null
@@ -766,6 +768,11 @@ func _build_data_page() -> void:
 	_data_preview = VBoxContainer.new()
 	_data_preview.add_theme_constant_override("separation", 6)
 	right_body.add_child(_data_preview)
+	right_body.add_child(HSeparator.new())
+	_data_options_title = Label.new()
+	_data_options_title.text = "选项"
+	_data_options_title.add_theme_font_size_override("font_size", 18)
+	right_body.add_child(_data_options_title)
 	_data_options = VBoxContainer.new()
 	_data_options.add_theme_constant_override("separation", 6)
 	right_body.add_child(_data_options)
@@ -859,6 +866,13 @@ func _refresh_data_page() -> void:
 		card.custom_minimum_size = Vector2(0, 80)
 		card.mouse_filter = Control.MOUSE_FILTER_STOP
 		card.set_meta("pack", pack)
+		card.mouse_entered.connect(func():
+			_data_hover_pack = pack
+			_refresh_card_styles())
+		card.mouse_exited.connect(func():
+			if _data_hover_pack == pack:
+				_data_hover_pack = ""
+				_refresh_card_styles())
 		card.gui_input.connect(func(ev: InputEvent):
 			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
 				_select_data_pack(pack))
@@ -867,8 +881,11 @@ func _refresh_data_page() -> void:
 		card.add_child(h)
 		var icon := TextureRect.new()
 		icon.custom_minimum_size = Vector2(64, 64)
+		icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		icon.clip_contents = true
 		var tex := _pack_cover(pack)
 		icon.texture = tex
 		h.add_child(icon)
@@ -940,11 +957,11 @@ func _on_data_apply() -> void:
 	if not bool(_pack_version_status(_data_selected_pack).get("ok", true)):
 		return
 	GameSettings.set_icon_pack(_data_selected_pack)
-	_data_status.text = "已应用：%s（只写入 settings.cfg，未修改数据包）" % _data_selected_pack
+	_data_status.text = "已应用：%s" % _data_selected_pack
 	_refresh_card_styles()
 
 
 func _on_data_reset() -> void:
 	GameSettings.clear_pack_options(_data_selected_pack)
 	_select_data_pack(_data_selected_pack)
-	_data_status.text = "已恢复数据包默认勾选（重新读取包内 options.json，未修改数据包）"
+	_data_status.text = "已恢复数据包默认勾选"
