@@ -1,0 +1,295 @@
+class_name ResourcePacks
+extends RefCounted
+## 新版数据包加载器（2026-12-05，version=8；不兼容旧 assets/icons 格式）。
+##
+## resources/<包名>/
+##   pack.json / effects.json / options.json
+##   mainicon/icon/north/*.ogv, mainicon/sound/*.ogg, mainicon/bgs/*.ogg
+##   landfall/icon/*.ogv, landfall/sound/*.ogg, particle/*.ogv
+##   music/titlescreen/*.ogg, music/simulation/*.ogg
+##   front/*.ttf|otf
+##
+## ID → 路径不写死：扫描实际文件树反推 ID，例如：
+##   mainicon/icon/north/c5.ogv → mainicon.icon.north.c5
+##   mainicon/sound/c4.ogg      → mainicon.sound.c4
+##   landfall/icon/d.ogv        → landfall.icon.d
+##   particle/eri.ogv            → particle.eri
+## music 是目录级（titlescreen/simulation），随机取文件，不是 ID。
+
+const PACK_ROOT_RES := "res://resources"
+const PACK_VERSION := 8
+const META_FILES := ["pack.json", "effects.json", "options.json"]
+
+
+static func pack_dir() -> String:
+	# 导出版优先 exe 同目录 resources（方便玩家替换数据包）；否则用 pck 内置 res://
+	if not OS.has_feature("editor"):
+		var ext := OS.get_executable_path().get_base_dir().path_join("resources")
+		if DirAccess.dir_exists_absolute(ext):
+			return ext
+	return PACK_ROOT_RES
+
+
+static func pack_root(pack: String) -> String:
+	return pack_dir().path_join(pack)
+
+
+## 所有含 pack.json 的包名（按名字排序）
+static func pack_names() -> Array[String]:
+	var out: Array[String] = []
+	var d := DirAccess.open(pack_dir())
+	if d == null:
+		return out
+	for sub in d.get_directories():
+		if FileAccess.file_exists(pack_dir().path_join(sub).path_join("pack.json")):
+			out.append(sub)
+	out.sort()
+	return out
+
+
+## 解析 pack.json 里的 pack 段；失败返回容错默认
+static func _load_json(path: String) -> Variant:
+	if not FileAccess.file_exists(path):
+		return null
+	var text := FileAccess.get_file_as_string(path)
+	return JSON.parse_string(text)
+
+
+static func load_meta(pack: String) -> Dictionary:
+	var root := pack_root(pack)
+	var raw: Variant = _load_json(root.path_join("pack.json"))
+	var meta := {
+		"name": pack, "version": PACK_VERSION, "icon_type": "advanced",
+		"title": pack, "intro": "", "image": "", "intro_right": "",
+	}
+	if typeof(raw) != TYPE_DICTIONARY:
+		return meta
+	var rd: Dictionary = raw
+	meta["icon_type"] = str(rd.get("icon_type", "advanced")).strip_edges().to_lower()
+	if meta["icon_type"] == "":
+		meta["icon_type"] = "advanced"
+	var p: Variant = rd.get("pack", {})
+	if typeof(p) == TYPE_DICTIONARY:
+		var pd: Dictionary = p
+		meta["version"] = int(pd.get("version", PACK_VERSION))
+		meta["title"] = str(pd.get("title", pack))
+		meta["intro"] = str(pd.get("intro", ""))
+		meta["image"] = str(pd.get("icon", ""))
+		meta["intro_right"] = str(pd.get("intro_right", ""))
+	return meta
+
+
+## effects.json：兼容数组 [{ID:{...}}] 或 {"effect":[...]} → {ID: {props}}
+static func load_effects(pack: String) -> Dictionary:
+	var raw: Variant = _load_json(pack_root(pack).path_join("effects.json"))
+	var arr: Array = []
+	if typeof(raw) == TYPE_ARRAY:
+		arr = raw
+	elif typeof(raw) == TYPE_DICTIONARY and typeof((raw as Dictionary).get("effect")) == TYPE_ARRAY:
+		arr = (raw as Dictionary)["effect"]
+	var out := {}
+	for item in arr:
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		for id in (item as Dictionary).keys():
+			var props: Variant = (item as Dictionary)[id]
+			if typeof(props) == TYPE_DICTIONARY:
+				out[str(id)] = props
+	return out
+
+
+## options.json 容错解析：标准 JSON 失败时用正则救回 title/objects
+static func load_options(pack: String) -> Array[Dictionary]:
+	var text := ""
+	var path := pack_root(pack).path_join("options.json")
+	if FileAccess.file_exists(path):
+		text = FileAccess.get_file_as_string(path)
+	return parse_options_text(text)
+
+
+static func parse_options_text(text: String) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var parsed: Variant = JSON.parse_string(text)
+	if typeof(parsed) == TYPE_DICTIONARY:
+		var raw: Variant = (parsed as Dictionary).get("options", [])
+		if typeof(raw) == TYPE_ARRAY:
+			for item in raw:
+				if typeof(item) == TYPE_DICTIONARY:
+					var d: Dictionary = item
+					if d.has("title"):
+						out.append({
+							"title": str(d.get("title", "")),
+							"objects": _to_string_array(d.get("objects", [])),
+						})
+			if not out.is_empty():
+				return out
+	# 容错：从原文里抓每个 "title" ... "objects" 列表
+	var re := RegEx.new()
+	re.compile('"title"\\s*:\\s*"([^"]*)"[\\s\\S]*?"objects"\\s*:\\s*\\[([\\s\\S]*?)\\]')
+	for m in re.search_all(text):
+		var objs: Array[String] = []
+		var obj_text := m.get_string(2)
+		var re2 := RegEx.new()
+		re2.compile('"([^"]+)"')
+		for mm in re2.search_all(obj_text):
+			objs.append(mm.get_string(1))
+		out.append({"title": m.get_string(1), "objects": objs})
+	return out
+
+
+static func _to_string_array(v: Variant) -> Array[String]:
+	var out: Array[String] = []
+	if typeof(v) == TYPE_ARRAY:
+		for x in v:
+			out.append(str(x))
+	return out
+
+
+# ------------------------- 文件树 → ID 索引 -------------------------
+
+static func _ext_for_token(tokens: PackedStringArray) -> String:
+	# 只在路径规则无法判断时使用；实际扫描优先用真实扩展名
+	if tokens.size() >= 2 and tokens[1] == "icon":
+		return ".ogv"
+	if tokens.size() >= 2 and (tokens[1] == "sound" or tokens[1] == "bgs"):
+		return ".ogg"
+	if tokens.size() >= 1 and tokens[0] == "particle":
+		return ".ogv"
+	return ".ogv"
+
+
+## 递归扫描包内文件，反推 ID → 绝对路径
+static func build_id_index(pack: String) -> Dictionary:
+	var index := {}
+	var root := pack_root(pack)
+	_scan_dir(root, root, index)
+	return index
+
+
+static func _scan_dir(root: String, dir: String, index: Dictionary) -> void:
+	var d := DirAccess.open(dir)
+	if d == null:
+		return
+	for f in d.get_files():
+		if f.ends_with(".import") or f in META_FILES:
+			continue
+		var abs := dir.path_join(f)
+		var rel := abs.replace(root.path_join(""), "")
+		if rel.begins_with("music/") or rel.begins_with("front/") or rel.begins_with("resources/"):
+			continue
+		var id := _path_to_id(rel)
+		if id != "":
+			index[id] = abs
+	for sub in d.get_directories():
+		_scan_dir(root, dir.path_join(sub), index)
+
+
+## 相对路径 → ID；不认识的返回 ""
+static func _path_to_id(rel: String) -> String:
+	var parts := rel.replace("\\", "/").split("/", false)
+	if parts.size() < 2:
+		return ""
+	var filename: String = parts[parts.size() - 1]
+	var dot := filename.rfind(".")
+	var base := filename if dot < 0 else filename.substr(0, dot)
+	var ext := "" if dot < 0 else filename.substr(dot)
+	parts.remove_at(parts.size() - 1)
+	if parts[0] == "mainicon":
+		# mainicon/icon/north/c5.ogv / mainicon/sound/c5.ogg / mainicon/bgs/c4.ogg
+		if parts.size() >= 3 and parts[1] == "icon":
+			return ".".join([parts[0], parts[1], parts[2], base])
+		if parts.size() >= 2 and (parts[1] == "sound" or parts[1] == "bgs"):
+			return ".".join([parts[0], parts[1], base])
+		return _join_id(parts, base)
+	if parts[0] == "landfall":
+		if parts.size() >= 2:
+			return ".".join([parts[0], parts[1], base])
+		return _join_id(parts, base)
+	if parts[0] == "particle":
+		return "particle." + base
+	return _join_id(parts, base)
+
+
+static func _join_id(parts: PackedStringArray, base: String) -> String:
+	var arr: Array[String] = []
+	for p in parts:
+		arr.append(p)
+	arr.append(base)
+	return ".".join(arr)
+
+
+# ------------------------- ID → 路径 -------------------------
+
+static var _index_cache: Dictionary = {}
+
+
+static func id_index(pack: String) -> Dictionary:
+	if _index_cache.has(pack):
+		return _index_cache[pack]
+	var idx := build_id_index(pack)
+	_index_cache[pack] = idx
+	return idx
+
+
+static func clear_cache() -> void:
+	_index_cache.clear()
+
+
+## 解析 ID；失败返回 ""
+static func resolve(pack: String, id: String) -> String:
+	if pack == "" or id == "":
+		return ""
+	var cached: Dictionary = id_index(pack)
+	if cached.has(id):
+		return str(cached[id])
+	# 回退：按规则拼路径（扫描索引未命中时）
+	var parts := id.split(".", false)
+	if parts.is_empty():
+		return ""
+	var root := pack_root(pack)
+	var base := parts[parts.size() - 1]
+	var dirs := parts.slice(0, parts.size() - 1)
+	var ext := _ext_for_token(parts)
+	var candidate := root.path_join("/".join(dirs)).path_join(base + ext)
+	if FileAccess.file_exists(candidate):
+		return candidate
+	return ""
+
+
+# ------------------------- 区域检测 -------------------------
+
+static func has_icons(pack: String) -> bool:
+	return DirAccess.dir_exists_absolute(pack_root(pack).path_join("mainicon").path_join("icon"))
+
+
+static func has_music(pack: String) -> bool:
+	return not music_files(pack, "titlescreen").is_empty() \
+		or not music_files(pack, "simulation").is_empty()
+
+
+## 目录下所有音频文件（随机曲目用）
+static func music_files(pack: String, kind: String) -> Array[String]:
+	var out: Array[String] = []
+	var dir := pack_root(pack).path_join("music").path_join(kind)
+	var d := DirAccess.open(dir)
+	if d == null:
+		return out
+	for f in d.get_files():
+		if f.ends_with(".ogg") or f.ends_with(".wav") or f.ends_with(".mp3"):
+			out.append(dir.path_join(f))
+	out.sort()
+	return out
+
+
+static func font_files(pack: String) -> Array[String]:
+	var out: Array[String] = []
+	var dir := pack_root(pack).path_join("front")
+	var d := DirAccess.open(dir)
+	if d == null:
+		return out
+	for f in d.get_files():
+		var lf := f.to_lower()
+		if lf.ends_with(".ttf") or lf.ends_with(".otf") or lf.ends_with(".woff"):
+			out.append(dir.path_join(f))
+	out.sort()
+	return out
