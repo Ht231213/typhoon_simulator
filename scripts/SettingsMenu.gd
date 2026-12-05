@@ -705,23 +705,40 @@ var _data_options: VBoxContainer = null
 var _data_status: Label = null
 
 
-func _build_data_page() -> void:
-	var page := _new_scroll_page("数据包")
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 18)
-	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+var _data_apply_button: Button = null
+var _data_version_label: Label = null
 
+
+func _build_data_page() -> void:
+	var page := VBoxContainer.new()
+	page.name = "数据包"
+	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pages.add_child(page)
+	var row := HBoxContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 18)
+	page.add_child(row)
+
+	# 左栏：标题 + 可滚动列表 + 固定底部按钮
 	var left := VBoxContainer.new()
 	left.custom_minimum_size = Vector2(360, 0)
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left.add_theme_constant_override("separation", 10)
 	var title_l := Label.new()
 	title_l.text = "数据包列表"
 	title_l.add_theme_font_size_override("font_size", 20)
 	left.add_child(title_l)
+	var left_scroll := ScrollContainer.new()
+	left_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left.add_child(left_scroll)
 	_data_pack_list = VBoxContainer.new()
+	_data_pack_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_data_pack_list.add_theme_constant_override("separation", 6)
-	left.add_child(_data_pack_list)
+	left_scroll.add_child(_data_pack_list)
 	var open_btn := Button.new()
 	open_btn.text = "打开资源包文件夹"
 	open_btn.custom_minimum_size = Vector2(0, 42)
@@ -729,26 +746,40 @@ func _build_data_page() -> void:
 	left.add_child(open_btn)
 	row.add_child(left)
 
+	# 右栏：可滚动内容 + 固定底部状态/按钮
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right.add_theme_constant_override("separation", 10)
 	var title_r := Label.new()
 	title_r.text = "数据包设置"
 	title_r.add_theme_font_size_override("font_size", 20)
 	right.add_child(title_r)
+	var right_scroll := ScrollContainer.new()
+	right_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	right.add_child(right_scroll)
+	var right_body := VBoxContainer.new()
+	right_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_body.add_theme_constant_override("separation", 8)
+	right_scroll.add_child(right_body)
 	_data_preview = VBoxContainer.new()
 	_data_preview.add_theme_constant_override("separation", 6)
-	right.add_child(_data_preview)
+	right_body.add_child(_data_preview)
 	_data_options = VBoxContainer.new()
 	_data_options.add_theme_constant_override("separation", 6)
-	right.add_child(_data_options)
+	right_body.add_child(_data_options)
+	_data_version_label = _hint_text("")
+	right.add_child(_data_version_label)
+	_data_status = _hint_text("")
+	right.add_child(_data_status)
 	var btn_row := HBoxContainer.new()
 	btn_row.add_theme_constant_override("separation", 10)
-	var apply_btn := Button.new()
-	apply_btn.text = "应用"
-	apply_btn.custom_minimum_size = Vector2(130, 42)
-	apply_btn.pressed.connect(_on_data_apply)
-	btn_row.add_child(apply_btn)
+	_data_apply_button = Button.new()
+	_data_apply_button.text = "应用"
+	_data_apply_button.custom_minimum_size = Vector2(130, 42)
+	_data_apply_button.pressed.connect(_on_data_apply)
+	btn_row.add_child(_data_apply_button)
 	var reset_btn := Button.new()
 	reset_btn.text = "重置"
 	reset_btn.custom_minimum_size = Vector2(130, 42)
@@ -756,32 +787,85 @@ func _build_data_page() -> void:
 	btn_row.add_child(reset_btn)
 	right.add_child(btn_row)
 	row.add_child(right)
-	page.add_child(row)
 
 	_data_selected_pack = GameSettings.icon_pack
 	_refresh_data_page()
+
+
+func _pack_version_status(pack: String) -> Dictionary:
+	var meta := ResourcePacksClass.load_meta(pack)
+	var v := int(meta.get("version", 8))
+	if v > 8:
+		return {"ok": false, "text": "版本过高（需要 8，当前 %d）" % v}
+	if v < 8:
+		return {"ok": false, "text": "版本过低（需要 8，当前 %d）" % v}
+	return {"ok": true, "text": ""}
+
+
+func _card_style(bg: Color, border: Color) -> StyleBoxFlat:
+	var st := StyleBoxFlat.new()
+	st.bg_color = bg
+	st.border_color = border
+	st.set_border_width_all(2)
+	st.set_corner_radius_all(4)
+	st.content_margin_left = 10
+	st.content_margin_right = 10
+	st.content_margin_top = 8
+	st.content_margin_bottom = 8
+	return st
+
+
+func _refresh_card_styles() -> void:
+	if _data_pack_list == null:
+		return
+	for b in _data_pack_list.get_children():
+		if not (b is Button):
+			continue
+		var pack := str(b.get_meta("pack", ""))
+		var bg := Color(0.10, 0.13, 0.18, 0.85)
+		var border := Color(0.25, 0.30, 0.38, 0.6)
+		if pack == str(GameSettings.icon_pack):
+			bg = Color(0.10, 0.28, 0.55, 0.95)
+			border = Color(0.35, 0.65, 1.0, 0.95)
+		elif pack == _data_selected_pack and not bool(_pack_version_status(pack).get("ok", true)):
+			bg = Color(0.38, 0.30, 0.05, 0.95)
+			border = Color(1.0, 0.82, 0.20, 0.95)
+		var st := _card_style(bg, border)
+		b.add_theme_stylebox_override("normal", st)
+		b.add_theme_stylebox_override("hover", st)
+		b.add_theme_stylebox_override("pressed", st)
+
 
 func _refresh_data_page() -> void:
 	if _data_pack_list == null:
 		return
 	for c in _data_pack_list.get_children():
 		c.queue_free()
-	for pack in ResourcePacksClass.pack_names():
-		var b := Button.new()
+	var names := ResourcePacksClass.pack_names()
+	for pack in names:
 		var meta := ResourcePacksClass.load_meta(pack)
-		b.text = "%s%s" % [meta.get("title", pack), "（当前）" if pack == GameSettings.icon_pack else ""]
+		var b := Button.new()
+		b.text = str(meta.get("title", pack))
+		b.tooltip_text = str(meta.get("intro", ""))
 		b.custom_minimum_size = Vector2(0, 38)
-		b.toggle_mode = true
-		b.button_pressed = pack == _data_selected_pack
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.set_meta("pack", pack)
 		b.pressed.connect(func(): _select_data_pack(pack))
 		_data_pack_list.add_child(b)
-	if _data_selected_pack == "":
-		_data_selected_pack = GameSettings.icon_pack
+	if names.is_empty():
+		return
+	if not names.has(_data_selected_pack):
+		_data_selected_pack = names[0]
+	_refresh_card_styles()
 	_select_data_pack(_data_selected_pack)
 
+
 func _select_data_pack(pack: String) -> void:
+	if pack == "" or _data_preview == null or _data_options == null:
+		return
 	_data_selected_pack = pack
 	var meta := ResourcePacksClass.load_meta(pack)
+	var status := _pack_version_status(pack)
 	for c in _data_preview.get_children():
 		c.queue_free()
 	var t := Label.new()
@@ -792,6 +876,14 @@ func _select_data_pack(pack: String) -> void:
 	intro.text = str(meta.get("intro", ""))
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_data_preview.add_child(intro)
+	var right_file := str(meta.get("intro_right", ""))
+	if right_file != "":
+		var rp := ResourcePacksClass.pack_root(pack).path_join(right_file)
+		if FileAccess.file_exists(rp):
+			var detail := Label.new()
+			detail.text = FileAccess.get_file_as_string(rp)
+			detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_data_preview.add_child(detail)
 	for c in _data_options.get_children():
 		c.queue_free()
 	var opts := ResourcePacksClass.load_options(pack)
@@ -802,14 +894,22 @@ func _select_data_pack(pack: String) -> void:
 		var title := cb.text
 		cb.toggled.connect(func(pressed: bool): GameSettings.set_pack_option(pack, title, pressed))
 		_data_options.add_child(cb)
+	_data_version_label.text = str(status.get("text", ""))
+	_data_apply_button.disabled = not bool(status.get("ok", true))
+	_refresh_card_styles()
+
 
 func _on_data_apply() -> void:
 	if _data_selected_pack == "":
 		return
+	if not bool(_pack_version_status(_data_selected_pack).get("ok", true)):
+		return
 	GameSettings.set_icon_pack(_data_selected_pack)
-	print("[数据包] 已应用：", _data_selected_pack)
+	_data_status.text = "已应用：%s（只写入 settings.cfg，未修改数据包）" % _data_selected_pack
+	_refresh_card_styles()
+
 
 func _on_data_reset() -> void:
 	GameSettings.clear_pack_options(_data_selected_pack)
-	_refresh_data_page()
-	print("[数据包] 已恢复默认设置：", _data_selected_pack)
+	_select_data_pack(_data_selected_pack)
+	_data_status.text = "已恢复数据包默认勾选（重新读取包内 options.json，未修改数据包）"
