@@ -466,3 +466,50 @@ static func load_fonts(pack: String) -> Array[Font]:
 		if err == OK:
 			out.append(f)
 	return out
+
+# ------------------------- line.json -------------------------
+
+## 载入轨迹线定义：{icon_id: {"color": Color, "dashed": bool}}
+static func load_lines(pack: String) -> Dictionary:
+	var raw: Variant = _load_json(pack_root(pack).path_join("line.json"))
+	var out := {}
+	var arr: Array = []
+	if typeof(raw) == TYPE_ARRAY:
+		arr = raw
+	elif typeof(raw) == TYPE_DICTIONARY and typeof((raw as Dictionary).get("line")) == TYPE_ARRAY:
+		arr = (raw as Dictionary)["line"]
+	for item in arr:
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = item
+		var style := str(d.get("style", "")).strip_edges()
+		var dashed := style == "虚线" or style.to_lower() == "dashed"
+		for k in d.keys():
+			var key := str(k)
+			if key == "style":
+				continue
+			var v: Variant = d[k]
+			var col := _parse_color(v if typeof(v) == TYPE_STRING else str(v))
+			if col.a > 0.0:
+				out[key] = {"color": col, "dashed": dashed}
+	return out
+
+
+static func line_for(pack: String, icon_id: String) -> Dictionary:
+	if pack == "" or pack == "Default":
+		return {}
+	return load_lines(pack).get(icon_id, {})
+
+
+static func _parse_color(text: String) -> Color:
+	var t := text.strip_edges()
+	if t == "":
+		return Color(0, 0, 0, 0)
+	if t.begins_with("#"):
+		return Color.html(t)
+	if t.to_upper().begins_with("RGB"):
+		var nums := t.replace("RGB", "").replace("(", "").replace(")", "").split(",", false)
+		if nums.size() >= 3:
+			return Color8(clampi(int(nums[0]), 0, 255), clampi(int(nums[1]), 0, 255),
+				clampi(int(nums[2]), 0, 255))
+	return Color(0, 0, 0, 0)
