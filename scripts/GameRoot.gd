@@ -60,6 +60,7 @@ var _manual_valid := false
 
 
 func _ready() -> void:
+	ResourcePacks.apply_pack_font(GameSettings.icon_pack)
 	MusicManager.play_sim()
 	# ESC 全暂停（get_tree().paused）时界面仍要能操作，所以本场景常驻处理
 	process_mode = Node.PROCESS_MODE_ALWAYS
