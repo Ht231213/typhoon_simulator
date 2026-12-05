@@ -1037,6 +1037,12 @@ func _select_data_pack(pack: String) -> void:
 		var title := cb.text
 		cb.toggled.connect(func(pressed: bool): GameSettings.set_pack_option(pack, title, pressed))
 		_data_options.add_child(cb)
+	if opts.is_empty():
+		var empty_hint := Label.new()
+		empty_hint.text = "数据包中没有定义选项"
+		empty_hint.add_theme_font_size_override("font_size", 15)
+		empty_hint.add_theme_color_override("font_color", Color(0.55, 0.58, 0.64, 0.9))
+		_data_options.add_child(empty_hint)
 	_data_version_label.text = str(status.get("text", ""))
 	_data_apply_button.disabled = not bool(status.get("ok", true))
 	_refresh_card_styles()
