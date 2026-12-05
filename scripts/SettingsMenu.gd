@@ -847,7 +847,7 @@ func _refresh_applied_card() -> void:
 	h.offset_bottom = -6
 	var icon := TextureRect.new()
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	icon.custom_minimum_size = Vector2(56, 56)
+	icon.custom_minimum_size = Vector2(64, 64)
 	icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -863,12 +863,12 @@ func _refresh_applied_card() -> void:
 	var title := Label.new()
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title.text = str(meta.get("title", pack))
-	title.add_theme_font_size_override("font_size", 19)
+	title.add_theme_font_size_override("font_size", 20)
 	texts.add_child(title)
 	var intro := Label.new()
 	intro.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	intro.text = str(meta.get("intro", ""))
-	intro.add_theme_font_size_override("font_size", 14)
+	intro.add_theme_font_size_override("font_size", 15)
 	intro.add_theme_color_override("font_color", Color(0.78, 0.82, 0.88))
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	texts.add_child(intro)
