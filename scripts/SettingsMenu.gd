@@ -871,12 +871,12 @@ func _refresh_applied_card() -> void:
 	var title := Label.new()
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title.text = str(meta.get("title", pack))
-	title.add_theme_font_size_override("font_size", 20)
+	title.add_theme_font_size_override("font_size", 24)
 	texts.add_child(title)
 	var intro := Label.new()
 	intro.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	intro.text = str(meta.get("intro", ""))
-	intro.add_theme_font_size_override("font_size", 15)
+	intro.add_theme_font_size_override("font_size", 18)
 	intro.add_theme_color_override("font_color", Color(0.78, 0.82, 0.88))
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	texts.add_child(intro)
@@ -989,12 +989,12 @@ func _refresh_data_page() -> void:
 		var title := Label.new()
 		title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		title.text = str(meta.get("title", pack))
-		title.add_theme_font_size_override("font_size", 20)
+		title.add_theme_font_size_override("font_size", 24)
 		texts.add_child(title)
 		var intro := Label.new()
 		intro.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		intro.text = str(meta.get("intro", ""))
-		intro.add_theme_font_size_override("font_size", 15)
+		intro.add_theme_font_size_override("font_size", 18)
 		intro.add_theme_color_override("font_color", Color(0.78, 0.82, 0.88))
 		intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		texts.add_child(intro)
