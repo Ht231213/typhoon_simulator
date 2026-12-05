@@ -66,10 +66,25 @@ func _ready() -> void:
 ## ⚠ 和 `_read_sim_cfg` 一样要**手动剥 BOM**：用户拿记事本或 PowerShell 存过的
 ##   文件很容易带 UTF-8 BOM，直接按字节解析会把第一个数字读坏。
 func _load_sst_data() -> void:
+	var exe_dir := OS.get_executable_path().get_base_dir()
+	var user_sst := exe_dir.path_join("config").path_join(SST_DATA_EXE_NAME)
+	# 首次运行（仅导出版）：把内置 sst.txt 释放到 exe 同目录 config/
+	if OS.has_feature("template") and not FileAccess.file_exists(user_sst):
+		var src := FileAccess.open(SST_DATA_RES_PATH, FileAccess.READ)
+		if src != null:
+			var txt := src.get_as_text()
+			src.close()
+			DirAccess.make_dir_recursive_absolute(user_sst.get_base_dir())
+			var dst := FileAccess.open(user_sst, FileAccess.WRITE)
+			if dst != null:
+				dst.store_string(txt)
+				dst.close()
 	var path := SST_DATA_RES_PATH
-	var over := OS.get_executable_path().get_base_dir().path_join(SST_DATA_EXE_NAME)
-	if FileAccess.file_exists(over):
-		path = over
+	var legacy := exe_dir.path_join(SST_DATA_EXE_NAME)
+	if FileAccess.file_exists(user_sst):
+		path = user_sst
+	elif FileAccess.file_exists(legacy):
+		path = legacy
 	sst_data_source = path
 
 	var f := FileAccess.open(path, FileAccess.READ)

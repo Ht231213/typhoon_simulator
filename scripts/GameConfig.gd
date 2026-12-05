@@ -4,6 +4,7 @@ extends Node
 ## 这里只保存“值”；使用方读取 Config.f(group,key,默认值)。Constants.gd 仍是代码默认值来源。
 
 const CONFIG_RES := "res://config/simulation.cfg"
+const CONFIG_REL := "config/simulation.cfg"
 const CONFIG_EXE_NAME := "simulation.cfg"
 const DEFAULTS_RES := "res://config/simulation_defaults.cfg"
 
@@ -93,12 +94,40 @@ func _defaults() -> Dictionary:
 	}
 
 
+## 玩家可写配置：exe 同目录/config/simulation.cfg（导出版可写；res:// 在 pck 内只读）
+func user_config_path() -> String:
+	return OS.get_executable_path().get_base_dir().path_join(CONFIG_REL)
+
+
+## 首次启动（仅导出版）把内置 cfg 释放到 exe 同目录 config/，玩家才能改
+func ensure_user_config() -> void:
+	if not OS.has_feature("template"):
+		return               # 编辑器里不往 Godot 可执行文件目录写
+	var user := user_config_path()
+	if FileAccess.file_exists(user):
+		return
+	var src := FileAccess.open(CONFIG_RES, FileAccess.READ)
+	if src == null:
+		return
+	var text := src.get_as_text()
+	src.close()
+	var dir := user.get_base_dir()
+	DirAccess.make_dir_recursive_absolute(dir)
+	var dst := FileAccess.open(user, FileAccess.WRITE)
+	if dst != null:
+		dst.store_string(text)
+		dst.close()
+
+
 func reload() -> void:
 	values = _defaults()
-	var path := CONFIG_RES
-	var over := OS.get_executable_path().get_base_dir().path_join(CONFIG_EXE_NAME)
-	if FileAccess.file_exists(over):
-		path = over
+	ensure_user_config()
+	var user := user_config_path()
+	var path := user if FileAccess.file_exists(user) else CONFIG_RES
+	# 兼容旧版：exe 根目录直接放 simulation.cfg 也认
+	var legacy := OS.get_executable_path().get_base_dir().path_join(CONFIG_EXE_NAME)
+	if not FileAccess.file_exists(path) and FileAccess.file_exists(legacy):
+		path = legacy
 	load_source = path
 	var err := _cfg.load(path)
 	if err != OK:
@@ -157,11 +186,10 @@ func reset_to_defaults() -> bool:
 	lines.append("")
 	lines.append("; 物理参数改动下一局生效；窗口/音量/图标方案由 GameSettings 管理，不在本文件")
 	var text := "\n".join(lines) + "\n"
-	var df := FileAccess.open(DEFAULTS_RES, FileAccess.WRITE)
-	if df != null:
-		df.store_string(text)
-		df.close()
-	var f := FileAccess.open(CONFIG_RES, FileAccess.WRITE)
+	# 只写 exe 同目录/config/simulation.cfg（导出版可写）；res:// 只读，不写
+	var user := user_config_path()
+	DirAccess.make_dir_recursive_absolute(user.get_base_dir())
+	var f := FileAccess.open(user, FileAccess.WRITE)
 	if f == null:
 		return false
 	f.store_string(text)
