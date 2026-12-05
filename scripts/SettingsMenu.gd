@@ -699,6 +699,7 @@ func _on_reset_config_confirmed() -> void:
 
 # ------------------------- 数据包页（新格式） -------------------------
 var _data_selected_pack := ""
+var _data_selection_active := false
 var _data_pack_list: VBoxContainer = null
 var _data_preview: VBoxContainer = null
 var _data_options: VBoxContainer = null
@@ -816,7 +817,7 @@ func _build_data_page() -> void:
 	right.add_child(btn_row)
 	row.add_child(right)
 
-	_data_selected_pack = GameSettings.icon_pack
+	_data_selected_pack = ""
 	_refresh_data_page()
 
 
@@ -828,13 +829,19 @@ func _refresh_applied_card() -> void:
 	var pack := str(GameSettings.icon_pack)
 	var meta := ResourcePacksClass.load_meta(pack)
 	var card := Button.new()
-	card.custom_minimum_size = Vector2(0, 88)
-	card.add_theme_stylebox_override("normal",
-		_card_style(Color(0.10, 0.20, 0.34, 0.9), Color(0.35, 0.65, 1.0, 0.8)))
-	card.add_theme_stylebox_override("hover",
-		_card_style(Color(0.13, 0.26, 0.44, 0.95), Color(0.45, 0.75, 1.0, 0.95)))
-	card.add_theme_stylebox_override("pressed",
-		_card_style(Color(0.08, 0.17, 0.30, 0.95), Color(0.35, 0.65, 1.0, 0.8)))
+	card.custom_minimum_size = Vector2(0, 96)
+	var bg := Color(0.12, 0.14, 0.18, 0.92)
+	var border := Color(0.28, 0.32, 0.38, 0.7)
+	if _data_selection_active and pack == _data_selected_pack:
+		if bool(_pack_version_status(pack).get("ok", true)):
+			bg = Color(0.10, 0.28, 0.55, 0.95)
+			border = Color(0.35, 0.65, 1.0, 0.95)
+		else:
+			bg = Color(0.38, 0.30, 0.05, 0.95)
+			border = Color(1.0, 0.82, 0.20, 0.95)
+	card.add_theme_stylebox_override("normal", _card_style(bg, border))
+	card.add_theme_stylebox_override("hover", _card_style(bg.lightened(0.22), border.lightened(0.25)))
+	card.add_theme_stylebox_override("pressed", _card_style(bg.darkened(0.10), border))
 	card.pressed.connect(func(): _select_data_pack(pack))
 	var h := HBoxContainer.new()
 	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -907,7 +914,7 @@ func _refresh_card_styles() -> void:
 		var pack := str(b.get_meta("pack", ""))
 		var bg := Color(0.12, 0.14, 0.18, 0.92)
 		var border := Color(0.28, 0.32, 0.38, 0.7)
-		if pack == _data_selected_pack:
+		if _data_selection_active and pack == _data_selected_pack:
 			if bool(_pack_version_status(pack).get("ok", true)):
 				bg = Color(0.10, 0.28, 0.55, 0.95)
 				border = Color(0.35, 0.65, 1.0, 0.95)
@@ -1003,10 +1010,12 @@ func _refresh_data_page() -> void:
 	_select_data_pack(_data_selected_pack)
 
 
-func _select_data_pack(pack: String) -> void:
+func _select_data_pack(pack: String, activate := true) -> void:
 	if pack == "" or _data_preview == null or _data_options == null:
 		return
 	_data_selected_pack = pack
+	if activate:
+		_data_selection_active = true
 	var meta := ResourcePacksClass.load_meta(pack)
 	var status := _pack_version_status(pack)
 	for c in _data_preview.get_children():
@@ -1045,6 +1054,7 @@ func _select_data_pack(pack: String) -> void:
 		_data_options.add_child(empty_hint)
 	_data_version_label.text = str(status.get("text", ""))
 	_data_apply_button.disabled = not bool(status.get("ok", true))
+	_refresh_applied_card()
 	_refresh_card_styles()
 
 
