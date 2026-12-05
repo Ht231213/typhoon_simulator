@@ -64,6 +64,8 @@ static func _load_json(path: String) -> Variant:
 
 
 static func load_meta(pack: String) -> Dictionary:
+	if _meta_cache.has(pack):
+		return _meta_cache[pack]
 	var root := pack_root(pack)
 	var meta := {
 		"name": pack, "version": PACK_VERSION, "icon_type": "advanced",
@@ -86,11 +88,14 @@ static func load_meta(pack: String) -> Dictionary:
 		meta["intro"] = str(pd.get("intro", ""))
 		meta["image"] = str(pd.get("icon", ""))
 		meta["intro_right"] = str(pd.get("intro_right", ""))
+	_meta_cache[pack] = meta
 	return meta
 
 
 ## effects.json：兼容数组 [{ID:{...}}] 或 {"effect":[...]} → {ID: {props}}
 static func load_effects(pack: String) -> Dictionary:
+	if _effects_cache.has(pack):
+		return _effects_cache[pack]
 	var raw: Variant = _load_json(pack_root(pack).path_join("effects.json"))
 	var arr: Array = []
 	if typeof(raw) == TYPE_ARRAY:
@@ -107,16 +112,21 @@ static func load_effects(pack: String) -> Dictionary:
 				if not out.has(str(id)):
 					out[str(id)] = []
 				(out[str(id)] as Array).append(props)
+	_effects_cache[pack] = out
 	return out
 
 
 ## options.json 容错解析：标准 JSON 失败时用正则救回 title/objects
 static func load_options(pack: String) -> Array[Dictionary]:
+	if _options_cache.has(pack):
+		return _options_cache[pack]
 	var text := ""
 	var path := pack_root(pack).path_join("options.json")
 	if FileAccess.file_exists(path):
 		text = FileAccess.get_file_as_string(path)
-	return parse_options_text(text)
+	var opts := parse_options_text(text)
+	_options_cache[pack] = opts
+	return opts
 
 
 static func parse_options_text(text: String) -> Array[Dictionary]:
@@ -235,6 +245,10 @@ static func _join_id(parts: PackedStringArray, base: String) -> String:
 # ------------------------- ID → 路径 -------------------------
 
 static var _index_cache: Dictionary = {}
+static var _meta_cache: Dictionary = {}
+static var _effects_cache: Dictionary = {}
+static var _options_cache: Dictionary = {}
+static var _colors_cache: Dictionary = {}
 
 
 static func id_index(pack: String) -> Dictionary:
@@ -247,6 +261,10 @@ static func id_index(pack: String) -> Dictionary:
 
 static func clear_cache() -> void:
 	_index_cache.clear()
+	_meta_cache.clear()
+	_effects_cache.clear()
+	_options_cache.clear()
+	_colors_cache.clear()
 
 
 ## 解析 ID；失败返回 ""
@@ -446,8 +464,12 @@ static func load_fonts(pack: String) -> Array[Font]:
 
 ## colors.json：{"line":[{id,color,style}], "name":{top,bottom,kt}}
 static func load_colors(pack: String) -> Dictionary:
+	if _colors_cache.has(pack):
+		return _colors_cache[pack]
 	var raw: Variant = _load_json(pack_root(pack).path_join("colors.json"))
-	return raw if typeof(raw) == TYPE_DICTIONARY else {}
+	var out: Dictionary = raw if typeof(raw) == TYPE_DICTIONARY else {}
+	_colors_cache[pack] = out
+	return out
 
 
 ## 轨迹线：{icon_id: {"color": Color, "dashed": bool}}

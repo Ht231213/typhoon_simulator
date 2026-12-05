@@ -817,7 +817,8 @@ func _build_data_page() -> void:
 	right.add_child(btn_row)
 	row.add_child(right)
 
-	_data_selected_pack = ""
+	_data_selected_pack = str(GameSettings.icon_pack)
+	_data_selection_active = true
 	_refresh_data_page()
 
 
@@ -999,15 +1000,18 @@ func _refresh_data_page() -> void:
 		texts.add_child(intro)
 		_data_pack_list.add_child(card)
 	if names.is_empty():
-		_data_selected_pack = ""
+		_data_selected_pack = str(GameSettings.icon_pack)
+		_data_selection_active = true
 		_refresh_applied_card()
 		_refresh_card_styles()
+		_select_data_pack(_data_selected_pack, false)
 		return
 	if not names.has(_data_selected_pack):
-		_data_selected_pack = names[0]
+		_data_selected_pack = str(GameSettings.icon_pack)
+		_data_selection_active = true
 	_refresh_applied_card()
 	_refresh_card_styles()
-	_select_data_pack(_data_selected_pack)
+	_select_data_pack(_data_selected_pack, false)
 
 
 func _select_data_pack(pack: String, activate := true) -> void:
