@@ -552,3 +552,30 @@ static func _parse_color(text: String) -> Color:
 			return Color8(clampi(int(nums[0]), 0, 255), clampi(int(nums[1]), 0, 255),
 				clampi(int(nums[2]), 0, 255))
 	return Color(0, 0, 0, 0)
+
+## options.json 是否允许某个 token（如 colors 用 "color.*"、effects 用 "effect.*"）
+## 未定义该 option → 允许；定义了但用户取消勾选 → 禁止。
+static func option_allows(pack: String, token: String) -> bool:
+	if pack == "":
+		return true
+	for opt in load_options(pack):
+		var objects: Array = opt.get("objects", [])
+		var matched := false
+		for obj in objects:
+			var s := str(obj)
+			if s == token:
+				matched = true
+			elif s.ends_with("*") and token.begins_with(s.substr(0, s.length() - 1)):
+				matched = true
+		if matched and not GameSettings.pack_option_enabled(pack, str(opt.get("title", ""))):
+			return false
+	return true
+
+
+static func colors_enabled(pack: String) -> bool:
+	return option_allows(pack, "color")
+
+
+static func effects_enabled(pack: String) -> bool:
+	return option_allows(pack, "effect")
+

@@ -72,6 +72,7 @@ const PACK_WARN_COLOR := Color(1.0, 0.85, 0.2, 0.55)
 const TrackExporterClass := preload("res://scripts/TrackExporter.gd")
 ## 分组蓝框统一样式（恢复 1.2.0 dd215c9 的 StyleBoxFlat_best；5 个分组共用）
 const SettingsStyleClass := preload("res://scripts/SettingsStyle.gd")
+const ResourcePacksClass := preload("res://scripts/ResourcePacks.gd")
 ## 最佳路径默认导出目录名（游戏根目录下）
 const BEST_TRACK_DIR_NAME := "BestTrack"
 ## 「导出方式」下拉的显示文字。值由 `GameSettings.BEST_TRACK_FORMATS` 决定，
@@ -106,10 +107,21 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	visible = false
 
-	_build_preset_page()
+	_build_data_page()
 	_build_sim_page()
 	_build_export_page()
 	_build_video_page()
+	# 页序：数据包、模拟、视频、音频、导出
+	for title in ["数据包", "模拟", "视频", "音频", "导出"]:
+		var node := pages.get_node_or_null(title)
+		if node != null:
+			pages.move_child(node, pages.get_child_count() - 1)
+	# 再按顺序逐个移到前面对应位置
+	for i in 5:
+		var title2: String = ["数据包", "模拟", "视频", "音频", "导出"][i]
+		var node2 := pages.get_node_or_null(title2)
+		if node2 != null:
+			pages.move_child(node2, i)
 
 	# 用外置 TabBar 控制 TabContainer：同步标签数量 + 标题，再藏掉 TabContainer 自带的标签条
 	pages.tabs_visible = false
@@ -117,6 +129,8 @@ func _ready() -> void:
 	for i in pages.get_tab_count():
 		tab_bar.set_tab_title(i, pages.get_tab_title(i))
 	tab_bar.tab_changed.connect(_on_tab_changed)
+	pages.current_tab = 0
+	tab_bar.current_tab = 0
 
 	_setup_window_sizes()
 	music_slider.value_changed.connect(_on_music_changed)
@@ -679,3 +693,119 @@ func _on_reset_config_confirmed() -> void:
 			else "重置失败：无法写入 config/simulation.cfg"
 	if hint_label != null:
 		hint_label.text = "模拟参数已重置，下一局生效（窗口/音量/图标方案未改动）"
+
+# ------------------------- 数据包页（新格式） -------------------------
+var _data_selected_pack := ""
+var _data_pack_list: VBoxContainer = null
+var _data_preview: VBoxContainer = null
+var _data_options: VBoxContainer = null
+
+
+func _build_data_page() -> void:
+	var page := _new_scroll_page("数据包")
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 18)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var left := VBoxContainer.new()
+	left.custom_minimum_size = Vector2(360, 0)
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.add_theme_constant_override("separation", 10)
+	var title_l := Label.new()
+	title_l.text = "数据包列表"
+	title_l.add_theme_font_size_override("font_size", 20)
+	left.add_child(title_l)
+	_data_pack_list = VBoxContainer.new()
+	_data_pack_list.add_theme_constant_override("separation", 6)
+	left.add_child(_data_pack_list)
+	var open_btn := Button.new()
+	open_btn.text = "打开资源包文件夹"
+	open_btn.custom_minimum_size = Vector2(0, 42)
+	open_btn.pressed.connect(func(): OS.shell_open(ProjectSettings.globalize_path("res://resources")))
+	left.add_child(open_btn)
+	row.add_child(left)
+
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation", 10)
+	var title_r := Label.new()
+	title_r.text = "数据包设置"
+	title_r.add_theme_font_size_override("font_size", 20)
+	right.add_child(title_r)
+	_data_preview = VBoxContainer.new()
+	_data_preview.add_theme_constant_override("separation", 6)
+	right.add_child(_data_preview)
+	_data_options = VBoxContainer.new()
+	_data_options.add_theme_constant_override("separation", 6)
+	right.add_child(_data_options)
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 10)
+	var apply_btn := Button.new()
+	apply_btn.text = "应用"
+	apply_btn.custom_minimum_size = Vector2(130, 42)
+	apply_btn.pressed.connect(_on_data_apply)
+	btn_row.add_child(apply_btn)
+	var reset_btn := Button.new()
+	reset_btn.text = "重置"
+	reset_btn.custom_minimum_size = Vector2(130, 42)
+	reset_btn.pressed.connect(_on_data_reset)
+	btn_row.add_child(reset_btn)
+	right.add_child(btn_row)
+	row.add_child(right)
+	page.add_child(row)
+
+	_data_selected_pack = GameSettings.icon_pack
+	_refresh_data_page()
+
+func _refresh_data_page() -> void:
+	if _data_pack_list == null:
+		return
+	for c in _data_pack_list.get_children():
+		c.queue_free()
+	for pack in ResourcePacksClass.pack_names():
+		var b := Button.new()
+		var meta := ResourcePacksClass.load_meta(pack)
+		b.text = "%s%s" % [meta.get("title", pack), "（当前）" if pack == GameSettings.icon_pack else ""]
+		b.custom_minimum_size = Vector2(0, 38)
+		b.toggle_mode = true
+		b.button_pressed = pack == _data_selected_pack
+		b.pressed.connect(func(): _select_data_pack(pack))
+		_data_pack_list.add_child(b)
+	if _data_selected_pack == "":
+		_data_selected_pack = GameSettings.icon_pack
+	_select_data_pack(_data_selected_pack)
+
+func _select_data_pack(pack: String) -> void:
+	_data_selected_pack = pack
+	var meta := ResourcePacksClass.load_meta(pack)
+	for c in _data_preview.get_children():
+		c.queue_free()
+	var t := Label.new()
+	t.text = "名称：%s" % str(meta.get("title", pack))
+	t.add_theme_font_size_override("font_size", 18)
+	_data_preview.add_child(t)
+	var intro := Label.new()
+	intro.text = str(meta.get("intro", ""))
+	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_data_preview.add_child(intro)
+	for c in _data_options.get_children():
+		c.queue_free()
+	var opts := ResourcePacksClass.load_options(pack)
+	for opt in opts:
+		var cb := CheckBox.new()
+		cb.text = str(opt.get("title", ""))
+		cb.button_pressed = GameSettings.pack_option_enabled(pack, cb.text)
+		var title := cb.text
+		cb.toggled.connect(func(pressed: bool): GameSettings.set_pack_option(pack, title, pressed))
+		_data_options.add_child(cb)
+
+func _on_data_apply() -> void:
+	if _data_selected_pack == "":
+		return
+	GameSettings.set_icon_pack(_data_selected_pack)
+	print("[数据包] 已应用：", _data_selected_pack)
+
+func _on_data_reset() -> void:
+	GameSettings.clear_pack_options(_data_selected_pack)
+	_refresh_data_page()
+	print("[数据包] 已恢复默认设置：", _data_selected_pack)

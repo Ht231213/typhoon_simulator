@@ -1,25 +1,25 @@
 {
   "options": [
     {
+      "title": "启用扩展图标",
       "objects": [
         "mainicon.icon.north.ts_plus",
         "mainicon.icon.north.c2_minus",
         "mainicon.icon.north.c3_minus",
         "mainicon.icon.north.c4_plus"
-      ],
-      "title": "启用扩展图标"
+      ]
     },
     {
-      "objects": [
-        "music.*"
-      ],
-      "title": "启用音乐"
+      "title": "启用音乐",
+      "objects": ["music.*"]
     },
     {
-      "objects": [
-        "effect.*"
-      ],
-      "title": "启用视频特效"
+      "title": "启用视频特效",
+      "objects": "effect"
+    },
+    {
+      "title": "启用自定义颜色",
+      "objects": "color"
     }
   ]
 }
