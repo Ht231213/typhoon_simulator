@@ -127,6 +127,8 @@ var pause_timeline := false
 ## 是否在游戏里显示台风路径折线（当前 + 历史）。1.3 ④ 新增，默认开。
 ## 只影响画面显示；**导出图片始终包含全部路径**（导出和显示是两回事，用户 2026-11-22 定）。
 var show_tracks := true
+## 数据包 options.json 的用户勾选：{pack: {option_title: bool}}（默认全 true）
+var pack_option_states: Dictionary = {}
 ## 显示台风名称/登陆强度文字（2026-11-29）。只影响画面，默认开。
 var show_storm_names := true
 ## 显示登陆信息文字（2026-11-29）；只影响画面，默认开。
@@ -186,6 +188,24 @@ func set_show_storm_names(enabled: bool) -> void:
 	show_storm_names = enabled
 	_save()
 	changed.emit()
+
+
+func pack_option_enabled(pack: String, title: String) -> bool:
+	var d: Dictionary = pack_option_states.get(pack, {})
+	return bool(d.get(title, true))
+
+
+func set_pack_option(pack: String, title: String, enabled: bool) -> void:
+	if not pack_option_states.has(pack):
+		pack_option_states[pack] = {}
+	pack_option_states[pack][title] = enabled
+	_save()
+
+
+func clear_pack_options(pack: String) -> void:
+	if pack_option_states.has(pack):
+		pack_option_states.erase(pack)
+		_save()
 
 
 func set_show_tracks(enabled: bool) -> void:
@@ -426,6 +446,7 @@ func _save() -> void:
 	cfg.set_value("video", "tier_variants_migrated_v120", true)
 	cfg.set_value("sim", "pause_timeline", pause_timeline)
 	cfg.set_value("sim", "show_tracks", show_tracks)
+	cfg.set_value("sim", "pack_options", JSON.stringify(pack_option_states))
 	cfg.set_value("sim", "show_storm_names", show_storm_names)
 	cfg.set_value("sim", "show_landfall_info", show_landfall_info)
 	# 模拟设置
@@ -483,6 +504,8 @@ func _load() -> void:
 		tier_variants = false
 	pause_timeline = bool(cfg.get_value("sim", "pause_timeline", pause_timeline))
 	show_tracks = bool(cfg.get_value("sim", "show_tracks", show_tracks))
+	var po: Variant = JSON.parse_string(str(cfg.get_value("sim", "pack_options", "{}")))
+	pack_option_states = po if typeof(po) == TYPE_DICTIONARY else {}
 	show_storm_names = bool(cfg.get_value("sim", "show_storm_names", show_storm_names))
 	show_landfall_info = bool(cfg.get_value("sim", "show_landfall_info", show_landfall_info))
 	# 模拟设置（夹到界面允许的范围，防止手改配置文件搞出离谱值）
