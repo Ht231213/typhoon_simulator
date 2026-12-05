@@ -1068,8 +1068,10 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 	if GameSettings.show_storm_names and storm_display_name != "":
 		var fnt := ThemeDB.fallback_font
 		var fs := 14
+		# 单台：按当前强度实时取色；多台：按历史峰值取色
+		var color_kt := storm_peak_kt if Game.multi_mode else live_intensity
 		var border_col := Color(0.25, 0.25, 0.25) if not storm_named \
-			else Const.name_color_bottom(storm_peak_kt)
+			else Const.name_color_bottom(color_kt)
 		var np := _render_position + Vector2(rr * 0.35, -rr * 0.9)
 		ci.draw_string_outline(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
 			-1, fs, 3, border_col)
