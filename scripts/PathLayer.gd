@@ -76,7 +76,7 @@ var _spawn_ease := 1.0
 
 func play_spawn_scale() -> void:
 	_spawn_time = 0.0
-	_spawn_scale = 0.0
+	_spawn_scale = 2.5
 	_spawn_ease = 0.0
 	_apply_spawn_scale()
 
@@ -881,9 +881,9 @@ func _process(delta: float) -> void:
 	if _spawn_time < SPAWN_SCALE_SECONDS:
 		_spawn_time = minf(SPAWN_SCALE_SECONDS, _spawn_time + delta)
 		var st := _spawn_time / SPAWN_SCALE_SECONDS
-		# 缓出曲线：0.1s≈0.44，0.2s≈0.70，0.35s=1.0
+		# 缓出曲线：从放大 2.5 倍缩回正常 1.0
 		_spawn_ease = pow(st, 0.65)
-		_spawn_scale = _spawn_ease
+		_spawn_scale = 2.5 + (1.0 - 2.5) * _spawn_ease
 		_apply_spawn_scale()
 	elif _spawn_ease < 1.0:
 		_spawn_ease = 1.0
@@ -1109,16 +1109,19 @@ func draw_icon_layer(ci: CanvasItem) -> void:
 func draw_overlay_text(ci: CanvasItem) -> void:
 	if not live_visible:
 		return
-	var rr := clampf(icon_diameter_for(icon_diameter, live_intensity) * 0.5, 8.0, 28.0)
-	var vis_scale := _spawn_scale if (_icon_video != null and _icon_video.visible) else 1.0
+	var d_icon := icon_diameter_for(icon_diameter, live_intensity)
+	var disc_r := d_icon * 0.30
+	var name_scale := 1.8 + (1.0 - 1.8) * _spawn_ease
 	if GameSettings.show_storm_names and storm_display_name != "":
 		var fnt := ThemeDB.fallback_font
-		var fs := maxi(6, int(14.0 * vis_scale))
+		var fs := maxi(6, int(roundf(14.0 * name_scale)))
 		# 单台：按当前强度实时取色；多台：按历史峰值取色
 		var color_kt := storm_peak_kt if Game.multi_mode else live_intensity
 		var border_col := Color(0.25, 0.25, 0.25) if not storm_named \
 			else _name_color("bottom", color_kt)
-		var np := _render_position + Vector2(rr * 0.35, -rr * 0.9) * vis_scale
+		# 名称左边缘贴白色圆盘右缘；入场从右下 + 放大回到最终位置
+		var intro_off := Vector2(40.0, 30.0) * (1.0 - _spawn_ease)
+		var np := _render_position + Vector2(disc_r - 2.0, -6.0) + intro_off
 		ci.draw_string_outline(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
 			-1, fs, 3, border_col)
 		ci.draw_string(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
