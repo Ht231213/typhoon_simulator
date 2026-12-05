@@ -1,0 +1,20 @@
+{
+  "line": [
+    {"id": "mainicon.icon.north.l", "color": "#F0F0F0", "style": "虚线"},
+    {"id": "mainicon.icon.north.d", "color": "#F0F0F0", "style": "实线"},
+    {"id": "mainicon.icon.north.ts", "color": "#00FF00", "style": "实线"},
+    {"id": "mainicon.icon.north.c1", "color": "#FFFF00", "style": "实线"},
+    {"id": "mainicon.icon.north.c2", "color": "#FFB000", "style": "实线"},
+    {"id": "mainicon.icon.north.c3", "color": "#FF7000", "style": "实线"},
+    {"id": "mainicon.icon.north.c4", "color": "#FF0000", "style": "实线"},
+    {"id": "mainicon.icon.north.c5", "color": "#FF00FF", "style": "实线"},
+    {"id": "mainicon.icon.north.ex", "color": "#EFEF00", "style": "虚线"},
+    {"id": "mainicon.icon.north.ss", "color": "#40FFCF", "style": "虚线"},
+    {"id": "mainicon.icon.north.sd", "color": "#40BFFF", "style": "虚线"}
+  ],
+  "name": {
+    "top": ["#F0F0F0", "#0060FF", "#00FF00", "#FFFF00", "#FFB000", "#FF6000", "#FF0000", "#FF00FF"],
+    "bottom": ["#000000", "#3F48CC", "#0ED145", "#ACE300", "#E8DC00", "#E15C00", "#DF0000", "#C500C8"],
+    "kt": [0, 22, 34, 64, 83, 97, 113, 137]
+  }
+}

@@ -469,29 +469,39 @@ static func load_fonts(pack: String) -> Array[Font]:
 
 # ------------------------- line.json -------------------------
 
-## 载入轨迹线定义：{icon_id: {"color": Color, "dashed": bool}}
+## colors.json：{"line":[{id,color,style}], "name":{top,bottom,kt}}
+static func load_colors(pack: String) -> Dictionary:
+	var raw: Variant = _load_json(pack_root(pack).path_join("colors.json"))
+	return raw if typeof(raw) == TYPE_DICTIONARY else {}
+
+
+## 轨迹线：{icon_id: {"color": Color, "dashed": bool}}
 static func load_lines(pack: String) -> Dictionary:
-	var raw: Variant = _load_json(pack_root(pack).path_join("line.json"))
-	var out := {}
+	var raw := load_colors(pack)
 	var arr: Array = []
-	if typeof(raw) == TYPE_ARRAY:
-		arr = raw
-	elif typeof(raw) == TYPE_DICTIONARY and typeof((raw as Dictionary).get("line")) == TYPE_ARRAY:
-		arr = (raw as Dictionary)["line"]
+	if typeof(raw.get("line")) == TYPE_ARRAY:
+		arr = raw["line"]
+	var out := {}
 	for item in arr:
 		if typeof(item) != TYPE_DICTIONARY:
 			continue
 		var d: Dictionary = item
 		var style := str(d.get("style", "")).strip_edges()
 		var dashed := style == "虚线" or style.to_lower() == "dashed"
+		if d.has("id"):
+			var id := str(d.get("id", ""))
+			var col := _parse_color(str(d.get("color", "")))
+			if id != "" and col.a > 0.0:
+				out[id] = {"color": col, "dashed": dashed}
+			continue
+		# 兼容旧写法：{ "<id>": "<color>", "style": "..." }
 		for k in d.keys():
 			var key := str(k)
 			if key == "style":
 				continue
-			var v: Variant = d[k]
-			var col := _parse_color(v if typeof(v) == TYPE_STRING else str(v))
-			if col.a > 0.0:
-				out[key] = {"color": col, "dashed": dashed}
+			var col2 := _parse_color(str(d[k]))
+			if col2.a > 0.0:
+				out[key] = {"color": col2, "dashed": dashed}
 	return out
 
 
@@ -499,6 +509,35 @@ static func line_for(pack: String, icon_id: String) -> Dictionary:
 	if pack == "" or pack == "Default":
 		return {}
 	return load_lines(pack).get(icon_id, {})
+
+
+static func _hex_array(v: Variant) -> Array[Color]:
+	var out: Array[Color] = []
+	if typeof(v) == TYPE_ARRAY:
+		for x in v:
+			var c := _parse_color(str(x))
+			if c.a > 0.0:
+				out.append(c)
+	return out
+
+
+## 名称色表：kind = "top"/"bottom"；kt 查 8 档
+static func name_color(pack: String, kind: String, kt: float) -> Color:
+	var raw := load_colors(pack)
+	var nm: Variant = raw.get("name", {})
+	if typeof(nm) != TYPE_DICTIONARY:
+		return Color(0, 0, 0, 0)
+	var nd: Dictionary = nm
+	var cols := _hex_array(nd.get(kind, []))
+	if cols.is_empty():
+		return Color(0, 0, 0, 0)
+	var kts: Array = nd.get("kt", [])
+	var idx := 0
+	if kts is Array:
+		for i in kts.size():
+			if kt >= float(kts[i]):
+				idx = i
+	return cols[clampi(idx, 0, cols.size() - 1)]
 
 
 static func _parse_color(text: String) -> Color:
