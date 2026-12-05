@@ -289,7 +289,8 @@ func _refresh_pack_options() -> void:
 	for i in _pack_names.size():
 		var item_name := _pack_names[i]
 		pack_option.add_item(item_name + (" ⚠" if _pack_mismatch(item_name) else ""), i)
-	pack_option.select(_current_pack_index())
+	if pack_option != null:
+		pack_option.select(_current_pack_index())
 	pack_option.disabled = _pack_names.is_empty()
 	_apply_pack_warning(_selected_pack_mismatch())
 
@@ -601,9 +602,11 @@ func open() -> void:
 
 	# 预设页：方案包（每次打开重新扫，能看到用户新放的文件夹）
 	_refresh_pack_options()
-	tier_variants_check.set_pressed_no_signal(GameSettings.tier_variants)
-	tier_variants_check.visible = _tier_variants_available()
-	unit_option.select(clampi(int(GameSettings.wind_unit_index), 0, TyphoonSim.WIND_UNITS.size() - 1))
+	# Legacy tier_variants checkbox is gone (preset tab removed).
+	if tier_variants_check != null:
+		tier_variants_check.visible = _tier_variants_available()
+	if unit_option != null:
+		unit_option.select(clampi(int(GameSettings.wind_unit_index), 0, TyphoonSim.WIND_UNITS.size() - 1))
 
 	# 导出页：按钮可用性 / 最佳路径选项（每次打开重算）
 	_refresh_export_page()
