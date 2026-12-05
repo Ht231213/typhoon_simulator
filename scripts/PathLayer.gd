@@ -1105,6 +1105,8 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 
 ## 名称/登陆文字颜色：数据包 colors.json 优先，缺失回落内置表
 func _name_color(kind: String, kt: float) -> Color:
+	if icon_pack != "" and not IconPacksLoader.colors_enabled(icon_pack):
+		return Color(1, 1, 1, 1)
 	var c: Color = IconPacksLoader.name_color(icon_pack, kind, kt)
 	if c.a > 0.0:
 		return c
@@ -1342,6 +1344,8 @@ func _draw_dashed_polyline(smooth: PackedVector2Array, cols: PackedColorArray) -
 
 ## 当前位置的颜色：变性后用白/浅蓝，否则按强度
 func _track_color_at(kt: float, phase: int) -> Color:
+	if icon_pack != "" and not IconPacksLoader.colors_enabled(icon_pack):
+		return Color(1, 1, 1, 1)
 	# 数据包 line.json 优先；没有则走下面的内置默认表
 	var spec := IconPacksLoader.line_for(icon_pack, _line_icon_id(kt, phase))
 	if not spec.is_empty() and spec.has("color"):
@@ -1365,6 +1369,8 @@ func _track_color_at(kt: float, phase: int) -> Color:
 ## 线型：实线 = 热带（含 ≤21 kt 的 L）+ 副热带 ST；
 ##       虚线 = 残余环流（热带且 <15 kt）+ 变性中 + 温带。
 func _is_dashed(phase: int, kt: float) -> bool:
+	if icon_pack != "" and not IconPacksLoader.colors_enabled(icon_pack):
+		return false
 	# 数据包 line.json 优先
 	var spec := IconPacksLoader.line_for(icon_pack, _line_icon_id(kt, phase))
 	if not spec.is_empty() and spec.has("dashed"):

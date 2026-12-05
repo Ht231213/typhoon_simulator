@@ -180,7 +180,9 @@ static func parse_options_text(text: String) -> Array[Dictionary]:
 
 static func _to_string_array(v: Variant) -> Array[String]:
 	var out: Array[String] = []
-	if typeof(v) == TYPE_ARRAY:
+	if typeof(v) == TYPE_STRING:
+		out.append(str(v))
+	elif typeof(v) == TYPE_ARRAY:
 		for x in v:
 			out.append(str(x))
 	return out
@@ -386,6 +388,8 @@ static func has_tier_variants(pack: String) -> bool:
 
 
 static func effect_for(pack: String, id: String, kt: float) -> Dictionary:
+	if not effects_enabled(pack):
+		return {}
 	var effs := load_effects(pack)
 	if not effs.has(id):
 		return {}
