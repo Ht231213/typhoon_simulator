@@ -27,13 +27,13 @@ static func pack_dir() -> String:
 		var ext := OS.get_executable_path().get_base_dir().path_join("resources")
 		if DirAccess.dir_exists_absolute(ext):
 			return ext
-		return ""
+		return PACK_ROOT_RES
 	return PACK_ROOT_RES
 
 
 static func pack_root(pack: String) -> String:
 	if pack_dir() == "":
-		return ""
+		return PACK_ROOT_RES
 	return pack_dir().path_join(pack)
 
 
@@ -65,11 +65,13 @@ static func _load_json(path: String) -> Variant:
 
 static func load_meta(pack: String) -> Dictionary:
 	var root := pack_root(pack)
-	var raw: Variant = _load_json(root.path_join("pack.json"))
 	var meta := {
 		"name": pack, "version": PACK_VERSION, "icon_type": "advanced",
 		"title": pack, "intro": "", "image": "", "intro_right": "",
 	}
+	if pack == "" or root == "":
+		return meta
+	var raw: Variant = _load_json(root.path_join("pack.json"))
 	if typeof(raw) != TYPE_DICTIONARY:
 		return meta
 	var rd: Dictionary = raw
@@ -200,7 +202,7 @@ static func _scan_dir(root: String, dir: String, index: Dictionary) -> void:
 static func _path_to_id(rel: String) -> String:
 	var parts := rel.replace("\\", "/").split("/", false)
 	if parts.size() < 2:
-		return ""
+		return PACK_ROOT_RES
 	var filename: String = parts[parts.size() - 1]
 	var dot := filename.rfind(".")
 	var base := filename if dot < 0 else filename.substr(0, dot)
@@ -250,14 +252,14 @@ static func clear_cache() -> void:
 ## 解析 ID；失败返回 ""
 static func resolve(pack: String, id: String) -> String:
 	if pack == "" or id == "":
-		return ""
+		return PACK_ROOT_RES
 	var cached: Dictionary = id_index(pack)
 	if cached.has(id):
 		return str(cached[id])
 	# 回退：按规则拼路径（扫描索引未命中时）
 	var parts := id.split(".", false)
 	if parts.is_empty():
-		return ""
+		return PACK_ROOT_RES
 	var root := pack_root(pack)
 	var base := parts[parts.size() - 1]
 	var dirs := parts.slice(0, parts.size() - 1)
@@ -265,7 +267,7 @@ static func resolve(pack: String, id: String) -> String:
 	var candidate := root.path_join("/".join(dirs)).path_join(base + ext)
 	if FileAccess.file_exists(candidate):
 		return candidate
-	return ""
+	return PACK_ROOT_RES
 
 
 # ------------------------- 区域检测 -------------------------
@@ -330,7 +332,7 @@ static func path_of(pack: String, id: String) -> String:
 static func first_id(pack: String) -> String:
 	for k in id_index(pack).keys():
 		return str(k)
-	return ""
+	return PACK_ROOT_RES
 
 
 static func type_of(pack: String) -> String:
