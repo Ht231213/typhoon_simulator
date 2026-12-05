@@ -699,6 +699,7 @@ var _data_selected_pack := ""
 var _data_pack_list: VBoxContainer = null
 var _data_preview: VBoxContainer = null
 var _data_options: VBoxContainer = null
+var _data_status: Label = null
 
 
 func _build_data_page() -> void:
