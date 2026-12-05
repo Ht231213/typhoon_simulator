@@ -67,6 +67,17 @@ var live_position := Vector2.ZERO
 ## 做亚 tick 插值，渲染用 _render_position（60fps 平滑），数据仍用 live_position。
 var _prev_live_position := Vector2.ZERO
 var _render_position := Vector2.ZERO
+## 新台风缩放进入（<0.5s；手写插值；只作用于视频图标）
+const SPAWN_SCALE_SECONDS := 0.35
+var _spawn_time := SPAWN_SCALE_SECONDS
+var _spawn_scale := 1.0
+
+
+func play_spawn_scale() -> void:
+	_spawn_time = 0.0
+	_spawn_scale = 0.0
+
+
 var _has_render_pos := false
 ## 视频图标是 Control：会被 gui/common/snap_controls_to_pixels 吸附到整数像素。
 ## 套一个 Node2D 锚点做亚像素移动（视频自身 position 恒为 0），避免放大后按整数格跳动。
@@ -1060,7 +1071,7 @@ func draw_icon_layer(ci: CanvasItem) -> void:
 	if _builtin_mode > 0:
 		# 先画圆盘，再画风圈 → 风圈在圆盘上面，不会被盖住（用户 2026-11-06）
 		_draw_procedural_icon_on(ci, c)
-		var ring_r := wind_ring_diameter(live_intensity) * 0.5
+		var ring_r := wind_ring_diameter(live_intensity) * 0.5 * (_spawn_scale if (_icon_video != null and _icon_video.visible) else 1.0)
 		ci.draw_arc(_render_position, ring_r * 0.45, 0.0, TAU, 48,
 			Color(c, 0.5 * _icon_fade), 1.5, true)
 		ci.draw_arc(_render_position, ring_r, 0.0, TAU, 72,
@@ -1074,14 +1085,15 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 	if not live_visible:
 		return
 	var rr := clampf(icon_diameter_for(icon_diameter, live_intensity) * 0.5, 8.0, 28.0)
+	var vis_scale := _spawn_scale if (_icon_video != null and _icon_video.visible) else 1.0
 	if GameSettings.show_storm_names and storm_display_name != "":
 		var fnt := ThemeDB.fallback_font
-		var fs := 14
+		var fs := maxi(6, int(14.0 * vis_scale))
 		# 单台：按当前强度实时取色；多台：按历史峰值取色
 		var color_kt := storm_peak_kt if Game.multi_mode else live_intensity
 		var border_col := Color(0.25, 0.25, 0.25) if not storm_named \
 			else _name_color("bottom", color_kt)
-		var np := _render_position + Vector2(rr * 0.35, -rr * 0.9)
+		var np := _render_position + Vector2(rr * 0.35, -rr * 0.9) * vis_scale
 		ci.draw_string_outline(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
 			-1, fs, 3, border_col)
 		ci.draw_string(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
