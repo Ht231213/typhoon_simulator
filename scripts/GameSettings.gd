@@ -16,7 +16,7 @@ const TEMPLATE_PATH := "res://config/settings_default.cfg"
 ## 设置文件名（放在**游戏目录**下，用户可直接编辑）
 const SAVE_FILE_NAME := "settings.cfg"
 ## 方案包扫描（老配置迁移时要用）
-const IconPacksLoader := preload("res://scripts/IconPacks.gd")
+const IconPacksLoader := preload("res://scripts/ResourcePacks.gd")
 
 
 ## 游戏目录：打包版 = exe 所在目录；编辑器 = 工程根
@@ -240,7 +240,7 @@ func _ready() -> void:
 	_route_music_players()
 	_load()
 	# ⚠ 临时诊断（B 阶段排错用，定位完删）
-	print("[IconPacks] 启动扫描：packs=%s selected=%s" % [str(IconPacksLoader.pack_names()), icon_pack])
+	print("[ResourcePacks] 启动扫描：packs=%s selected=%s" % [str(IconPacksLoader.pack_names()), icon_pack])
 	apply_all()
 
 

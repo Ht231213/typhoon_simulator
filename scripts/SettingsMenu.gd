@@ -297,7 +297,7 @@ func _refresh_pack_options() -> void:
 
 ## 某个方案包是否「版本不兼容」（内置方案永远兼容）
 static func _pack_mismatch(pack_name: String) -> bool:
-	return not GameSettings.is_builtin_pack(pack_name) and not IconPacks.version_ok(pack_name)
+	return not GameSettings.is_builtin_pack(pack_name) and not ResourcePacksClass.version_ok(pack_name)
 
 
 ## 当前加载中的方案是否版本不兼容（不在列表里 → 当兼容处理）
@@ -642,7 +642,7 @@ func _on_sfx_changed(value: float) -> void:
 ## 当前方案是否支持 +/− 变体（内置方案 / single 不显示勾选框）
 func _tier_variants_available() -> bool:
 	# 只在作者于 index.json 声明 tier_variants=true、且包里真有变体 ID 时显示
-	return IconPacks.has_tier_variants(GameSettings.icon_pack)
+	return ResourcePacksClass.has_tier_variants(GameSettings.icon_pack)
 
 
 func _on_tier_variants_toggled(pressed: bool) -> void:
