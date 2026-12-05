@@ -827,14 +827,24 @@ func _refresh_applied_card() -> void:
 		c.queue_free()
 	var pack := str(GameSettings.icon_pack)
 	var meta := ResourcePacksClass.load_meta(pack)
-	var card := PanelContainer.new()
+	var card := Button.new()
 	card.custom_minimum_size = Vector2(0, 88)
-	card.add_theme_stylebox_override("panel",
+	card.add_theme_stylebox_override("normal",
 		_card_style(Color(0.10, 0.20, 0.34, 0.9), Color(0.35, 0.65, 1.0, 0.8)))
+	card.add_theme_stylebox_override("hover",
+		_card_style(Color(0.13, 0.26, 0.44, 0.95), Color(0.45, 0.75, 1.0, 0.95)))
+	card.add_theme_stylebox_override("pressed",
+		_card_style(Color(0.08, 0.17, 0.30, 0.95), Color(0.35, 0.65, 1.0, 0.8)))
+	card.pressed.connect(func(): _select_data_pack(pack))
 	var h := HBoxContainer.new()
 	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_theme_constant_override("separation", 10)
 	card.add_child(h)
+	h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	h.offset_left = 10
+	h.offset_top = 6
+	h.offset_right = -10
+	h.offset_bottom = -6
 	var icon := TextureRect.new()
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	icon.custom_minimum_size = Vector2(56, 56)
@@ -1038,8 +1048,8 @@ func _on_data_apply() -> void:
 	if not bool(_pack_version_status(_data_selected_pack).get("ok", true)):
 		return
 	GameSettings.set_icon_pack(_data_selected_pack)
+	_refresh_data_page()
 	_data_status.text = "已应用：%s" % _data_selected_pack
-	_refresh_card_styles()
 
 
 func _on_data_reset() -> void:
