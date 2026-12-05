@@ -1,4 +1,5 @@
 extends Node
+const ResourcePacksClass := preload("res://scripts/ResourcePacks.gd")
 ## ⚠ 说明：这是 autoload（MusicManager）。由 project.godot 的 [autoload] 注册。
 ## 背景音乐播放器（用户 2026-11-06）：
 ##   标题画面 → music.titlescreen
@@ -27,7 +28,7 @@ func _make_player() -> AudioStreamPlayer:
 ## 当前方案包里的所有音乐 ID
 func music_ids() -> Array[String]:
 	var out: Array[String] = []
-	for id in IconPacks.objects(GameSettings.icon_pack).keys():
+	for id in ResourcePacksClass.objects(GameSettings.icon_pack).keys():
 		if str(id).begins_with("music."):
 			out.append(str(id))
 	out.sort()
@@ -49,7 +50,7 @@ func _sim_track_ids() -> Array[String]:
 
 func play_title() -> void:
 	_sim.stop()
-	var st := IconPacks.audio(GameSettings.icon_pack, "music.titlescreen")
+	var st := ResourcePacksClass.audio(GameSettings.icon_pack, "music.titlescreen")
 	if st == null:
 		_title.stop()
 		return
@@ -74,7 +75,7 @@ func _play_next_sim_track() -> void:
 	if ids.size() > 1 and pick == _last_ty_id:
 		pick = ids[(ids.find(pick) + 1) % ids.size()]
 	_last_ty_id = pick
-	var st := IconPacks.audio(GameSettings.icon_pack, pick)
+	var st := ResourcePacksClass.audio(GameSettings.icon_pack, pick)
 	if st == null:
 		return
 	_sim.stream = st
