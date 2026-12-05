@@ -1004,6 +1004,9 @@ func _request_redraw() -> void:
 func _redraw_icon() -> void:
 	if _icon_layer != null and is_instance_valid(_icon_layer):
 		_icon_layer.queue_redraw()
+	# 名称/登陆文字每帧跟着图标插值位置重绘（否则文字停在创建时位置）
+	if _text_layer != null and is_instance_valid(_text_layer):
+		_text_layer.queue_redraw()
 
 
 func _draw() -> void:

@@ -17,7 +17,7 @@ func _process(_delta: float) -> void:
 
 
 func _draw() -> void:
-	if sim == null or not Game.multi_mode or not sim.show_fujiwhara:
+	if sim == null or not sim.show_fujiwhara:
 		return
 	if sim.storms.is_empty():
 		return

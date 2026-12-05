@@ -225,16 +225,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				debug_panel.toggle()
 			get_viewport().set_input_as_handled()
 		KEY_F7:
-			# 藤原效应显示开关（默认关；仅多台模式有意义）
-			if not Game.multi_mode or sim.storms.size() < 2:
-				sim.show_fujiwhara = false
-				sidebar._on_notice("单台模式无藤原效应（F7 关闭显示）" if not Game.multi_mode \
-					else "场上不足 2 场台风，无藤原效应（F7）")
-			else:
-				sim.show_fujiwhara = not sim.show_fujiwhara
-				sidebar._on_notice("藤原显示：%s（F7 %s）" % [
-					"开" if sim.show_fujiwhara else "关",
-					"关闭" if sim.show_fujiwhara else "开启"])
+			# 2026-12-05：任意情况（单台/1 场/0 场）都能开关 F7；0 场时只是无内容
+			sim.show_fujiwhara = not sim.show_fujiwhara
+			sidebar._on_notice("藤原/影响圈显示：%s（F7 %s）" % [
+				"开" if sim.show_fujiwhara else "关",
+				"关闭" if sim.show_fujiwhara else "开启"])
 			sim.state_changed.emit()
 			fuji_overlay.queue_redraw()
 			get_viewport().set_input_as_handled()
