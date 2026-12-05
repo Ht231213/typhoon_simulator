@@ -65,7 +65,7 @@ var unit_option: OptionButton = null
 var tier_variants_check: CheckBox = null
 
 ## 数据包版本不兼容时：整个下拉框 + 右侧提示都用**半透明黄**（用户 2026-11-10）
-const PACK_WARN_TEXT := "数据包版本不兼容"
+const PACK_WARN_TEXT := "资源包版本不兼容"
 const PACK_WARN_COLOR := Color(1.0, 0.85, 0.2, 0.55)
 
 ## 「导出」页的图片导出器（1.3 ④，2026-11-22 从侧栏搬进设置）
@@ -112,13 +112,13 @@ func _ready() -> void:
 	_build_export_page()
 	_build_video_page()
 	# 页序：数据包、模拟、视频、音频、导出
-	for title in ["数据包", "模拟", "视频", "音频", "导出"]:
+	for title in ["资源包", "模拟", "视频", "音频", "导出"]:
 		var node := pages.get_node_or_null(title)
 		if node != null:
 			pages.move_child(node, pages.get_child_count() - 1)
 	# 再按顺序逐个移到前面对应位置
 	for i in 5:
-		var title2: String = ["数据包", "模拟", "视频", "音频", "导出"][i]
+		var title2: String = ["资源包", "模拟", "视频", "音频", "导出"][i]
 		var node2 := pages.get_node_or_null(title2)
 		if node2 != null:
 			pages.move_child(node2, i)
@@ -717,7 +717,7 @@ var _data_version_label: Label = null
 
 func _build_data_page() -> void:
 	var page := VBoxContainer.new()
-	page.name = "数据包"
+	page.name = "资源包"
 	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	pages.add_child(page)
@@ -734,7 +734,7 @@ func _build_data_page() -> void:
 	left.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left.add_theme_constant_override("separation", 6)
 	var applied_hdr := Label.new()
-	applied_hdr.text = "已应用数据包"
+	applied_hdr.text = "已应用资源包"
 	applied_hdr.add_theme_font_size_override("font_size", 18)
 	left.add_child(applied_hdr)
 	_data_applied_box = VBoxContainer.new()
@@ -743,7 +743,7 @@ func _build_data_page() -> void:
 	left.add_child(_data_applied_box)
 	left.add_child(HSeparator.new())
 	var title_l := Label.new()
-	title_l.text = "数据包列表"
+	title_l.text = "资源包列表"
 	title_l.add_theme_font_size_override("font_size", 20)
 	left.add_child(title_l)
 	var left_scroll := ScrollContainer.new()
@@ -768,7 +768,7 @@ func _build_data_page() -> void:
 	right.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right.add_theme_constant_override("separation", 8)
 	var title_r := Label.new()
-	title_r.text = "数据包设置"
+	title_r.text = "资源包设置"
 	title_r.add_theme_font_size_override("font_size", 20)
 	right.add_child(title_r)
 	# 介绍区：独立 ScrollContainer
@@ -1052,7 +1052,7 @@ func _select_data_pack(pack: String, activate := true) -> void:
 		_data_options.add_child(cb)
 	if opts.is_empty():
 		var empty_hint := Label.new()
-		empty_hint.text = "数据包中没有定义选项"
+		empty_hint.text = "资源包中没有定义选项"
 		empty_hint.add_theme_font_size_override("font_size", 15)
 		empty_hint.add_theme_color_override("font_color", Color(0.55, 0.58, 0.64, 0.9))
 		_data_options.add_child(empty_hint)
@@ -1075,4 +1075,4 @@ func _on_data_apply() -> void:
 func _on_data_reset() -> void:
 	GameSettings.clear_pack_options(_data_selected_pack)
 	_select_data_pack(_data_selected_pack)
-	_data_status.text = "已恢复数据包默认勾选"
+	_data_status.text = "已恢复资源包默认勾选"
