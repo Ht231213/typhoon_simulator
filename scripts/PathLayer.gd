@@ -61,6 +61,8 @@ var _cur_cmd_sig := -1
 
 # ------------------------- 台风当前位置 -------------------------
 var live_position := Vector2.ZERO
+## 北/南半球：决定图标使用 north/ 还是 south/ 系列
+var live_northern := true
 ## 2026-11-22 平滑：世界坐标每个物理 tick 才更新一次（30Hz），放大到 2x~8x 后
 ## 每 tick 的屏幕位移会被放大 2~8 倍 → 图标/文字一动不动就跳一下（用户报「抽风」）。
 ## 这里保存上一 tick 的位置，在 _process 里按 Engine.get_physics_interpolation_fraction()
@@ -391,7 +393,7 @@ func set_export_data(tracks: Array) -> void:
 	_request_redraw()
 
 
-func set_live_position(world_pos: Vector2, kt: float, phase := 0, sst := -1.0, lat := 999.0, st := false) -> void:
+func set_live_position(world_pos: Vector2, kt: float, phase := 0, sst := -1.0, lat := 999.0, st := false, northern := true) -> void:
 	# 上一 tick 位置留给 _process 做亚 tick 插值（放大后画面才平滑）
 	_prev_live_position = live_position
 	live_position = world_pos
@@ -474,7 +476,7 @@ func waypoint_count() -> int:
 ##   · 扩展 ID（c5_155/170/200/250/300）是**给玩家自定义**的：zip 里有才用；
 ##     zip 里没有时默认「C5 图标 + 渲染变色（≥170 kt 变蓝）」，不是查扩展 ID
 func current_icon_id() -> String:
-	return "mainicon.icon.north.%s" % _icon_kind()
+	return "mainicon.icon.%s.%s" % [_hemi(), _icon_kind()]
 
 
 ## 当前图标应循环播放的**背景音效事件 ID**（"" = 静音）。
@@ -489,13 +491,13 @@ func current_bgs_id() -> String:
 		return ""
 	var kind := _icon_kind()
 	var base := _base_icon_kind()
-	var e := IconPacksLoader.effect_for(icon_pack, "mainicon.icon.north." + kind, live_intensity)
+	var e := IconPacksLoader.effect_for(icon_pack, "mainicon.icon." + _hemi() + "." + kind, live_intensity)
 	var id := str(e.get("bgs", ""))
 	if id != "":
 		return id
 	# 变体图标落回基础档位（"c4_plus" → "c4"）；"ex"/"ss" 不会命中这个前缀条件
 	if kind != base and kind.begins_with(base):
-		e = IconPacksLoader.effect_for(icon_pack, "mainicon.icon.north." + base, live_intensity)
+		e = IconPacksLoader.effect_for(icon_pack, "mainicon.icon." + _hemi() + "." + base, live_intensity)
 		return str(e.get("bgs", ""))
 	return ""
 
@@ -538,11 +540,15 @@ func _icon_kind() -> String:
 
 
 ## 基础档位（不含 ST / EX / 变体）
+func _hemi() -> String:
+	return "north" if live_northern else "south"
+
+
 func _base_icon_kind() -> String:
 		var kt := live_intensity
 		if IconPacksLoader.type_of(icon_pack) == "adv_extend":
 			for band in EXT_BANDS:
-				if kt >= float(band[1]) and IconPacksLoader.has(icon_pack, "mainicon.icon.north." + str(band[0])):
+				if kt >= float(band[1]) and IconPacksLoader.has(icon_pack, "mainicon.icon." + _hemi() + "." + str(band[0])):
 					_icon_uses_extension = true
 					return str(band[0])
 		_icon_uses_extension = false
@@ -753,7 +759,7 @@ func _detect_builtin() -> int:
 	return 0
 
 
-## 视频图标随强度微调大小'（>200 kt 放大，最多 1.8×）——用户手动改 icon_diameter 是基准
+## 视频图标随强度微调大小（>200 kt 放大，最多 1.8×）——用户手动改 icon_diameter 是基准
 static func icon_diameter_for(base: float, kt: float) -> float:
 	if kt <= 200.0:
 		return base
@@ -1425,24 +1431,24 @@ func _is_dashed(phase: int, kt: float) -> bool:
 ## 轨迹线取色/线型用的“游戏图标 ID”（不含 +/- 变体）
 func _line_icon_id(kt: float, phase: int) -> String:
 	if phase == int(Storm.Phase.SUBTROPICAL):
-		return "mainicon.icon.north.sd" if kt < 34.0 else "mainicon.icon.north.ss"
+		return "mainicon.icon." + _hemi() + (".sd" if kt < 34.0 else ".ss")
 	if phase != int(Storm.Phase.TROPICAL):
-		return "mainicon.icon.north.ex"
+		return "mainicon.icon." + _hemi() + ".ex"
 	if kt >= 137.0:
-		return "mainicon.icon.north.c5"
+		return "mainicon.icon." + _hemi() + ".c5"
 	if kt >= 113.0:
-		return "mainicon.icon.north.c4"
+		return "mainicon.icon." + _hemi() + ".c4"
 	if kt >= 97.0:
-		return "mainicon.icon.north.c3"
+		return "mainicon.icon." + _hemi() + ".c3"
 	if kt >= 83.0:
-		return "mainicon.icon.north.c2"
+		return "mainicon.icon." + _hemi() + ".c2"
 	if kt >= 64.0:
-		return "mainicon.icon.north.c1"
+		return "mainicon.icon." + _hemi() + ".c1"
 	if kt >= 34.0:
-		return "mainicon.icon.north.ts"
+		return "mainicon.icon." + _hemi() + ".ts"
 	if kt >= 22.0:
-		return "mainicon.icon.north.d"
-	return "mainicon.icon.north.l"
+		return "mainicon.icon." + _hemi() + ".d"
+	return "mainicon.icon." + _hemi() + ".l"
 
 
 ## 34 kt 风圈的**物理半径**（km）—— 研究员 §4.2：峰值 103kt≈278km（原来是反的）
