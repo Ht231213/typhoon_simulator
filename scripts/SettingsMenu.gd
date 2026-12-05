@@ -892,18 +892,25 @@ func _refresh_card_styles() -> void:
 	if _data_pack_list == null:
 		return
 	for b in _data_pack_list.get_children():
-		if not (b is PanelContainer):
+		if not (b is Button):
 			continue
 		var pack := str(b.get_meta("pack", ""))
 		var bg := Color(0.12, 0.14, 0.18, 0.92)
 		var border := Color(0.28, 0.32, 0.38, 0.7)
-		if pack == str(GameSettings.icon_pack):
-			bg = Color(0.10, 0.28, 0.55, 0.95)
-			border = Color(0.35, 0.65, 1.0, 0.95)
-		elif pack == _data_selected_pack and not bool(_pack_version_status(pack).get("ok", true)):
-			bg = Color(0.38, 0.30, 0.05, 0.95)
-			border = Color(1.0, 0.82, 0.20, 0.95)
-		b.add_theme_stylebox_override("panel", _card_style(bg, border))
+		if pack == _data_selected_pack:
+			if bool(_pack_version_status(pack).get("ok", true)):
+				bg = Color(0.10, 0.28, 0.55, 0.95)
+				border = Color(0.35, 0.65, 1.0, 0.95)
+			else:
+				bg = Color(0.38, 0.30, 0.05, 0.95)
+				border = Color(1.0, 0.82, 0.20, 0.95)
+		var normal := _card_style(bg, border)
+		var hover := _card_style(bg.lightened(0.22), border.lightened(0.25))
+		var pressed := _card_style(bg.darkened(0.10), border)
+		b.add_theme_stylebox_override("normal", normal)
+		b.add_theme_stylebox_override("hover", hover)
+		b.add_theme_stylebox_override("pressed", pressed)
+		b.add_theme_stylebox_override("focus", normal)
 
 
 func _pack_cover(pack: String) -> Texture2D:
@@ -915,7 +922,7 @@ func _pack_cover(pack: String) -> Texture2D:
 	if p == "" or not FileAccess.file_exists(p):
 		return null
 	var img := Image.new()
-	if img.load(p) != OK:
+	if img.load(ProjectSettings.globalize_path(p)) != OK:
 		return null
 	return ImageTexture.create_from_image(img)
 
@@ -925,45 +932,49 @@ func _refresh_data_page() -> void:
 		return
 	for c in _data_pack_list.get_children():
 		c.queue_free()
-	var names := ResourcePacksClass.pack_names()
+	var all_names := ResourcePacksClass.pack_names()
+	var names: Array[String] = []
+	for p in all_names:
+		if p != str(GameSettings.icon_pack):
+			names.append(p)
 	for pack in names:
 		var meta := ResourcePacksClass.load_meta(pack)
-		var card := PanelContainer.new()
-		card.custom_minimum_size = Vector2(0, 80)
-		card.mouse_filter = Control.MOUSE_FILTER_STOP
+		var card := Button.new()
+		card.custom_minimum_size = Vector2(0, 96)
 		card.set_meta("pack", pack)
-		card.mouse_entered.connect(func():
-			_data_hover_pack = pack
-			_refresh_card_styles())
-		card.mouse_exited.connect(func():
-			if _data_hover_pack == pack:
-				_data_hover_pack = ""
-				_refresh_card_styles())
-		card.gui_input.connect(func(ev: InputEvent):
-			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
-				_select_data_pack(pack))
+		card.tooltip_text = str(meta.get("intro", ""))
+		card.pressed.connect(func(): _select_data_pack(pack))
 		var h := HBoxContainer.new()
+		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		h.add_theme_constant_override("separation", 12)
 		card.add_child(h)
+		h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		h.offset_left = 10
+		h.offset_top = 6
+		h.offset_right = -10
+		h.offset_bottom = -6
 		var icon := TextureRect.new()
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		icon.custom_minimum_size = Vector2(64, 64)
 		icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 		icon.clip_contents = true
-		var tex := _pack_cover(pack)
-		icon.texture = tex
+		icon.texture = _pack_cover(pack)
 		h.add_child(icon)
 		var texts := VBoxContainer.new()
+		texts.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		texts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		texts.alignment = BoxContainer.ALIGNMENT_CENTER
 		h.add_child(texts)
 		var title := Label.new()
+		title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		title.text = str(meta.get("title", pack))
 		title.add_theme_font_size_override("font_size", 20)
 		texts.add_child(title)
 		var intro := Label.new()
+		intro.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		intro.text = str(meta.get("intro", ""))
 		intro.add_theme_font_size_override("font_size", 15)
 		intro.add_theme_color_override("font_color", Color(0.78, 0.82, 0.88))
@@ -971,6 +982,9 @@ func _refresh_data_page() -> void:
 		texts.add_child(intro)
 		_data_pack_list.add_child(card)
 	if names.is_empty():
+		_data_selected_pack = ""
+		_refresh_applied_card()
+		_refresh_card_styles()
 		return
 	if not names.has(_data_selected_pack):
 		_data_selected_pack = names[0]
