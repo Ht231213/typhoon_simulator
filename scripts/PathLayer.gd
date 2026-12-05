@@ -71,11 +71,24 @@ var _render_position := Vector2.ZERO
 const SPAWN_SCALE_SECONDS := 0.35
 var _spawn_time := SPAWN_SCALE_SECONDS
 var _spawn_scale := 1.0
+var _spawn_ease := 1.0
 
 
 func play_spawn_scale() -> void:
 	_spawn_time = 0.0
 	_spawn_scale = 0.0
+	_spawn_ease = 0.0
+	_apply_spawn_scale()
+
+
+func _apply_spawn_scale() -> void:
+	for v in [_icon_video, _icon_video_prev]:
+		if v != null:
+			v.pivot_offset = v.size * 0.5
+			v.scale = Vector2(_spawn_scale, _spawn_scale)
+	if _single_sprite != null:
+		_single_sprite.scale = Vector2(_spawn_scale, _spawn_scale)
+	_redraw_icon()
 
 
 var _has_render_pos := false
@@ -864,6 +877,18 @@ func _process(delta: float) -> void:
 	# 每 tick 的屏幕位移被放大 → 图标/文字「一卡一卡」。这里按物理帧内进度插值到 60fps。
 	var t := Engine.get_physics_interpolation_fraction()
 	_render_position = _prev_live_position.lerp(live_position, t)
+	# 新台风缩放进入：0.35s；暂停时 process 停止自然冻结
+	if _spawn_time < SPAWN_SCALE_SECONDS:
+		_spawn_time = minf(SPAWN_SCALE_SECONDS, _spawn_time + delta)
+		var st := _spawn_time / SPAWN_SCALE_SECONDS
+		# 缓出曲线：0.1s≈0.44，0.2s≈0.70，0.35s=1.0
+		_spawn_ease = pow(st, 0.65)
+		_spawn_scale = _spawn_ease
+		_apply_spawn_scale()
+	elif _spawn_ease < 1.0:
+		_spawn_ease = 1.0
+		_spawn_scale = 1.0
+		_apply_spawn_scale()
 	if _icon_anchor != null and _icon_video != null and _icon_video.visible:
 		_icon_anchor.position = _render_position - _icon_video.size * 0.5
 	if _single_sprite != null and _single_sprite.visible:
