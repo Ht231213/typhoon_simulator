@@ -1888,7 +1888,7 @@ func status_lines() -> PackedStringArray:
 	out.append("名称：%s" % s.name_label())        # 未命名时这里是空的
 	out.append("中心：%s" % s.latlon_text())
 	# F7：藤原可视化开启时，列出选中台风与其它台风的作用关系
-	if Game.multi_mode and show_fujiwhara and storms.size() > 1 and s == focus_storm():
+	if show_fujiwhara and s == focus_storm():
 		var any := false
 		var nearest_d := 1e20
 		var nearest_range := 0.0
