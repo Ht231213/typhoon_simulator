@@ -38,13 +38,16 @@ static func ensure_extracted(force: bool = false) -> bool:
 	var dst_root := OS.get_executable_path().get_base_dir().path_join("resources")
 	if DirAccess.dir_exists_absolute(dst_root):
 		return true
-	_copy_tree(ProjectSettings.globalize_path(PACK_ROOT_RES), dst_root)
+	# ⚠ 不能 globalize_path 到磁盘：导出版 resources 在 pck 内，必须用 res:// 直接读
+	_copy_tree(PACK_ROOT_RES, dst_root)
+	print("[ResourcePacks] 已释放 resources → %s" % dst_root)
 	return DirAccess.dir_exists_absolute(dst_root)
 
 
 static func _copy_tree(src: String, dst: String) -> void:
 	var d := DirAccess.open(src)
 	if d == null:
+		push_error("[ResourcePacks] 打开资源源目录失败：%s" % src)
 		return
 	DirAccess.make_dir_recursive_absolute(dst)
 	for f in d.get_files():
@@ -53,10 +56,15 @@ static func _copy_tree(src: String, dst: String) -> void:
 		var sf := src.path_join(f)
 		var df := dst.path_join(f)
 		var data := FileAccess.get_file_as_bytes(sf)
+		if data.is_empty():
+			push_error("[ResourcePacks] 读取失败：%s" % sf)
+			continue
 		var out := FileAccess.open(df, FileAccess.WRITE)
-		if out != null:
-			out.store_buffer(data)
-			out.close()
+		if out == null:
+			push_error("[ResourcePacks] 写入失败：%s" % df)
+			continue
+		out.store_buffer(data)
+		out.close()
 	for sub in d.get_directories():
 		_copy_tree(src.path_join(sub), dst.path_join(sub))
 
