@@ -74,6 +74,12 @@ const SPAWN_SCALE_SECONDS := 0.10
 var _spawn_time := SPAWN_SCALE_SECONDS
 var _spawn_scale := 1.0
 var _spawn_ease := 1.0
+## 名称入场：首次出现 / 编号或名称变化时触发
+var _name_intro_time := 0.1
+var _name_intro_ease := 1.0
+var _name_old_text := ""
+var _name_out_time := 0.1
+var _name_out_ease := 1.0
 
 
 func play_spawn_scale() -> void:
@@ -895,6 +901,15 @@ func _process(delta: float) -> void:
 		_spawn_ease = 1.0
 		_spawn_scale = 1.0
 		_apply_spawn_scale()
+	# 名称入场/出场推进
+	if _name_intro_time < 0.1:
+		_name_intro_time = minf(0.1, _name_intro_time + delta)
+		_name_intro_ease = pow(_name_intro_time / 0.1, 0.65)
+	if _name_out_time < 0.1:
+		_name_out_time = minf(0.1, _name_out_time + delta)
+		_name_out_ease = pow(_name_out_time / 0.1, 0.65)
+	elif _name_old_text != "":
+		_name_old_text = ""
 	if _icon_anchor != null and _icon_video != null and _icon_video.visible:
 		_icon_anchor.position = _render_position - _icon_video.size * 0.5
 	if _single_sprite != null and _single_sprite.visible:
@@ -979,6 +994,13 @@ func spawn_landfall_effect(world_pos: Vector2, kt: float) -> void:
 
 ## 每 tick 由 TyphoonSim 注入名称信息（边框按历史峰值取色）
 func set_storm_meta(display_name: String, peak_kt: float, named: bool) -> void:
+	if display_name != storm_display_name and display_name != "":
+		if storm_display_name != "":
+			_name_old_text = storm_display_name
+			_name_out_time = 0.0
+			_name_out_ease = 0.0
+		_name_intro_time = 0.0
+		_name_intro_ease = 0.0
 	storm_display_name = display_name
 	storm_peak_kt = peak_kt
 	storm_named = named
@@ -1117,21 +1139,35 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 		return
 	var d_icon := icon_diameter_for(icon_diameter, live_intensity)
 	var disc_r := d_icon * 0.30
-	var name_scale := 1.4 + (1.0 - 1.4) * _spawn_ease
-	if GameSettings.show_storm_names and storm_display_name != "":
+	if GameSettings.show_storm_names:
 		var fnt := ThemeDB.fallback_font
-		var fs := maxi(6, int(roundf(14.0 * name_scale)))
 		# 单台：按当前强度实时取色；多台：按历史峰值取色
 		var color_kt := storm_peak_kt if Game.multi_mode else live_intensity
 		var border_col := Color(0.25, 0.25, 0.25) if not storm_named \
 			else _name_color("bottom", color_kt)
-		# 名称左边缘贴白色圆盘右缘；入场从右下 + 放大回到最终位置
-		var intro_off := Vector2(12.0, 8.0) * (1.0 - _spawn_ease)
-		var np := _render_position + Vector2(disc_r - 2.0, -6.0) + intro_off
-		ci.draw_string_outline(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
-			-1, fs, 3, border_col)
-		ci.draw_string(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
-			-1, fs, Color(1, 1, 1, 0.95))
+		# 旧名称：1.0→1.4 + 右下 + 淡出
+		if _name_old_text != "":
+			var os := 1.0 + (1.4 - 1.0) * _name_out_ease
+			var ofs := maxi(6, int(roundf(14.0 * os)))
+			var ow := fnt.get_string_size(_name_old_text, HORIZONTAL_ALIGNMENT_LEFT, -1, ofs).x
+			var ooff := Vector2(12.0, 8.0) * _name_out_ease
+			var op := _render_position + Vector2(disc_r - 2.0 - ow, -6.0) + ooff
+			var oa := clampf(1.0 - _name_out_ease, 0.0, 1.0)
+			ci.draw_string_outline(fnt, op, _name_old_text, HORIZONTAL_ALIGNMENT_LEFT,
+				-1, ofs, 3, Color(border_col, oa))
+			ci.draw_string(fnt, op, _name_old_text, HORIZONTAL_ALIGNMENT_LEFT, -1, ofs,
+				Color(1, 1, 1, 0.95 * oa))
+		# 新名称：1.4→1.0 从右下归位
+		if storm_display_name != "":
+			var ns := 1.4 + (1.0 - 1.4) * _name_intro_ease
+			var fs := maxi(6, int(roundf(14.0 * ns)))
+			var noff := Vector2(12.0, 8.0) * (1.0 - _name_intro_ease)
+			var nw := fnt.get_string_size(storm_display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+			var np := _render_position + Vector2(disc_r - 2.0 - nw, -6.0) + noff
+			ci.draw_string_outline(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
+				-1, fs, 3, border_col)
+			ci.draw_string(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
+				-1, fs, Color(1, 1, 1, 0.95))
 	for tx in (landfall_texts if GameSettings.show_landfall_info else []):
 		var tt2 := float(tx["age"]) / float(tx["ttl"])
 		var fade2 := clampf(1.0 - tt2, 0.0, 1.0)
