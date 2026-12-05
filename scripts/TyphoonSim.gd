@@ -1267,6 +1267,7 @@ func _start_storm(waypoints: PackedVector2Array) -> void:
 	storm_views[storm] = view
 	view.set_live_position(waypoints[0], storm.wind_kt, storm.phase as int,
 		storm.sst_here, storm.latitude, storm.subtype_st)
+	view.play_spawn_scale()
 	_sfx_of(storm)          # 初始化本场的音效跟踪状态
 	# 部署冷却（2026-11-22）：**多台模式从投放时立即起算**；单台模式不在这里设，
 	# 等台风结束（_finish_storm / cancel_storm）再设。
