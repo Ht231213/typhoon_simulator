@@ -12,7 +12,7 @@ extends Node2D
 ##
 ## 坐标：世界坐标（地图像素，原点在左上角）。
 
-const IconPacksLoader := preload("res://scripts/IconPacks.gd")
+const IconPacksLoader := preload("res://scripts/ResourcePacks.gd")
 const TrackArchiveClass := preload("res://scripts/TrackArchive.gd")
 const VIDEO_SHADER := preload("res://assets/shaders/video_unpremultiply.gdshader")
 

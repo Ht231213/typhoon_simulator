@@ -1,5 +1,6 @@
 class_name TyphoonSim
 extends Node2D
+const ResourcePacksClass := preload("res://scripts/ResourcePacks.gd")
 ## 模拟引擎：驱动台风沿路径移动、增强、登陆、消散。
 ##
 ## 时间结构沿用原 Scratch 工程的「连续积分 + 离散计日」：
@@ -1425,7 +1426,7 @@ const SFX_FADE_LOW_DB := -40.0
 func _bgs_gradient(id: String) -> float:
 	if id == "":
 		return 1.0
-	var e := IconPacks.effect_for(GameSettings.icon_pack, id, 1e9)   # bgs 的 effect 不带 speed
+	var e := ResourcePacksClass.effect_for(GameSettings.icon_pack, id, 1e9)   # bgs 的 effect 不带 speed
 	var g := float(e.get("gradient", 1.0))
 	return g if g > 0.0 else 1.0
 
@@ -1578,7 +1579,7 @@ func _setup_sfx() -> void:
 		var ep := AudioStreamPlayer.new()
 		ep.bus = GameSettings.BUS_SFX
 		add_child(ep)
-		ep.stream = IconPacks.audio(GameSettings.icon_pack, event_sound_id(kind))
+		ep.stream = ResourcePacksClass.audio(GameSettings.icon_pack, event_sound_id(kind))
 		_event_players[kind] = ep
 	# 登陆音效：landfall.sound.{ts,c1..c5}
 	for i in LANDFALL_FILES.size():
@@ -1587,18 +1588,18 @@ func _setup_sfx() -> void:
 		player.volume_db = 0.0
 		add_child(player)
 		_sfx_players.append(player)
-		player.stream = IconPacks.audio(GameSettings.icon_pack, GameSettings.landfall_sound_id(i))
+		player.stream = ResourcePacksClass.audio(GameSettings.icon_pack, GameSettings.landfall_sound_id(i))
 	# 背景循环音效：**方案包里所有 mainicon.bgs.* 都建一个循环播放器**，
 	# 播哪个由「当前图标 ID 的 effect.bgs 声明」决定（用户 2026-11-08）。
 	# 这样音效跟图标走：EX/ST 图标没有 bgs 声明 → 自动静音，不需要 phase 判断。
-	for obj_id in IconPacks.objects(GameSettings.icon_pack).keys():
+	for obj_id in ResourcePacksClass.objects(GameSettings.icon_pack).keys():
 		var bgs_id := str(obj_id)
 		if not bgs_id.begins_with("mainicon.bgs."):
 			continue
 		var bp := AudioStreamPlayer.new()
 		bp.bus = GameSettings.BUS_SFX
 		add_child(bp)
-		var st := IconPacks.audio(GameSettings.icon_pack, bgs_id)
+		var st := ResourcePacksClass.audio(GameSettings.icon_pack, bgs_id)
 		if st is AudioStreamOggVorbis:
 			(st as AudioStreamOggVorbis).loop = true
 		bp.stream = st

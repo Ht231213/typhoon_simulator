@@ -94,7 +94,9 @@ static func load_effects(pack: String) -> Dictionary:
 		for id in (item as Dictionary).keys():
 			var props: Variant = (item as Dictionary)[id]
 			if typeof(props) == TYPE_DICTIONARY:
-				out[str(id)] = props
+				if not out.has(str(id)):
+					out[str(id)] = []
+				(out[str(id)] as Array).append(props)
 	return out
 
 
@@ -293,3 +295,117 @@ static func font_files(pack: String) -> Array[String]:
 			out.append(dir.path_join(f))
 	out.sort()
 	return out
+
+# ------------------------- 兼容旧 IconPacks API（调用点迁移用） -------------------------
+
+static func objects(pack: String) -> Dictionary:
+	var out := {}
+	for id in id_index(pack).keys():
+		out[id] = {"path": id_index(pack)[id]}
+	return out
+
+
+static func has(pack: String, id: String) -> bool:
+	return resolve(pack, id) != ""
+
+
+static func entry(pack: String, id: String) -> Dictionary:
+	return {"path": resolve(pack, id)}
+
+
+static func path_of(pack: String, id: String) -> String:
+	return resolve(pack, id)
+
+
+static func first_id(pack: String) -> String:
+	for k in id_index(pack).keys():
+		return str(k)
+	return ""
+
+
+static func type_of(pack: String) -> String:
+	return str(load_meta(pack).get("icon_type", "advanced"))
+
+
+static func icon_size(pack: String) -> float:
+	var raw: Variant = _load_json(pack_root(pack).path_join("pack.json"))
+	if typeof(raw) == TYPE_DICTIONARY:
+		return float((raw as Dictionary).get("icon_size", 0.0))
+	return 0.0
+
+
+static func version_ok(pack: String) -> bool:
+	return int(load_meta(pack).get("version", PACK_VERSION)) <= PACK_VERSION
+
+
+static func has_tier_variants(pack: String) -> bool:
+	for id in ["mainicon.icon.north.ts_plus", "mainicon.icon.north.c2_minus",
+			"mainicon.icon.north.c3_minus", "mainicon.icon.north.c4_plus"]:
+		if has(pack, id):
+			return true
+	return false
+
+
+static func effect_for(pack: String, id: String, kt: float) -> Dictionary:
+	var effs := load_effects(pack)
+	if not effs.has(id):
+		return {}
+	var best := {}
+	var fallback := {}
+	for e in effs[id]:
+		var ed: Dictionary = e
+		var speed := float(ed.get("speed", -1.0))
+		if speed < 0.0:
+			if fallback.is_empty():
+				fallback = ed
+			continue
+		if kt >= speed and (best.is_empty() or speed > float(best.get("speed", -1.0))):
+			best = ed
+	return best if not best.is_empty() else fallback
+
+
+static func _load_video(path: String) -> VideoStream:
+	if path.begins_with("res://"):
+		return load(path) as VideoStream
+	var v := VideoStreamTheora.new()
+	v.file = path
+	return v
+
+
+static func _load_texture(path: String) -> Texture2D:
+	if path.begins_with("res://"):
+		return load(path) as Texture2D
+	var img := Image.new()
+	if img.load(path) != OK:
+		return null
+	return ImageTexture.create_from_image(img)
+
+
+static func _load_audio(path: String) -> AudioStream:
+	if path.begins_with("res://"):
+		var st := load(path) as AudioStream
+		if st != null:
+			return st
+		# 未经过 import 的 res 文件（开发期直接拷入 resources/）→ 按磁盘文件读
+		path = ProjectSettings.globalize_path(path)
+	var ext := path.get_extension().to_lower()
+	if ext == "ogg":
+		return AudioStreamOggVorbis.load_from_file(path)
+	if ext == "wav":
+		return AudioStreamWAV.load_from_file(path)
+	return null
+
+
+static func video(pack: String, id: String) -> VideoStream:
+	var abs := resolve(pack, id)
+	return null if abs == "" else _load_video(abs)
+
+
+static func image(pack: String, id: String) -> Texture2D:
+	var abs := resolve(pack, id)
+	return null if abs == "" else _load_texture(abs)
+
+
+static func audio(pack: String, id: String) -> AudioStream:
+	var abs := resolve(pack, id)
+	return null if abs == "" else _load_audio(abs)
