@@ -713,6 +713,9 @@ var _data_options_scroll: ScrollContainer = null
 
 var _data_apply_button: Button = null
 var _data_version_label: Label = null
+var _data_dirty := false
+var _data_pending_options: Dictionary = {}
+var _data_pending_fonts: Dictionary = {}
 
 
 func _build_data_page() -> void:
@@ -830,7 +833,7 @@ func _refresh_applied_card() -> void:
 	var pack := str(GameSettings.icon_pack)
 	var meta := ResourcePacksClass.load_meta(pack)
 	var card := Button.new()
-	card.custom_minimum_size = Vector2(0, 96)
+	card.custom_minimum_size = Vector2(0, 112)
 	var bg := Color(0.12, 0.14, 0.18, 0.92)
 	var border := Color(0.28, 0.32, 0.38, 0.7)
 	if _data_selection_active and pack == _data_selected_pack:
@@ -958,7 +961,7 @@ func _refresh_data_page() -> void:
 	for pack in names:
 		var meta := ResourcePacksClass.load_meta(pack)
 		var card := Button.new()
-		card.custom_minimum_size = Vector2(0, 96)
+		card.custom_minimum_size = Vector2(0, 112)
 		card.set_meta("pack", pack)
 		card.tooltip_text = str(meta.get("intro", ""))
 		card.pressed.connect(func(): _select_data_pack(pack))
@@ -1091,17 +1094,64 @@ func _build_font_selector(pack: String) -> void:
 	_data_options.add_child(row)
 
 
+func _pending_options_for(pack: String) -> Dictionary:
+	if not _data_pending_options.has(pack):
+		_data_pending_options[pack] = {}
+	return _data_pending_options[pack]
+
+
+func _pending_option_value(pack: String, title: String) -> bool:
+	if _data_pending_options.has(pack) and (_data_pending_options[pack] as Dictionary).has(title):
+		return bool((_data_pending_options[pack] as Dictionary)[title])
+	return GameSettings.pack_option_enabled(pack, title)
+
+
+func _mark_dirty() -> void:
+	_data_dirty = true
+	_update_apply_button()
+
+
+func _update_apply_button() -> void:
+	if _data_apply_button == null:
+		return
+	_data_apply_button.text = ("* 应用" if _data_dirty else "应用")
+	if _data_dirty:
+		var fv := FontVariation.new()
+		fv.base_font = ResourcePacksClass.load_fonts(_data_selected_pack)[0] if not ResourcePacksClass.load_fonts(_data_selected_pack).is_empty() else ThemeDB.fallback_font
+		fv.variation_transform = Transform2D(Vector2(1, 0), Vector2(0.2, 1), Vector2.ZERO)
+		_data_apply_button.add_theme_font_override("font", fv)
+	else:
+		_data_apply_button.remove_theme_font_override("font")
+
+
 func _on_data_apply() -> void:
 	if _data_selected_pack == "":
 		return
 	if not bool(_pack_version_status(_data_selected_pack).get("ok", true)):
 		return
+	# 应用勾选框
+	if _data_pending_options.has(_data_selected_pack):
+		for title in (_data_pending_options[_data_selected_pack] as Dictionary):
+			GameSettings.set_pack_option(_data_selected_pack, str(title), bool(_data_pending_options[_data_selected_pack][title]))
+	# 应用字体
+	var font_name := str(_data_pending_fonts.get(_data_selected_pack, GameSettings.pack_font(_data_selected_pack)))
+	if font_name != "":
+		GameSettings.set_pack_font(_data_selected_pack, font_name)
 	GameSettings.set_icon_pack(_data_selected_pack)
+	ResourcePacksClass.apply_pack_font(_data_selected_pack, font_name)
+	_data_pending_options.erase(_data_selected_pack)
+	_data_pending_fonts.erase(_data_selected_pack)
+	_data_dirty = false
+	_update_apply_button()
 	_refresh_data_page()
 	_data_status.text = "已应用：%s" % _data_selected_pack
 
 
 func _on_data_reset() -> void:
 	GameSettings.clear_pack_options(_data_selected_pack)
+	GameSettings.clear_pack_font(_data_selected_pack)
+	_data_pending_options.erase(_data_selected_pack)
+	_data_pending_fonts.erase(_data_selected_pack)
+	_data_dirty = false
 	_select_data_pack(_data_selected_pack)
 	_data_status.text = "已恢复资源包默认勾选"
