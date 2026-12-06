@@ -1176,7 +1176,7 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 		if storm_display_name != "":
 			var ns := 1.4 + (1.0 - 1.4) * _name_intro_ease
 			var fs := maxi(6, int(roundf(14.0 * ns)))
-			var noff := Vector2(12.0, 8.0) * (1.0 - _name_intro_ease)
+			var noff := Vector2(40.0, (Const.MAP_H + 80.0) - _render_position.y) * (1.0 - _name_intro_ease)
 			var nw := fnt.get_string_size(storm_display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 			var np := _render_position + Vector2(disc_r + 6.0, -6.0) + noff
 			ci.draw_string_outline(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
