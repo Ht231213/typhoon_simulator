@@ -1056,10 +1056,39 @@ func _select_data_pack(pack: String, activate := true) -> void:
 		empty_hint.add_theme_font_size_override("font_size", 15)
 		empty_hint.add_theme_color_override("font_color", Color(0.55, 0.58, 0.64, 0.9))
 		_data_options.add_child(empty_hint)
+	_build_font_selector(pack)
 	_data_version_label.text = str(status.get("text", ""))
 	_data_apply_button.disabled = not bool(status.get("ok", true))
 	_refresh_applied_card()
 	_refresh_card_styles()
+
+
+func _build_font_selector(pack: String) -> void:
+	var files := ResourcePacksClass.font_files(pack)
+	if files.is_empty():
+		return
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var lbl := Label.new()
+	lbl.text = "字体"
+	lbl.add_theme_font_size_override("font_size", 16)
+	row.add_child(lbl)
+	var opt := OptionButton.new()
+	opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	opt.add_theme_font_size_override("font_size", 16)
+	var current := str(GameSettings.pack_font(pack))
+	for i in files.size():
+		var name := files[i].get_file()
+		opt.add_item(name)
+		if name == current:
+			opt.select(i)
+	opt.item_selected.connect(func(idx: int) -> void:
+		var name := opt.get_item_text(idx)
+		GameSettings.set_pack_font(pack, name)
+		ResourcePacksClass.apply_pack_font(pack, name)
+		_data_status.text = "字体：%s" % name)
+	row.add_child(opt)
+	_data_options.add_child(row)
 
 
 func _on_data_apply() -> void:
