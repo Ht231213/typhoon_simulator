@@ -6,7 +6,11 @@
         "mainicon.icon.north.ts_plus",
         "mainicon.icon.north.c2_minus",
         "mainicon.icon.north.c3_minus",
-        "mainicon.icon.north.c4_plus"
+        "mainicon.icon.north.c4_plus",
+        "mainicon.icon.south.ts_plus",
+        "mainicon.icon.south.c2_minus",
+        "mainicon.icon.south.c3_minus",
+        "mainicon.icon.south.c4_plus"
       ]
     },
     {
