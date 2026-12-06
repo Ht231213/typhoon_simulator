@@ -267,17 +267,22 @@ static func clear_cache() -> void:
 	_colors_cache.clear()
 
 
-## 解析 ID；失败返回 ""
-static func resolve(pack: String, id: String) -> String:
+## 解析 ID → 绝对/res 路径；**找不到返回 ""**。
+## ⚠ 这是「资源到底在不在」的唯一判定入口：has()/video()/image()/audio() 都必须用它。
+## 2026-12-06 修复：以前失败也返回 PACK_ROOT_RES（"res://resources"），导致
+##   has() 恒为 true → adv_extend 包在 155~300 kt 会选中**根本不存在的**扩展图标 ID
+##   （如 mainicon.icon.north.c5_170），effect_for() 查不到该 ID → 170+ kt 的
+##   hue_shift=-50 蓝白色相特效整条链路断掉（current_icon_id 回不到 c5）。
+static func _resolve_id(pack: String, id: String) -> String:
 	if pack == "" or id == "":
-		return PACK_ROOT_RES
+		return ""
 	var cached: Dictionary = id_index(pack)
 	if cached.has(id):
 		return str(cached[id])
 	# 回退：按规则拼路径（扫描索引未命中时）
 	var parts := id.split(".", false)
 	if parts.is_empty():
-		return PACK_ROOT_RES
+		return ""
 	var root := pack_root(pack)
 	var base := parts[parts.size() - 1]
 	var dirs := parts.slice(0, parts.size() - 1)
@@ -285,7 +290,13 @@ static func resolve(pack: String, id: String) -> String:
 	var candidate := root.path_join("/".join(dirs)).path_join(base + ext)
 	if FileAccess.file_exists(candidate):
 		return candidate
-	return PACK_ROOT_RES
+	return ""
+
+
+## 解析 ID → 路径；找不到时返回 PACK_ROOT_RES（历史兜底语义，调用方若需判断存在性用 has()）
+static func resolve(pack: String, id: String) -> String:
+	var p := _resolve_id(pack, id)
+	return p if p != "" else PACK_ROOT_RES
 
 
 # ------------------------- 区域检测 -------------------------
@@ -337,21 +348,22 @@ static func objects(pack: String) -> Dictionary:
 
 
 static func has(pack: String, id: String) -> bool:
-	return resolve(pack, id) != ""
+	return _resolve_id(pack, id) != ""
 
 
 static func entry(pack: String, id: String) -> Dictionary:
-	return {"path": resolve(pack, id)}
+	var p := _resolve_id(pack, id)
+	return {} if p == "" else {"path": p}
 
 
 static func path_of(pack: String, id: String) -> String:
-	return resolve(pack, id)
+	return _resolve_id(pack, id)
 
 
 static func first_id(pack: String) -> String:
 	for k in id_index(pack).keys():
 		return str(k)
-	return PACK_ROOT_RES
+	return ""
 
 
 static func type_of(pack: String) -> String:
@@ -431,17 +443,17 @@ static func _load_audio(path: String) -> AudioStream:
 
 
 static func video(pack: String, id: String) -> VideoStream:
-	var abs := resolve(pack, id)
+	var abs := _resolve_id(pack, id)
 	return null if abs == "" else _load_video(abs)
 
 
 static func image(pack: String, id: String) -> Texture2D:
-	var abs := resolve(pack, id)
+	var abs := _resolve_id(pack, id)
 	return null if abs == "" else _load_texture(abs)
 
 
 static func audio(pack: String, id: String) -> AudioStream:
-	var abs := resolve(pack, id)
+	var abs := _resolve_id(pack, id)
 	return null if abs == "" else _load_audio(abs)
 
 ## 按绝对路径加载音频（music 目录随机取曲用）
