@@ -1054,9 +1054,11 @@ func _select_data_pack(pack: String, activate := true) -> void:
 	for opt in opts:
 		var cb := CheckBox.new()
 		cb.text = str(opt.get("title", ""))
-		cb.button_pressed = GameSettings.pack_option_enabled(pack, cb.text)
+		cb.button_pressed = _pending_option_value(pack, cb.text)
 		var title := cb.text
-		cb.toggled.connect(func(pressed: bool): GameSettings.set_pack_option(pack, title, pressed))
+		cb.toggled.connect(func(pressed: bool):
+			_pending_options_for(pack)[title] = pressed
+			_mark_dirty())
 		_data_options.add_child(cb)
 	if opts.is_empty():
 		var empty_hint := Label.new()
@@ -1083,17 +1085,15 @@ func _build_font_selector(pack: String) -> void:
 	var opt := OptionButton.new()
 	opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	opt.add_theme_font_size_override("font_size", 16)
-	var current := str(GameSettings.pack_font(pack))
+	var current := str(_data_pending_fonts.get(pack, GameSettings.pack_font(pack)))
 	for i in files.size():
 		var name := files[i].get_file()
 		opt.add_item(name)
 		if name == current:
 			opt.select(i)
 	opt.item_selected.connect(func(idx: int) -> void:
-		var name := opt.get_item_text(idx)
-		GameSettings.set_pack_font(pack, name)
-		ResourcePacksClass.apply_pack_font(pack, name)
-		_data_status.text = "字体：%s" % name)
+		_data_pending_fonts[pack] = opt.get_item_text(idx)
+		_mark_dirty())
 	row.add_child(opt)
 	_data_options.add_child(row)
 	_data_options.move_child(row, 0)
