@@ -602,6 +602,14 @@ func open() -> void:
 
 	# 预设页：方案包（每次打开重新扫，能看到用户新放的文件夹）
 	_refresh_pack_options()
+	# 每次打开都从已保存状态重建资源包页，丢弃上次未应用的 pending
+	_data_pending_options.clear()
+	_data_pending_fonts.clear()
+	_data_dirty = false
+	_data_selected_pack = str(GameSettings.icon_pack)
+	_data_selection_active = true
+	_update_apply_button()
+	_refresh_data_page()
 	# Legacy tier_variants checkbox is gone (preset tab removed).
 	if tier_variants_check != null:
 		tier_variants_check.visible = _tier_variants_available()
@@ -669,6 +677,11 @@ func _on_unit_selected(index: int) -> void:
 
 ## 「返回」按钮：改动早就保存了，这里只关掉界面
 func close() -> void:
+	# 关闭即丢弃所有未应用的 pending
+	_data_pending_options.clear()
+	_data_pending_fonts.clear()
+	_data_dirty = false
+	_update_apply_button()
 	visible = false
 	if on_closed.is_valid():
 		on_closed.call()
@@ -1173,7 +1186,7 @@ func _on_data_apply() -> void:
 	vb.add_child(lt)
 	var lb := ProgressBar.new()
 	lb.max_value = 100.0
-	lb.value = 40.0
+	lb.value = 0.0
 	lb.show_percentage = false
 	vb.add_child(lb)
 	if need_loading:
