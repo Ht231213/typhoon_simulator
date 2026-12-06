@@ -163,6 +163,10 @@ var _fx_note_ts: VideoStreamPlayer = null
 # ------------------------- 消散淡出 -------------------------
 var _icon_fade := 1.0
 var _icon_fading := false
+## 消散渐隐总 alpha（2026-12-06）：1=正常，0=全透明。由 TyphoonSim 在台风
+## 「走到最后一段 / 判散」时每物理帧驱动 1→0（0.8s），图标/风圈/名称/登陆文字
+## 全部乘这个系数一起淡出，淡完才 _finish_storm。见 set_dissolve_alpha()。
+var _dissolve := 1.0
 
 # ------------------------- 手动模式待投放点 -------------------------
 var pending_waypoints: Array[Vector2] = []
@@ -837,10 +841,23 @@ func _apply_video_tint() -> void:
 
 func _apply_video_alpha() -> void:
 	if _icon_video != null:
-		var a := (1.0 - _video_fade) * _icon_fade
+		var a := (1.0 - _video_fade) * _icon_fade * _dissolve
 		_icon_video.modulate = Color(1, 1, 1, clampf(a, 0.0, 1.0))
 	if _icon_video_prev != null:
-		_icon_video_prev.modulate = Color(1, 1, 1, clampf(_video_fade * _icon_fade, 0.0, 1.0))
+		_icon_video_prev.modulate = Color(1, 1, 1, clampf(_video_fade * _icon_fade * _dissolve, 0.0, 1.0))
+
+
+## 消散渐隐总 alpha（2026-12-06）：TyphoonSim 逐物理帧调，1→0 淡出。
+## 图标视频 / 风圈 / 名称 / 登陆文字 / 程序化兜底图标都乘 `_dissolve`。
+func set_dissolve_alpha(a: float) -> void:
+	_dissolve = clampf(a, 0.0, 1.0)
+	_apply_video_alpha()
+	_redraw_icon()
+
+
+## 当前消散渐隐 alpha（调试/探针用）
+func dissolve_alpha() -> float:
+	return _dissolve
 
 
 ## 档内颜色渐变（只对 advanced/adv_extend 的视频图标；single/内置不生效）
@@ -1134,6 +1151,8 @@ func _draw() -> void:
 
 ## 图标层绘制（由树里的 PathIconLayer 在 z=2 调用）：登陆特效(程序化兜底) → 图标 → 风圈
 func draw_icon_layer(ci: CanvasItem) -> void:
+	# 2026-12-06：消散渐隐系数（1=正常，0=透明）
+	var fa := _icon_fade * _dissolve
 	# 程序化登陆特效（视频缺失时的兜底）：在图标下面、路径线上面（本层 z=2 > 特效层 z=1）
 	for fx in landfall_effects:
 		var t := float(fx["age"]) / float(fx["ttl"])
@@ -1141,9 +1160,9 @@ func draw_icon_layer(ci: CanvasItem) -> void:
 		var kt := float(fx["kt"])
 		var col := Const.track_color(kt)
 		ci.draw_arc(pos, 12.0 + 70.0 * t, 0.0, TAU, 48,
-			Color(col.r, col.g, col.b, (1.0 - t) * 0.9), 4.0, true)
+			Color(col.r, col.g, col.b, (1.0 - t) * 0.9 * _dissolve), 4.0, true)
 		ci.draw_arc(pos, 6.0 + 34.0 * t, 0.0, TAU, 32,
-			Color(1, 1, 1, (1.0 - t) * 0.7), 2.0, true)
+			Color(1, 1, 1, (1.0 - t) * 0.7 * _dissolve), 2.0, true)
 
 	# 风圈 + 程序化兜底图标（在登陆特效上面）
 	if not live_visible:
@@ -1154,9 +1173,9 @@ func draw_icon_layer(ci: CanvasItem) -> void:
 		_draw_procedural_icon_on(ci, c)
 		var ring_r := wind_ring_diameter(live_intensity) * 0.5 * (_spawn_scale if (_icon_video != null and _icon_video.visible) else 1.0)
 		ci.draw_arc(_render_position, ring_r * 0.45, 0.0, TAU, 48,
-			Color(c, 0.5 * _icon_fade), 1.5, true)
+			Color(c, 0.5 * fa), 1.5, true)
 		ci.draw_arc(_render_position, ring_r, 0.0, TAU, 72,
-			Color(c, 0.28 * _icon_fade), 1.5, true)
+			Color(c, 0.28 * fa), 1.5, true)
 	elif _procedural_icon or (_icon_video != null and not _icon_video.visible and not _icon_fading):
 		_draw_procedural_icon_on(ci, c)
 
@@ -1165,6 +1184,8 @@ func draw_icon_layer(ci: CanvasItem) -> void:
 func draw_overlay_text(ci: CanvasItem) -> void:
 	if not live_visible:
 		return
+	# 2026-12-06：消散渐隐（名称/登陆文字也一起淡出）
+	var da := _dissolve
 	var d_icon := icon_diameter_for(icon_diameter, live_intensity)
 	var disc_r := 25
 	if GameSettings.show_storm_names:
@@ -1173,6 +1194,7 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 		var color_kt := storm_peak_kt if Game.multi_mode else live_intensity
 		var border_col := Color(0.25, 0.25, 0.25) if not storm_named \
 			else _name_color("bottom", color_kt)
+		var border_col_d := Color(border_col, border_col.a * da)
 		# 旧名称：1.0→1.4 + 右下 + 淡出
 		if _name_old_text != "" and _name_delay <= 0.0:
 			var os := 1.0 + (1.4 - 1.0) * _name_out_ease
@@ -1182,9 +1204,9 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 			var op := _render_position + Vector2(disc_r + 6.0, -6.0) + ooff
 			var oa := clampf(1.0 - _name_out_ease, 0.0, 1.0)
 			ci.draw_string_outline(fnt, op, _name_old_text, HORIZONTAL_ALIGNMENT_LEFT,
-				-1, ofs, 3, Color(border_col, oa))
+				-1, ofs, 3, Color(border_col, oa * da))
 			ci.draw_string(fnt, op, _name_old_text, HORIZONTAL_ALIGNMENT_LEFT, -1, ofs,
-				Color(1, 1, 1, 0.95 * oa))
+				Color(1, 1, 1, 0.95 * oa * da))
 		# 新名称：1.4→1.0 从右下归位
 		if storm_display_name != "":
 			var ns := 1.4 + (1.0 - 1.4) * _name_intro_ease
@@ -1193,9 +1215,9 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 			var nw := fnt.get_string_size(storm_display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 			var np := _render_position + Vector2(disc_r, -3.0) + noff
 			ci.draw_string_outline(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
-				-1, fs, 3, border_col)
+				-1, fs, 3, border_col_d)
 			ci.draw_string(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
-				-1, fs, Color(1, 1, 1, 0.95))
+				-1, fs, Color(1, 1, 1, 0.95 * da))
 	for tx in (landfall_texts if GameSettings.show_landfall_info else []):
 		var tt2 := float(tx["age"]) / float(tx["ttl"])
 		var fade2 := clampf(1.0 - tt2, 0.0, 1.0)
@@ -1209,9 +1231,9 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 		var p3: Vector2 = tx["pos"] + Vector2(-w3 * 0.5, -58.0 - 18.0 * tt2)
 		# 外圈 = 下段色（暗），按**登陆时等级**取色（2026-12-06：跟随文字里的等级，不再用峰值）
 		ci.draw_string_outline(fnt3, p3, label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3, 4,
-			Color(_name_color("bottom", kt2), fade2 * 0.9))
+			Color(_name_color("bottom", kt2), fade2 * 0.9 * da))
 		ci.draw_string(fnt3, p3, label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3,
-			Color(_name_color("top", kt2), fade2))
+			Color(_name_color("top", kt2), fade2 * da))
 
 
 ## 名称/登陆文字颜色：数据包 colors.json 优先，缺失回落内置表
@@ -1229,15 +1251,17 @@ func _name_color(kind: String, kt: float) -> Color:
 ##   mode 2（Advanced default）= 彩色大圆盘 + 白环 + 等级文字（连续变色）
 ##   mode 0 = 方案包查不到该 ID 时的兜底（用 Advanced 那套）
 func _draw_procedural_icon_on(ci: CanvasItem, c: Color) -> void:
+	# 2026-12-06：消散渐隐（1=正常，0=透明）
+	var fa := _icon_fade * _dissolve
 	if _builtin_mode == 1:
 		# 1.1.1 原版：`draw_circle(_render_position, 6.0, c)`
-		ci.draw_circle(_render_position, 6.0, Color(c, _icon_fade))
+		ci.draw_circle(_render_position, 6.0, Color(c, fa))
 		return
 	var d := icon_diameter_for(icon_diameter, live_intensity)
 	# 用户 2026-11-06：Advanced default 的圆盘缩小（0.5→0.41 直径），别盖住最内层风圈
 	var r := d * 0.27
-	ci.draw_circle(_render_position, r, Color(c, 0.85 * _icon_fade))
-	ci.draw_arc(_render_position, r, 0.0, TAU, 48, Color(1, 1, 1, 0.9 * _icon_fade), 2.0, true)
+	ci.draw_circle(_render_position, r, Color(c, 0.85 * fa))
+	ci.draw_arc(_render_position, r, 0.0, TAU, 48, Color(1, 1, 1, 0.9 * fa), 2.0, true)
 	var label := _procedural_label()
 	if label == "":
 		return

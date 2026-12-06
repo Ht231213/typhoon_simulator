@@ -85,8 +85,12 @@ var _event_sfx_last_ms: Dictionary = {}
 ## ⑤A-1 多台风：**每场台风独立的档位音效状态**（不能用单例字段，否则多台会互相打架）
 ##   key = storm.get_instance_id() → {"prev_category","prev_kt","prev_phase","cat_hist"}
 var _sfx_state: Dictionary = {}
-## 消散淡出中的视图：{view, meta, t}
-var _pending_fadeouts: Array[Dictionary] = []
+## 消散渐隐中的台风（2026-12-06 用户要求）：Storm → 已渐隐秒数。
+## 台风判散（走完路径 / 弱到 0.5kt / 出图）时**不立刻移除**，先让视图 alpha 1→0，
+## 淡完才 _finish_storm（以前这里只有一个从没实现的占位 _pending_fadeouts）。
+var _dissolving: Dictionary = {}
+## 渐隐时长（秒）：用户要求 0.5~1 秒
+const DISSOLVE_FADE_SECONDS := 0.8
 
 
 
@@ -147,10 +151,15 @@ func _physics_process(delta: float) -> void:
 	#（遍历 storms 时不能直接删元素）
 	var finished: Array[Storm] = []
 	for storm in storms:
+		# 渐隐中的台风：不再模拟（位置/强度/路径都冻结），只等 alpha 淡完
+		if _dissolving.has(storm):
+			continue
 		_step_storm(storm, sim_delta, finished)
 	# 合并过渡（12h）：推进衰减 / 结算结局；结束时把被吞并/崩解方塞进 finished
 	if Game.multi_mode:
 		_step_merge_transitions(sim_delta * 24.0, finished)
+	# 2026-12-06：先推进消散渐隐（淡完的会在里面 _finish_storm）
+	_step_dissolving(delta)
 	for storm in finished:
 		_finish_storm(storm)
 	# 背景循环音效只跟「选中的那一场」走（多台时不会几个 bgs 叠在一起）
@@ -259,7 +268,10 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	if storm.merge_recover_h > 0.0:
 		storm.merge_recover_h = maxf(0.0, storm.merge_recover_h - sim_delta * 24.0)
 	if storm.wind_kt <= 0.5 or auto_end or track_end:
-		finished.append(storm)
+		# 2026-12-06：不再立刻移除 → 先渐隐（0.8s）再 _finish_storm，
+		# 且「走到最后一段」时 track_done 会当 tick 为真（Storm.advance_track 已修），
+		# 所以是「到终点立刻开始淡出」，不再先停一段再消失。
+		_begin_dissolve(storm)
 
 
 ## ==================== 多台「半自动路径」：B 模型（2026-11-29，研究员文档 13 号） ====================
@@ -1210,6 +1222,7 @@ func _view_of(storm: Storm) -> PathLayer:
 
 ## 清空所有活跃台风（只给自检/标定脚本用；玩家用 stop_simulation / stop_all_storms）
 func discard_storm_for_test() -> void:
+	_dissolving.clear()
 	for storm in storms.duplicate():
 		var view: PathLayer = storm_views.get(storm, null)
 		if view != null and is_instance_valid(view):
@@ -1497,6 +1510,46 @@ func _track_meta(storm: Storm, rec: Game.StormRecord = null, completed := true) 
 	return meta
 
 
+## ============================ 消散渐隐（2026-12-06）============================
+## 用户要求：台风走到最后一段要**渐变消失**（图标/文字/风圈 alpha 1→0，0.5~1s），
+## 渐隐完才真正 _finish_storm（记 ACE / 归档路径 / 移除）。
+## 渐隐期间这场台风不再被 `_step_storm` 推进（位置、强度、路径全冻结）。
+
+## 开始消散渐隐（重复调用无副作用）
+func _begin_dissolve(storm: Storm) -> void:
+	if storm == null or _dissolving.has(storm):
+		return
+	_dissolving[storm] = 0.0
+	var view: PathLayer = storm_views.get(storm, null)
+	if view != null and is_instance_valid(view):
+		view.set_dissolve_alpha(1.0)
+
+
+## 本场台风是否正在渐隐
+func is_dissolving(storm: Storm) -> bool:
+	return _dissolving.has(storm)
+
+
+## 推进渐隐：每物理帧 alpha 1→0；淡完的这一刻才 _finish_storm。
+## ⚠ 用**真实秒**（delta），不乘倍速 —— 渐隐是画面效果，不该随模拟倍速闪没。
+func _step_dissolving(delta: float) -> void:
+	if _dissolving.is_empty():
+		return
+	var done: Array[Storm] = []
+	for storm in _dissolving.keys():
+		var t: float = float(_dissolving[storm]) + delta
+		_dissolving[storm] = t
+		var a := clampf(1.0 - t / DISSOLVE_FADE_SECONDS, 0.0, 1.0)
+		var view: PathLayer = storm_views.get(storm, null)
+		if view != null and is_instance_valid(view):
+			view.set_dissolve_alpha(a)
+		if t >= DISSOLVE_FADE_SECONDS:
+			done.append(storm)
+	for storm in done:
+		_dissolving.erase(storm)
+		_finish_storm(storm)
+
+
 ## 一场台风「正常结束」（走完路径 / 减弱消散 / 出图）。按 {1} 的规定：
 ##   ① 台风总计数 +1（与编号系统分开管理）
 ##   ② 它的 ACE 计入全年总 ACE
@@ -1505,6 +1558,7 @@ func _track_meta(storm: Storm, rec: Game.StormRecord = null, completed := true) 
 func _finish_storm(storm: Storm) -> void:
 	if storm == null or not storms.has(storm):
 		return
+	_dissolving.erase(storm)             # 正常/作弊结束都清掉渐隐状态
 	storm.end_sim_day = SimClock.sim_days()
 	var rec := storm.to_record()
 	Game.add_record(rec)                 # ② 累加 total_ace + ③ 存入列表（add_record 内部做）
@@ -1779,6 +1833,7 @@ func cancel_storm(storm: Storm = null) -> void:
 		storm = focus_storm()
 	if storm == null or not storms.has(storm):
 		return
+	_dissolving.erase(storm)             # 点「停止模拟」立即移除，不走渐隐
 	var was_only := storms.size() <= 1
 	# 只有单场时才回退游标：这次不消耗编号 / 名称（多台下回退会撞号，用户 2026-11-22 定）
 	if was_only:
