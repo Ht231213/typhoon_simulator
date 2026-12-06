@@ -485,7 +485,12 @@ static func load_colors(pack: String) -> Dictionary:
 	return out
 
 
-## 轨迹线：{icon_id: {"color": Color, "dashed": bool}}
+## 轨迹线：{icon_id: [ {color, dashed, min_kt, max_kt}, ... ]}
+## 2026-12-06：同一图标 ID 可以有多条「分档」条目（1.3 配色表 15 类里 C5 有
+##   137~154 / 155~169 / 170+ 三档、EX 有 34~64 / 64+ 两档，但图标 ID 只有 c5 / ex）。
+##   · min_kt：生效风速下限（含）；省略 = 无下限
+##   · max_kt：生效风速上限（不含）；省略 = 无上限
+##   取色/线型时按当前 kt 选「min_kt 最大且命中区间」的那条（见 line_for）。
 static func load_lines(pack: String) -> Dictionary:
 	var raw := load_colors(pack)
 	var arr: Array = []
@@ -498,27 +503,65 @@ static func load_lines(pack: String) -> Dictionary:
 		var d: Dictionary = item
 		var style := str(d.get("style", "")).strip_edges()
 		var dashed := style == "虚线" or style.to_lower() == "dashed"
+		var min_kt := float(d.get("min_kt", -1.0))
+		var max_kt := float(d.get("max_kt", -1.0))
 		if d.has("id"):
 			var id := str(d.get("id", ""))
 			var col := _parse_color(str(d.get("color", "")))
 			if id != "" and col.a > 0.0:
-				out[id] = {"color": col, "dashed": dashed}
+				_append_line_band(out, id, col, dashed, min_kt, max_kt)
 			continue
 		# 兼容旧写法：{ "<id>": "<color>", "style": "..." }
 		for k in d.keys():
 			var key := str(k)
-			if key == "style":
+			if key == "style" or key == "min_kt" or key == "max_kt":
 				continue
 			var col2 := _parse_color(str(d[k]))
 			if col2.a > 0.0:
-				out[key] = {"color": col2, "dashed": dashed}
+				_append_line_band(out, key, col2, dashed, min_kt, max_kt)
 	return out
 
 
-static func line_for(pack: String, icon_id: String) -> Dictionary:
+static func _append_line_band(out: Dictionary, id: String, col: Color,
+		dashed: bool, min_kt: float, max_kt: float) -> void:
+	if not out.has(id):
+		out[id] = []
+	(out[id] as Array).append({
+		"color": col, "dashed": dashed, "min_kt": min_kt, "max_kt": max_kt,
+	})
+
+
+## 取某图标 ID 在当前 kt 下的线条规格：{color, dashed}（找不到返回 {}）。
+## kt < 0 表示不按风速分档（旧调用/未知风速）→ 取该 ID 的第一条。
+static func line_for(pack: String, icon_id: String, kt := -1.0) -> Dictionary:
 	if pack == "" or pack == "Default":
 		return {}
-	return load_lines(pack).get(icon_id, {})
+	var bands: Variant = load_lines(pack).get(icon_id, [])
+	if typeof(bands) != TYPE_ARRAY or (bands as Array).is_empty():
+		return {}
+	if kt < 0.0:
+		return bands[0]
+	var best: Dictionary = {}
+	var best_min := -1.0e20
+	var best_has_max := false
+	for b in bands:
+		var bd: Dictionary = b
+		var lo := float(bd.get("min_kt", -1.0))
+		var hi := float(bd.get("max_kt", -1.0))
+		if lo >= 0.0 and kt < lo:
+			continue
+		if hi >= 0.0 and kt >= hi:
+			continue
+		var lo_key := lo if lo >= 0.0 else -1.0e19
+		var has_max := hi >= 0.0
+		if best.is_empty() or lo_key > best_min \
+				or (lo_key == best_min and has_max and not best_has_max):
+			best = bd
+			best_min = lo_key
+			best_has_max = has_max
+	if best.is_empty():
+		return {}
+	return {"color": best.get("color"), "dashed": bool(best.get("dashed", false))}
 
 
 static func _hex_array(v: Variant) -> Array[Color]:

@@ -1023,7 +1023,9 @@ func set_storm_meta(display_name: String, peak_kt: float, named: bool) -> void:
 	_redraw_icon()
 
 
-## 登陆时显示「145kt ss 910 mb」：字体=当前 kt 上段色，阴影=峰值下段色
+## 登陆时显示「145kt C5 910 mb」：字体（上段色）与外圈（下段色）都按**登陆时的等级 kt** 取色
+## ⚠ 2026-12-06 用户要求「外圈颜色跟着等级变」：之前外圈取的是**历史峰值**的等级，
+##   登陆强度低于峰值时外圈颜色和文字里的等级对不上（例：峰值 C5、登陆 TS 时外圈还是品红）。
 func spawn_landfall_text(world_pos: Vector2, kt: float, peak_kt: float, pressure_hpa: float) -> void:
 	# 下一次登陆刷新旧文字，不叠加
 	landfall_texts.clear()
@@ -1055,6 +1057,16 @@ func play_effect_video(kind: String, world_pos: Vector2) -> void:
 	player.stream = stream
 	player.size = Vector2(size, size)
 	player.position = world_pos - Vector2(size, size) * 0.5
+	# ② 南半球 note_ts 增强粒子要**左右反向**（用户 2026-12-06）：
+	#   VideoStreamPlayer 是 Control，没有 flip_h → 以控件中心为 pivot 设 scale.x = -1。
+	#   pivot_offset = size/2 保证镜像后画面仍正好居中在 world_pos（否则会整体偏半个宽）。
+	#   （eri 粒子不在本次需求内，保持原方向；但每次播放都重置 pivot/scale，避免串台）
+	if kind == "note_ts" and not live_northern:
+		player.pivot_offset = Vector2(size, size) * 0.5
+		player.scale = Vector2(-1.0, 1.0)
+	else:
+		player.pivot_offset = Vector2.ZERO
+		player.scale = Vector2.ONE
 	player.visible = true
 	player.play()
 
@@ -1195,8 +1207,9 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 			int(roundf(float(tx["mb"])))]
 		var w3 := fnt3.get_string_size(label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3).x
 		var p3: Vector2 = tx["pos"] + Vector2(-w3 * 0.5, -58.0 - 18.0 * tt2)
+		# 外圈 = 下段色（暗），按**登陆时等级**取色（2026-12-06：跟随文字里的等级，不再用峰值）
 		ci.draw_string_outline(fnt3, p3, label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3, 4,
-			Color(_name_color("bottom", float(tx["peak"])), fade2 * 0.9))
+			Color(_name_color("bottom", kt2), fade2 * 0.9))
 		ci.draw_string(fnt3, p3, label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3,
 			Color(_name_color("top", kt2), fade2))
 
@@ -1444,8 +1457,8 @@ func _draw_dashed_polyline(smooth: PackedVector2Array, cols: PackedColorArray) -
 func _track_color_at(kt: float, phase: int) -> Color:
 	if icon_pack != "" and not IconPacksLoader.colors_enabled(icon_pack):
 		return Color(1, 1, 1, 1)
-	# 数据包 line.json 优先；没有则走下面的内置默认表
-	var spec := IconPacksLoader.line_for(icon_pack, _line_icon_id(kt, phase))
+	# 数据包 colors.json 优先（可按 kt 分档：C5 三档 / EX 两档）；没有则走下面的内置默认表
+	var spec := IconPacksLoader.line_for(icon_pack, _line_icon_id(kt, phase), kt)
 	if not spec.is_empty() and spec.has("color"):
 		return spec["color"]
 	# 用户 2026-11-08 官方表分 3 组；2026-11-10 修正「变性中」：
@@ -1469,12 +1482,13 @@ func _track_color_at(kt: float, phase: int) -> Color:
 func _is_dashed(phase: int, kt: float) -> bool:
 	if icon_pack != "" and not IconPacksLoader.colors_enabled(icon_pack):
 		return false
-	# 数据包 line.json 优先
-	var spec := IconPacksLoader.line_for(icon_pack, _line_icon_id(kt, phase))
+	# 数据包 colors.json 优先（可按 kt 分档）
+	var spec := IconPacksLoader.line_for(icon_pack, _line_icon_id(kt, phase), kt)
 	if not spec.is_empty() and spec.has("dashed"):
 		return bool(spec["dashed"])
 	if phase == int(Storm.Phase.SUBTROPICAL):
-		return true           # ST：2026-11-29 用户要求也改虚线（和变性中/温带一致）
+		# 1.2.0 规则（2026-12-06 用户配色表恢复）：ST 有组织环流 → **实线**
+		return false
 	if phase != int(Storm.Phase.TROPICAL):
 		return true           # 变性中 / 温带 → 虚线
 	return kt < 15.0          # 热带：<15 kt 残余环流 → 虚线
