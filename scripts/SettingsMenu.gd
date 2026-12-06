@@ -1141,21 +1141,37 @@ func _on_data_apply() -> void:
 		return
 	if not bool(_pack_version_status(_data_selected_pack).get("ok", true)):
 		return
-	# 应用勾选框
+	# 只应用真正变化的勾选项
+	var changed := false
 	if _data_pending_options.has(_data_selected_pack):
 		for title in (_data_pending_options[_data_selected_pack] as Dictionary):
-			GameSettings.set_pack_option(_data_selected_pack, str(title), bool(_data_pending_options[_data_selected_pack][title]))
-	# 应用字体
-	var font_name := str(_data_pending_fonts.get(_data_selected_pack, GameSettings.pack_font(_data_selected_pack)))
-	if font_name != "":
-		GameSettings.set_pack_font(_data_selected_pack, font_name)
-	GameSettings.set_icon_pack(_data_selected_pack)
-	ResourcePacksClass.apply_pack_font(_data_selected_pack, font_name)
+			var key := str(title)
+			var want := bool(_data_pending_options[_data_selected_pack][title])
+			if want != GameSettings.pack_option_enabled(_data_selected_pack, key):
+				GameSettings.set_pack_option(_data_selected_pack, key, want)
+				changed = true
+	# 字体：只有改了才重载
+	var current_font := GameSettings.pack_font(_data_selected_pack)
+	var pending_font := str(_data_pending_fonts.get(_data_selected_pack, ""))
+	var font_changed := pending_font != "" and pending_font != current_font
+	if font_changed:
+		GameSettings.set_pack_font(_data_selected_pack, pending_font)
+		current_font = pending_font
+		changed = true
+	# 资源包：只有换了才切换/重载
+	var pack_changed := _data_selected_pack != str(GameSettings.icon_pack)
+	if pack_changed:
+		GameSettings.set_icon_pack(_data_selected_pack)
+		changed = true
+	# 字体/资源包有变化才重载字体；仅勾选项变化不碰字体
+	if font_changed or pack_changed:
+		ResourcePacksClass.apply_pack_font(_data_selected_pack, current_font)
 	_data_pending_options.erase(_data_selected_pack)
 	_data_pending_fonts.erase(_data_selected_pack)
 	_data_dirty = false
 	_update_apply_button()
-	_refresh_data_page()
+	if changed:
+		_refresh_data_page()
 	_data_status.text = "已应用：%s" % _data_selected_pack
 
 
