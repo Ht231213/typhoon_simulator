@@ -1153,7 +1153,7 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 	if not live_visible:
 		return
 	var d_icon := icon_diameter_for(icon_diameter, live_intensity)
-	var disc_r := d_icon * 0.30
+	var disc_r := 25
 	if GameSettings.show_storm_names:
 		var fnt := ThemeDB.fallback_font
 		# 单台：按当前强度实时取色；多台：按历史峰值取色
