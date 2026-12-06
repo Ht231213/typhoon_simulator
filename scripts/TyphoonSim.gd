@@ -1309,6 +1309,12 @@ func _check_category_sfx(storm: Storm) -> void:
 	var cat := int(storm.category)
 	var kt := storm.wind_kt
 	var phase := int(storm.phase)
+	# TS 升级：按风速穿越 34kt 判定（多台模式每场独立）
+	var crossed_ts := float(st["prev_kt"]) < 34.0 and kt >= 34.0 and not bool(st.get("ts_fired", false))
+	if crossed_ts:
+		st["ts_fired"] = true
+		_play_event_sfx("ts")
+		_view_of(storm).play_effect_video("note_ts", storm.actual_world_position())
 	# ⚠ disperse 的判定**每 tick 都要做**（不能放在「档位没变化就 return」之后——
 	#   温带变性时档位可能不变，比如 C1→EX 仍属同一类名档位）
 	# 用户 2026-11-06 补充：两种情况都要播 disperse，并且只播一次（同 tick 由冷却去重）
@@ -1333,7 +1339,7 @@ func _check_category_sfx(storm: Storm) -> void:
 	if prev == 999:
 		return                          # 第一个 tick 只记状态
 	# 跨档时按「跨过了哪些门槛」放对应的声音
-	if prev < Const.CAT_TROPICAL_STORM and cat >= Const.CAT_TROPICAL_STORM:
+	if prev < Const.CAT_TROPICAL_STORM and cat >= Const.CAT_TROPICAL_STORM and not crossed_ts:
 		_play_event_sfx("ts")
 	if prev < Const.CAT_C5 and cat >= Const.CAT_C5:
 		_play_event_sfx("suty")           # 一次性（不循环）
