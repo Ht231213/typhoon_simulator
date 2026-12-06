@@ -29,6 +29,11 @@ uniform float brightness : hint_range(0.0, 5.0) = 1.0;
 // 亮部混白（0~1）：只在**已经比较亮**的像素上向白色混合 → 「亮青白」的高光；
 // 暗部（光晕外缘/黑底）不受影响，保持「亮部亮、暗部暗」的明度结构。
 uniform float whiten : hint_range(0.0, 1.0) = 0.0;
+// 通道重映射（2026-12-06 用户最终方案，190kt）：把 R 通道直接设成 r_curve、B 通道设成 b_curve，
+// 绿通道保持原样 → 结果 ≈ (0, G, 1) 的亮青蓝。负数 = 该通道不重映射（默认关闭，老数据不受影响）。
+//   ⚠ 输出仍是预乘 COLOR = rgb × alpha → alpha=0 的黑底/透明区域不会变成亮蓝。
+uniform float r_curve : hint_range(-1.0, 1.0) = -1.0;
+uniform float b_curve : hint_range(-1.0, 1.0) = -1.0;
 // 低饱和（白/灰）区域染色（2026-12-06 190+ 超顶超）：把纯白数字/高光压成指定颜色。
 //   amount=0 → 不生效；1 → 白色完全变成 desat_tint 颜色（保留亮度）。
 uniform vec4 desat_tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
@@ -105,6 +110,16 @@ void fragment() {
 		vec3 hsv2 = rgb2hsv(rgb);
 		hsv2.x = fract(hsv2.x + tier_hue_deg / 360.0);
 		rgb = hsv2rgb(hsv2);
+	}
+	// 通道重映射（190kt 最终效果）：红压到底、蓝拉满、绿保持 → (0, G, 1) 亮青蓝。
+	// 放在**所有 HSV 调色之后**：跨 170→190 时 hue_shift 还在渐变，如果先重映射再转色相
+	// 可能瞬间转出绿色；放最后则 R 恒 0、B 恒 1，G 在 0~1 之间只会落在青↔蓝，永不发绿。
+	// alpha 由末尾预乘处理 → alpha=0 的黑底/透明区域不会变成亮蓝。
+	if (r_curve >= 0.0) {
+		rgb.r = r_curve;
+	}
+	if (b_curve >= 0.0) {
+		rgb.b = b_curve;
 	}
 	// 亮度也要作用到**不透明度**（仅提亮档 brightness≥2）：素材是半透明光晕，
 	// 预乘混合后屏幕亮度 = rgb×alpha；只提 rgb 不提 alpha 的话半透明处仍然暗。
