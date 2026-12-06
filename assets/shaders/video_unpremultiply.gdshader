@@ -74,7 +74,15 @@ void fragment() {
 			hsv.x = fract(hsv.x + hue_shift_deg / 360.0);
 		}
 		hsv.y = clamp(hsv.y * saturation, 0.0, 1.0);   // 饱和度倍率
-		hsv.z = clamp(hsv.z * brightness, 0.0, 1.0);   // 亮度倍率
+		// 亮度：**两档语义**（2026-12-06 用户：170 档保持原样、190 档才提亮）
+		//   · brightness < 2  → 旧式线性倍率（和之前完全一致，170 档用 1.5）
+		//   · brightness ≥ 2  → 软曲线提亮 v' = 1-(1-v)^brightness（190 档用 2.7），
+		//     高光只平滑压向 1、不会硬裁成一片白 → 保留明暗结构/细节
+		if (brightness < 2.0) {
+			hsv.z = clamp(hsv.z * brightness, 0.0, 1.0);
+		} else {
+			hsv.z = 1.0 - pow(clamp(1.0 - hsv.z, 0.0, 1.0), brightness);
+		}
 		rgb = hsv2rgb(hsv);
 	}
 	// 低饱和（白/灰）区域染色：环流是高饱和色 → 几乎不受影响；
@@ -98,6 +106,10 @@ void fragment() {
 		hsv2.x = fract(hsv2.x + tier_hue_deg / 360.0);
 		rgb = hsv2rgb(hsv2);
 	}
-	float out_a = a * fade * COLOR.a;   // COLOR 此时是 modulate
+	// 亮度也要作用到**不透明度**（仅提亮档 brightness≥2）：素材是半透明光晕，
+	// 预乘混合后屏幕亮度 = rgb×alpha；只提 rgb 不提 alpha 的话半透明处仍然暗。
+	// 170 档（brightness<2）保持 alpha 不变 = 与之前完全一致。
+	float alpha_gain = brightness >= 2.0 ? clamp(brightness, 1.0, 2.0) : 1.0;
+	float out_a = clamp(a * fade * COLOR.a * alpha_gain, 0.0, 1.0);
 	COLOR = vec4(rgb * out_a, out_a);
 }
