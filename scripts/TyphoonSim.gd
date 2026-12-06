@@ -285,6 +285,11 @@ var merge_override: Callable = Callable()          # func(a,b,dt_h,geo)->bool（
 var _pair_approach: Dictionary = {}
 ## 每对台风的甩飞冷却（小时）
 var _pair_eject_cd: Dictionary = {}
+## 跨半球（异号涡度）排斥强度：同距/同强度下藤原切向速度的这个比例。
+## 物理依据（2026-12-06 用户确认）：北半球气旋逆时针、南半球顺时针 → 异号涡度；
+## 跨赤道两颗气旋不满足「同号涡度」条件，经典藤原互旋基本不会发生，只剩弱排斥，
+## 也不会合并 / 不会互相压制强度（这些都不走同号涡度那套公式）。
+const CROSS_HEMI_REPEL_SCALE := 0.35
 
 
 ## phase 交互系数（2026-11-29 研究员）：
@@ -320,6 +325,15 @@ func _step_multi_interactions(dt_h: float) -> void:
 			if a.merge_state != Storm.MergeState.NONE or b.merge_state != Storm.MergeState.NONE:
 				continue
 			var geo := _pair_geometry(a, b)
+			# 2026-12-06 用户规则（物理）：北半球逆时针、南半球顺时针 → **异号涡度**。
+			#   跨赤道的两颗气旋不满足「同号涡度」条件，经典藤原互旋基本不会发生，
+			#   只保留**弱排斥**（且不捕获/不合并不做强度压制）。
+			if a.northern != b.northern:
+				if float(geo["d_km"]) < float(geo["d_int"]):
+					var pf_c := pf_a * pf_b
+					a.interference += _step_cross_hemi_repel(a, b, geo) * pf_c
+					b.interference += _step_cross_hemi_repel(b, a, geo) * pf_c
+				continue
 			var key := _pair_key(a, b)
 			var d_km := float(geo["d_km"])
 			var d_cap := float(geo["d_cap"])
@@ -386,6 +400,37 @@ func _pair_geometry(a: Storm, b: Storm) -> Dictionary:
 		"g": g, "T": T, "w_a": wa, "w_b": wb,
 		"storm_a": a, "storm_b": b,
 	}
+
+
+## 跨半球（异号涡度）：**不互旋**，只给径向**排斥**加速度（px/h²，对称等大反向）。
+## 与 `_step_fujiwhara` 共用速度公式（K × 游戏系数 × (Kt_a+Kt_b)/d × 近距增强 × 权重），
+## 但去掉切向项（不互旋）和「朝对方」的吸引项，只留「背离对方」的径向分量，
+## 再乘 CROSS_HEMI_REPEL_SCALE（比同半球藤原弱）。
+func _step_cross_hemi_repel(a: Storm, b: Storm, geo: Dictionary) -> Vector2:
+	if interference_override.is_valid():
+		return interference_override.call(a, b)
+	var d_km: float = maxf(float(geo["d_km"]), 1.0)
+	var near_boost := 1.0 + GameConfig.f("fujiwhara", "near_boost", Const.FUJIWHARA_NEAR_BOOST) \
+		* clampf(1.0 - d_km / maxf(float(geo["d_int"]), 1.0), 0.0, 1.0)
+	var v_rel := GameConfig.f("fujiwhara", "k", Const.FUJIWHARA_K) \
+		* GameConfig.f("fujiwhara", "game_scale", Const.FUJIWHARA_GAME_SCALE) \
+		* (a.wind_kt + b.wind_kt) / d_km * near_boost
+	var self_w: float = float(geo["w_a"]) if a == geo.get("storm_a") else float(geo["w_b"])
+	var other_w: float = float(geo["w_b"]) if a == geo.get("storm_a") else float(geo["w_a"])
+	if self_w + other_w <= 0.0:
+		return Vector2.ZERO
+	var v_self := minf(GameConfig.f("fujiwhara", "max_v_kmh", Const.FUJIWHARA_MAX_V_KMH),
+		v_rel * other_w / (self_w + other_w) * float(geo["T"])) * CROSS_HEMI_REPEL_SCALE
+	var r := a.actual_world_position() - b.actual_world_position()
+	var dir := r.normalized()
+	if dir == Vector2.ZERO:
+		return Vector2.ZERO
+	var v_target_px_h := dir * v_self * Const.KM_TO_WORLD_PX
+	var accel := v_target_px_h / GameConfig.f("fujiwhara", "drag_tau_h", Const.DRAG_TAU_H)
+	var max_accel := GameConfig.f("fujiwhara", "max_accel", Const.FUJIWHARA_MAX_ACCEL)
+	if accel.length() > max_accel:
+		accel = accel.normalized() * max_accel
+	return accel
 
 
 ## 研究员公式：a 受到 b 的路径干扰（返回加速度 px/h²；v_target = K·(V1+V2)/d，按 w 分配）
