@@ -197,7 +197,7 @@ var shear_display := 0.0
 ##   台风的旋转方向由诞生时的地转偏向力决定，一旦形成不会改变 —— 跨赤道不会让
 ##   已存在的台风反向，除非它消散）。
 ##   图标 north/south、F7 藤原圈颜色、跨半球判定都跟这个「诞生半球」走；
-##   赤道惩罚不读它，而是按**当前纬度**算（见 equator_penalty_per_day）。
+##   地转偏向力项读它 + **当前纬度**（1.2.0 原样，见 TyphoonSim._wind_delta_rate ③/⑦）。
 var northern := true
 ## 投放时记录下来的起始纬度（调试面板用来核对半球判得对不对）
 var start_latitude := 0.0

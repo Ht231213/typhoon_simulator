@@ -1,5 +1,7 @@
 extends Node
-## 可调模拟参数（2026-11-29）：config/simulation.cfg 的 [fujiwhara]/[merge]/[equator]/[path] 等段。
+## 可调模拟参数（2026-11-29）：config/simulation.cfg 的 [fujiwhara]/[merge]/[path] 等段。
+## ⚠ 2026-12-06：`[equator]` 段已删除 —— 跨赤道惩罚按用户要求还原成 1.2.0 的硬编码科氏项
+##（`TyphoonSim._wind_delta_rate` ③/⑦，没有可调参数）。
 ## 物理/藤原/合并参数改了要**下一局生效**；图标方案/窗口/音量走 GameSettings，立即生效。
 ## 这里只保存“值”；使用方读取 Config.f(group,key,默认值)。Constants.gd 仍是代码默认值来源。
 
@@ -75,13 +77,6 @@ func _defaults() -> Dictionary:
 			"prob_unknown_weaken": 0.65,
 			"prob_unknown_neutral": 0.18,
 			"prob_unknown_enhance": 0.17,
-		},
-		"equator": {
-			"main_lat": Const.EQUATOR_MAIN_LAT,
-			"all_lat": Const.EQUATOR_ALL_LAT,
-			"ts_kt": Const.EQUATOR_TS_KT,
-			"main_kt_day": Const.EQUATOR_MAIN_KT_PER_DAY,
-			"low_kt_day": Const.EQUATOR_LOW_KT_PER_DAY,
 		},
 		"path": {
 			"drag_tau_h": Const.DRAG_TAU_H,
