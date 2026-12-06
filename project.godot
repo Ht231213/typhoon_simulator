@@ -32,6 +32,13 @@ window/size/viewport_width=1280
 window/size/viewport_height=782
 window/stretch/mode="canvas_items"
 
+[editor]
+
+movie_writer/video_quality=1.0
+movie_writer/ogv/encoding_speed=1
+movie_writer/movie_file="G:/typhoon/video.ogv"
+movie_writer/disable_vsync=true
+
 [gui]
 
 theme/default_theme_scale=1.31
