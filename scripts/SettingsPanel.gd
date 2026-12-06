@@ -119,7 +119,66 @@ func _on_confirm() -> void:
 	Game.auto_mode = auto_check.button_pressed
 	Game.season_mode = season_check.button_pressed
 	visible = false
-	get_tree().change_scene_to_file(GAME_SCENE)
+	_start_game_with_loading()
+
+
+## 加载遮罩 + 分帧预加载，避免点确认后窗口卡住
+func _start_game_with_loading() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 200
+	var shade := ColorRect.new()
+	shade.color = Color(0.0, 0.0, 0.0, 0.72)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(shade)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(center)
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(460, 150)
+	center.add_child(card)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 14)
+	card.add_child(v)
+	var title := Label.new()
+	title.text = "正在加载资源包…"
+	title.add_theme_font_size_override("font_size", 22)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(title)
+	var bar := ProgressBar.new()
+	bar.custom_minimum_size = Vector2(400, 24)
+	bar.max_value = 100.0
+	bar.show_percentage = false
+	bar.value = 0.0
+	v.add_child(bar)
+	var pct := Label.new()
+	pct.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pct.text = "0%"
+	v.add_child(pct)
+	get_tree().current_scene.add_child(layer)
+	await get_tree().process_frame
+
+	var steps: Array[Callable] = [
+		func(): ResourcePacks.load_meta(GameSettings.icon_pack),
+		func(): ResourcePacks.load_fonts(GameSettings.icon_pack),
+		func(): ResourcePacks.load_effects(GameSettings.icon_pack),
+		func(): ResourcePacks.load_options(GameSettings.icon_pack),
+		func(): MusicManager.play_sim(),
+		func(): load("res://GameRoot.tscn"),
+	]
+	var scene: PackedScene = null
+	for i in steps.size():
+		await get_tree().process_frame
+		var val: Variant = steps[i].call()
+		if val is PackedScene:
+			scene = val
+		bar.value = float(i + 1) / float(steps.size()) * 100.0
+		pct.text = "%d%%" % int(bar.value)
+		await get_tree().process_frame
+	await get_tree().process_frame
+	if scene != null:
+		get_tree().change_scene_to_packed(scene)
+	else:
+		get_tree().change_scene_to_file(GAME_SCENE)
 
 
 func _on_cancel() -> void:
