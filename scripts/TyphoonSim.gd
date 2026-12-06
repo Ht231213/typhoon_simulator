@@ -193,7 +193,7 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	#   一旦形成就不会改变（除非消散）——**跨赤道不会让已存在的台风反向**。
 	#   所以 `northern` 保持「投放时按起始纬度定一次、整场不变」（见 _start_storm），
 	#   这里**不要再按当前纬度更新**：图标 / F7 圈色都跟诞生半球走。
-	#   （赤道惩罚仍按**当前纬度**算，见 equator_penalty_per_day。）
+	#   （地转偏向力项按 1.2.0 原样：读 northern + 当前纬度，见 _wind_delta_rate ③/⑦。）
 	# ③.0 自动模式「移出地图」判定的兜底：只看台风**本体**是否真的出图。
 	#    ⚠ 2026-11-22 修 BUG：以前 _extend_auto_track 把「前瞻路径点越界」直接当成台风出图，
 	#      导致台风在 50~55°N（离北界 70°N 还差 15~20°）就被当 tick 杀掉，
@@ -757,25 +757,6 @@ func _step_drift(storm: Storm, dt_h: float) -> void:
 ## 所以台风可以一路涨到几百节——参考工程自己的存档里 `巅峰风速 = 503.54`。
 ##
 ## ⚠ 山区（参考里额外 −1）暂缺：没有山区掩膜，你决定先不做。
-## 赤道惩罚：返回 kt/天（负数 = 削弱）。
-## ⚠ 2026-12-06 研究员修正（坑 2）：以前用**带符号纬度** → `lat ≤ 1°N` 那一档把整个南半球
-##   都算进去了（南半球 10°S 也一样 −20 kt/天），等于事实上禁止南半球台风、跨赤道双台几乎
-##   不可能出现。现在改按 **abs(纬度)** 的赤道带（±2.5°），南半球 5°S 之后不再受罚。
-## ⚠ 单位是 kt/天（不是每 tick）；调用方要除以 Const.TICKS_PER_DAY 再叠加，
-##   且**必须放在 MPI 除法之后**（见 _wind_delta_rate ⑨.2，否则会被 1/(1+Kt/MPI) 稀释）。
-func equator_penalty_per_day(storm: Storm) -> float:
-	var lat := absf(storm.latitude)
-	if lat > GameConfig.f("equator", "main_lat", Const.EQUATOR_MAIN_LAT):
-		return 0.0
-	if lat > GameConfig.f("equator", "all_lat", Const.EQUATOR_ALL_LAT):
-		if storm.wind_kt >= GameConfig.f("equator", "ts_kt", Const.EQUATOR_TS_KT):
-			return -GameConfig.f("equator", "main_kt_day", Const.EQUATOR_MAIN_KT_PER_DAY)
-		return 0.0
-	if storm.wind_kt >= GameConfig.f("equator", "ts_kt", Const.EQUATOR_TS_KT):
-		return -GameConfig.f("equator", "main_kt_day", Const.EQUATOR_MAIN_KT_PER_DAY)
-	return -GameConfig.f("equator", "low_kt_day", Const.EQUATOR_LOW_KT_PER_DAY)
-
-
 func _wind_delta_rate(storm: Storm) -> float:
 	# ① 海温效应。
 	#    ⚠ 参考原文在这里是三段分支（ΔT>3.5 → ×0.8 / 1<ΔT<3.5 → ×0.3 / 其余 → ×0.8），
@@ -799,10 +780,19 @@ func _wind_delta_rate(storm: Storm) -> float:
 	if storm.shear > 10.0:
 		shear_effect = (storm.shear - 10.0) * -0.002
 
-	# ③ 赤道惩罚（2026-11-29 规则；2026-12-06 研究员改成 **|纬度| 赤道带**，
-	#    不再把整个南半球都算进去；且结算移到 MPI 除法之后，见 ⑨.2 / ⑨.3）。
-	#    详见 Const.EQUATOR_*；单位是 kt/天，后面按 TICKS_PER_DAY 换算成每 tick 增量。
-	var equator_per_day := equator_penalty_per_day(storm)
+	# ③ 地转偏向力。⚠ 2026-12-06 用户要求：**原样还原 1.2.0**（1.2.0 commit dd215c9）。
+	#    参考按**半球**分开判断（`northern` 投放时按起始纬度定一次、整场不变）：
+	#      北半球：`当前纬度 < 2`   → 效应 = −1
+	#      南半球：`−2 < 当前纬度`  → 效应 = −1
+	#    ⚠ 两支条件不对称：南半球那支对**任何北纬**都成立，所以起点在南半球的台风
+	#      北上过赤道后会一直吃 ΔKt −= Kt/20（1.2.0 原样行为，见 Constants「半球」注释）。
+	var coriolis_effect := 0.0
+	if storm.northern:
+		if storm.latitude < 2.0:
+			coriolis_effect = -1.0
+	else:
+		if -2.0 < storm.latitude:
+			coriolis_effect = -1.0
 
 	# ④ 主体增量。参考判的是 `类型 = -4`（温带气旋）；
 	#    本工程用 phase 表达（你决定保留双条件+渐变那套）。
@@ -854,10 +844,8 @@ func _wind_delta_rate(storm: Storm) -> float:
 	if storm.phase == Storm.Phase.SUBTROPICAL:
 		delta -= 1.5 / float(Const.TICKS_PER_DAY)
 
-	# ⑦ 赤道惩罚（kt/天 → 每 tick）
-	# ⚠ 2026-12-06 研究员：**不能加在这里**——它会被下面 ⑨ 的 MPI 除法 1/(1+Kt/MPI)
-	#   稀释掉（30℃/100kt 时 −20 kt/天只生效约 −12.6，净增长仍 +18.4）。
-	#   已移到 ⑨.2（MPI 之后、ERC/浅海上限之前）。
+	# ⑦ 科氏项（**1.2.0 原样**：按 tick 直接叠加 `效应 × Kt/20`，不是 kt/天速率）
+	delta += coriolis_effect * (storm.wind_kt / 20.0)
 
 	# ⑦.1 多台风强度相互影响（kt/天 → 每 tick；研究员 §3.1 公式）
 	delta += storm.intensity_interact_per_day / Const.TICKS_PER_DAY
@@ -889,22 +877,6 @@ func _wind_delta_rate(storm: Storm) -> float:
 	#      ⚠ **只压正增长**。衰减（负 ΔKt）不能除，否则减弱反而变慢。
 	if delta > 0.0:
 		delta /= Const.super_typhoon_damping(storm.wind_kt)
-
-	# ⑨.2 赤道惩罚（2026-12-06 研究员：放在 MPI 除法**之后**才不被稀释）。
-	#   以前放在 ⑦（MPI 之前）：30℃/100kt 时 −20 kt/天只实际生效 ≈ −12.6，
-	#   被暖池正项 +31 完全抵消 → 赤道「感觉不到弱」。
-	delta += equator_per_day / Const.TICKS_PER_DAY
-
-	# ⑨.3 研究员方案 A（最有效）：近赤道带（|lat| ≤ 1.5°）把**正增长**压到 ≤ +0.2 kt/天。
-	#   物理依据：这个带里 Coriolis 太弱、暖心结构撑不起来，环境再好也不该继续增强；
-	#   配合 ⑨.2 的惩罚 → 30℃/100kt 实测净增长从 +25.6 压到 **+0.2 kt/天（≈只减不增）**，
-	#   27℃/100kt 直接 −14.7 kt/天。台风过赤道会被实打实地削弱。
-	#   （只压正增长，负增长/衰减照旧，避免「靠近赤道反而不减弱」。）
-	if absf(storm.latitude) <= GameConfig.f("equator", "near_zone_lat", Const.EQUATOR_NEAR_ZONE_LAT) \
-			and delta > 0.0:
-		var near_cap := GameConfig.f("equator", "near_positive_cap_kt_day",
-			Const.EQUATOR_NEAR_POSITIVE_CAP_KT_DAY) / Const.TICKS_PER_DAY
-		delta = minf(delta, near_cap)
 
 	# ⑩ 眼壁置换调制。放在最后，作用在完整的 ΔKt 上。
 	delta = _apply_erc_modifier(storm, delta)
@@ -1348,7 +1320,7 @@ func _start_storm(waypoints: PackedVector2Array) -> void:
 	storm.latitude = storm.current_lonlat().y
 	# 半球：**投放时按起始纬度定一次，之后整场不变**（用户 2026-12-06 确认：
 	# 台风的旋转方向诞生时就由地转偏向力决定了，跨赤道不会反向，除非消散）。
-	# 图标 north/south、F7 圈色都跟这个诞生半球走；赤道惩罚另按当前纬度算。
+	# 图标 north/south、F7 圈色都跟这个诞生半球走；地转偏向力另按 1.2.0 规则读它 + 当前纬度。
 	storm.start_latitude = storm.latitude
 	storm.northern = storm.latitude > 0.0
 	# ⑤A-1 多台风：加入活跃列表 + 建立本场独立的显示视图（图标/风圈/当前轨迹）
