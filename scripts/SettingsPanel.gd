@@ -127,7 +127,11 @@ func _start_game_with_loading() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 200
 	var shade := ColorRect.new()
-	shade.color = Color(0.0, 0.0, 0.0, 1.0)
+	shade.color = Color(0.0, 0.0, 0.0, 0.65)
+	# 隐藏标题画面 UI，保留背景 Sprite2D
+	for ch in get_tree().current_scene.get_children():
+		if ch is Control:
+			ch.visible = false
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(shade)
 	var center := CenterContainer.new()
