@@ -129,6 +129,8 @@ var pause_timeline := false
 var show_tracks := true
 ## 数据包 options.json 的用户勾选：{pack: {option_title: bool}}（默认全 true）
 var pack_option_states: Dictionary = {}
+## 每个资源包选择的主字体文件名：{pack: filename}
+var pack_fonts: Dictionary = {}
 ## 显示台风名称/登陆强度文字（2026-11-29）。只影响画面，默认开。
 var show_storm_names := true
 ## 显示登陆信息文字（2026-11-29）；只影响画面，默认开。
@@ -433,6 +435,21 @@ func landfall_sound_id(index: int) -> String:
 
 # ============================ 存档 ============================
 
+func pack_font(pack: String) -> String:
+	return str(pack_fonts.get(pack, ""))
+
+
+func set_pack_font(pack: String, file_name: String) -> void:
+	pack_fonts[pack] = file_name
+	_save()
+
+
+func clear_pack_font(pack: String) -> void:
+	if pack_fonts.has(pack):
+		pack_fonts.erase(pack)
+		_save()
+
+
 func _save() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("audio", "music_volume", music_volume)
@@ -447,6 +464,7 @@ func _save() -> void:
 	cfg.set_value("sim", "pause_timeline", pause_timeline)
 	cfg.set_value("sim", "show_tracks", show_tracks)
 	cfg.set_value("sim", "pack_options", JSON.stringify(pack_option_states))
+	cfg.set_value("sim", "pack_fonts", JSON.stringify(pack_fonts))
 	cfg.set_value("sim", "show_storm_names", show_storm_names)
 	cfg.set_value("sim", "show_landfall_info", show_landfall_info)
 	# 模拟设置
@@ -506,6 +524,8 @@ func _load() -> void:
 	show_tracks = bool(cfg.get_value("sim", "show_tracks", show_tracks))
 	var po: Variant = JSON.parse_string(str(cfg.get_value("sim", "pack_options", "{}")))
 	pack_option_states = po if typeof(po) == TYPE_DICTIONARY else {}
+	var pf: Variant = JSON.parse_string(str(cfg.get_value("sim", "pack_fonts", "{}")))
+	pack_fonts = pf if typeof(pf) == TYPE_DICTIONARY else {}
 	show_storm_names = bool(cfg.get_value("sim", "show_storm_names", show_storm_names))
 	show_landfall_info = bool(cfg.get_value("sim", "show_landfall_info", show_landfall_info))
 	# 模拟设置（夹到界面允许的范围，防止手改配置文件搞出离谱值）

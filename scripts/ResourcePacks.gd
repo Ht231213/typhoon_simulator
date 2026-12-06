@@ -321,7 +321,7 @@ static func font_files(pack: String) -> Array[String]:
 		return out
 	for f in d.get_files():
 		var lf := f.to_lower()
-		if lf.ends_with(".ttf") or lf.ends_with(".otf") or lf.ends_with(".woff"):
+		if lf.ends_with(".ttf") or lf.ends_with(".otf") or lf.ends_with(".woff") or lf.ends_with(".woff2") or lf.ends_with(".ttc"):
 			out.append(dir.path_join(f))
 	out.sort_custom(func(a: String, b: String) -> bool:
 		return a.get_file().to_lower() < b.get_file().to_lower())
@@ -581,7 +581,7 @@ static func effects_enabled(pack: String) -> bool:
 static var _base_theme_font: Font = null
 static var _pack_font: Font = null
 static var _font_hook_installed := false
-static func apply_pack_font(pack: String) -> void:
+static func apply_pack_font(pack: String, preferred := "") -> void:
 	var fonts := load_fonts(pack)
 	if fonts.is_empty():
 		if _base_theme_font != null:
