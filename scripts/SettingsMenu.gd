@@ -1049,6 +1049,7 @@ func _select_data_pack(pack: String, activate := true) -> void:
 			_data_preview.add_child(detail)
 	for c in _data_options.get_children():
 		c.queue_free()
+	_build_font_selector(pack)
 	var opts := ResourcePacksClass.load_options(pack)
 	for opt in opts:
 		var cb := CheckBox.new()
@@ -1063,7 +1064,6 @@ func _select_data_pack(pack: String, activate := true) -> void:
 		empty_hint.add_theme_font_size_override("font_size", 15)
 		empty_hint.add_theme_color_override("font_color", Color(0.55, 0.58, 0.64, 0.9))
 		_data_options.add_child(empty_hint)
-	_build_font_selector(pack)
 	_data_version_label.text = str(status.get("text", ""))
 	_data_apply_button.disabled = not bool(status.get("ok", true))
 	_refresh_applied_card()
@@ -1096,6 +1096,7 @@ func _build_font_selector(pack: String) -> void:
 		_data_status.text = "字体：%s" % name)
 	row.add_child(opt)
 	_data_options.add_child(row)
+	_data_options.move_child(row, 0)
 
 
 func _pending_options_for(pack: String) -> Dictionary:
