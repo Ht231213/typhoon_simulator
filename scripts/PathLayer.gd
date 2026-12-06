@@ -792,6 +792,19 @@ var _tier_hue_shown := 0.0
 ## 色相旋转（度）当前/目标/过渡时长
 var _hue_shown := 0.0
 var _hue_target := 0.0
+## 饱和度/亮度倍率（2026-12-06 超顶超 170+/190+ 蓝白特效）：1.0 = 不变。
+## 和色相一样由 effect 的 `saturation` / `brightness`（新式 HSV 字段）驱动，
+## 用 _tint_gradient 做渐变（gradient=1.0 → 跨档时约 1 秒平滑过渡）。
+var _sat_shown := 1.0
+var _sat_target := 1.0
+var _bright_shown := 1.0
+var _bright_target := 1.0
+## 低饱和（白/灰）区域染色（2026-12-06 190+ 超顶超「中间数字变深蓝」）：
+## 颜色 + 强度（0=不生效）。shader 里只在 effect HSV 之后作用，不影响高饱和环流。
+var _desat_shown := Color.WHITE
+var _desat_target := Color.WHITE
+var _desat_amt_shown := 0.0
+var _desat_amt_target := 0.0
 ## 上次做过调色目标计算的强度（同档每 tick 调用时避免重复查 effect；见 _update_icon 快速路径）
 var _tint_kt_cache := -999.0
 
@@ -800,23 +813,45 @@ func _target_tint() -> Dictionary:
 	var id := current_icon_id()
 	var e := IconPacksLoader.effect_for(icon_pack, id, live_intensity)
 	if e.is_empty():
-		return {"color": Color.WHITE, "hue": 0.0, "gradient": 0.0}
+		return {"color": Color.WHITE, "hue": 0.0, "gradient": 0.0,
+			"saturation": 1.0, "brightness": 1.0}
 	var tint := Color.WHITE
 	var color_str := str(e.get("color", "")).strip_edges()
-	var brightness := float(e.get("brightness", 0.0))
 	if color_str != "":
 		tint = Color.from_string(color_str, Color.WHITE)
-	if brightness <= -100.0:
-		tint = Color.BLACK
-	elif brightness >= 100.0:
-		tint = Color.WHITE
-	elif brightness != 0.0:
-		var k := clampf(1.0 + brightness / 100.0, 0.0, 2.0)
-		tint = Color(tint.r * k, tint.g * k, tint.b * k, tint.a)
+	# 饱和度/亮度倍率（HSV 空间，shader 里在 hue_shift 之后乘）
+	var sat := 1.0
+	var val := 1.0
+	# 低饱和区域染色（190+ 深蓝数字）
+	var desat := Color.WHITE
+	var desat_amt := 0.0
+	if e.has("saturation"):
+		# 新式条目（2026-12-06 超顶超）：`saturation` 是饱和倍率，`brightness` **当亮度倍率**，
+		# 不再走下面旧的「±100 = 黑/白、其余 = tint 亮度百分比」语义。
+		sat = maxf(0.0, float(e.get("saturation", 1.0)))
+		val = maxf(0.0, float(e.get("brightness", 1.0)))
+		var ds := str(e.get("desat_tint", "")).strip_edges()
+		if ds != "":
+			desat = Color.from_string(ds, Color.WHITE)
+			desat_amt = clampf(float(e.get("desat_tint_amount", 0.0)), 0.0, 1.0)
+	else:
+		# 旧式 brightness（兼容历史效果）：[-100,100] 的 tint 亮度覆盖
+		var brightness := float(e.get("brightness", 0.0))
+		if brightness <= -100.0:
+			tint = Color.BLACK
+		elif brightness >= 100.0:
+			tint = Color.WHITE
+		elif brightness != 0.0:
+			var k := clampf(1.0 + brightness / 100.0, 0.0, 2.0)
+			tint = Color(tint.r * k, tint.g * k, tint.b * k, tint.a)
 	return {
 		"color": tint,
 		"hue": float(e.get("hue_shift", 0.0)),
 		"gradient": maxf(0.0, float(e.get("gradient", 0.0))),
+		"saturation": sat,
+		"brightness": val,
+		"desat_tint": desat,
+		"desat_tint_amount": desat_amt,
 	}
 
 
@@ -825,10 +860,18 @@ func _reset_tint_target() -> void:
 	var t := _target_tint()
 	_tint_target = t["color"]
 	_hue_target = float(t.get("hue", 0.0))
+	_sat_target = float(t.get("saturation", 1.0))
+	_bright_target = float(t.get("brightness", 1.0))
+	_desat_target = t.get("desat_tint", Color.WHITE)
+	_desat_amt_target = float(t.get("desat_tint_amount", 0.0))
 	_tint_gradient = float(t["gradient"])
 	if _tint_gradient <= 0.0:
 		_tint_shown = _tint_target
 		_hue_shown = _hue_target
+		_sat_shown = _sat_target
+		_bright_shown = _bright_target
+		_desat_shown = _desat_target
+		_desat_amt_shown = _desat_amt_target
 
 
 func _apply_video_tint() -> void:
@@ -836,6 +879,10 @@ func _apply_video_tint() -> void:
 		if p != null and p.material is ShaderMaterial:
 			(p.material as ShaderMaterial).set_shader_parameter("tint", _tint_shown)
 			(p.material as ShaderMaterial).set_shader_parameter("hue_shift_deg", _hue_shown)
+			(p.material as ShaderMaterial).set_shader_parameter("saturation", _sat_shown)
+			(p.material as ShaderMaterial).set_shader_parameter("brightness", _bright_shown)
+			(p.material as ShaderMaterial).set_shader_parameter("desat_tint", _desat_shown)
+			(p.material as ShaderMaterial).set_shader_parameter("desat_tint_amount", _desat_amt_shown)
 			(p.material as ShaderMaterial).set_shader_parameter("tier_hue_deg", _tier_hue_shown)
 
 
@@ -972,18 +1019,38 @@ func _process(delta: float) -> void:
 	# effect 的 gradient：每帧向目标色线性逼近（用户 2026-11-06）
 	var tint_diff := not _tint_shown.is_equal_approx(_tint_target)
 	var hue_diff := absf(_hue_shown - _hue_target) > 0.01
-	if tint_diff or hue_diff:
+	var sat_diff := absf(_sat_shown - _sat_target) > 0.001
+	var bright_diff := absf(_bright_shown - _bright_target) > 0.001
+	var desat_diff := not _desat_shown.is_equal_approx(_desat_target) \
+		or absf(_desat_amt_shown - _desat_amt_target) > 0.001
+	if tint_diff or hue_diff or sat_diff or bright_diff or desat_diff:
 		if _tint_gradient > 0.0:
 			var k := minf(1.0, delta / _tint_gradient)
 			_tint_shown = _tint_shown.lerp(_tint_target, k)
 			_hue_shown = lerpf(_hue_shown, _hue_target, k)
+			_sat_shown = lerpf(_sat_shown, _sat_target, k)
+			_bright_shown = lerpf(_bright_shown, _bright_target, k)
+			_desat_shown = _desat_shown.lerp(_desat_target, k)
+			_desat_amt_shown = lerpf(_desat_amt_shown, _desat_amt_target, k)
 			if _tint_shown.is_equal_approx(_tint_target):
 				_tint_shown = _tint_target
 			if absf(_hue_shown - _hue_target) <= 0.01:
 				_hue_shown = _hue_target
+			if absf(_sat_shown - _sat_target) <= 0.001:
+				_sat_shown = _sat_target
+			if absf(_bright_shown - _bright_target) <= 0.001:
+				_bright_shown = _bright_target
+			if _desat_shown.is_equal_approx(_desat_target):
+				_desat_shown = _desat_target
+			if absf(_desat_amt_shown - _desat_amt_target) <= 0.001:
+				_desat_amt_shown = _desat_amt_target
 		else:
 			_tint_shown = _tint_target
 			_hue_shown = _hue_target
+			_sat_shown = _sat_target
+			_bright_shown = _bright_target
+			_desat_shown = _desat_target
+			_desat_amt_shown = _desat_amt_target
 		_apply_video_tint()
 	if _icon_fading:
 		_icon_fade = maxf(0.0, _icon_fade - delta / ICON_FADE_SECONDS)

@@ -15,6 +15,14 @@ render_mode blend_premul_alpha;
 uniform vec4 tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 // 色相旋转（度）：保持饱和度和亮度，白色像素（低饱和）不受影响
 uniform float hue_shift_deg : hint_range(-180.0, 180.0) = 0.0;
+// 饱和度倍率（2026-12-06 超顶超 170+/190+ 蓝白特效）：1.0 = 不变，>1 = 更艳
+uniform float saturation : hint_range(0.0, 3.0) = 1.0;
+// 亮度（HSV 的 V）倍率：1.0 = 不变，>1 = 更亮（白核会更烧）
+uniform float brightness : hint_range(0.0, 3.0) = 1.0;
+// 低饱和（白/灰）区域染色（2026-12-06 190+ 超顶超）：把纯白数字/高光压成指定颜色。
+//   amount=0 → 不生效；1 → 白色完全变成 desat_tint 颜色（保留亮度）。
+uniform vec4 desat_tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
+uniform float desat_tint_amount : hint_range(0.0, 1.0) = 0.0;
 // 档内颜色渐变（用户 2026-11-07）：朝下一档官方色的色相偏移（度），叠加在 hue_shift 之后
 uniform float tier_hue_deg : hint_range(-180.0, 180.0) = 0.0;
 // 额外整体透明度（叠加在 modulate 的 alpha 上，用于淡入淡出/叠化）
@@ -43,12 +51,22 @@ void fragment() {
 	vec3 rgb = c.rgb / max(a, 0.004);
 	// 先按反预乘后的亮色乘调色，再重新预乘
 	rgb *= tint.rgb;
-	if (abs(hue_shift_deg) > 0.001) {
+	// 反预乘 → tint → effect（色相/饱和度/亮度）→ 档内颜色渐变（最后）
+	if (abs(hue_shift_deg) > 0.001 || abs(saturation - 1.0) > 0.001 || abs(brightness - 1.0) > 0.001) {
 		vec3 hsv = rgb2hsv(rgb);
 		hsv.x = fract(hsv.x + hue_shift_deg / 360.0);
+		hsv.y = clamp(hsv.y * saturation, 0.0, 1.0);   // 饱和度倍率
+		hsv.z = clamp(hsv.z * brightness, 0.0, 1.0);   // 亮度倍率
 		rgb = hsv2rgb(hsv);
 	}
-	// 顺序：反预乘 → tint → effect hue_shift → 档内颜色渐变（最后）
+	// 低饱和（白/灰）区域染色：环流已经是高饱和青色 → 几乎不受影响；
+	// 中间纯白数字（S≈0）→ 压成 desat_tint 的深蓝（保留原亮度）。
+	if (desat_tint_amount > 0.001) {
+		vec3 hsvd = rgb2hsv(rgb);
+		float w = clamp((1.0 - hsvd.y) * desat_tint_amount, 0.0, 1.0);
+		rgb = mix(rgb, desat_tint.rgb * hsvd.z, w);
+	}
+	// 档内颜色渐变（最后）
 	if (abs(tier_hue_deg) > 0.001) {
 		vec3 hsv2 = rgb2hsv(rgb);
 		hsv2.x = fract(hsv2.x + tier_hue_deg / 360.0);
