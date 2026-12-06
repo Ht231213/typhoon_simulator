@@ -189,11 +189,11 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	var cell := Const.cell_index_from_world(pos)
 	storm.sst_here = minf(Const.SST_READ_CAP, field.sst_at(cell) + SimClock.seasonal_sst_amplitude())
 	storm.latitude = storm.actual_lonlat().y
-	# ⚠ 2026-12-06 修（研究员指出坑 1）：`northern` 以前**投放时固定**（参考"开始模拟时定一次"），
-	#   跨赤道之后半球判断一直是错的 → F7 藤原圈颜色错、跨半球判定错、图标 north/south 不切换。
-	#   现在每 tick 按**当前纬度符号**更新：跨过赤道就翻转（图标随之换 south/north，这是用户要的）。
-	#   投放时的 `start_latitude` 只保留作参考/调试。路径推进在 ①.1，这里纬度已是本 tick 实际位置。
-	storm.northern = storm.latitude > 0.0
+	# ⚠ 2026-12-06 用户确认（物理）：台风的旋转方向由**诞生时**的地转偏向力决定，
+	#   一旦形成就不会改变（除非消散）——**跨赤道不会让已存在的台风反向**。
+	#   所以 `northern` 保持「投放时按起始纬度定一次、整场不变」（见 _start_storm），
+	#   这里**不要再按当前纬度更新**：图标 / F7 圈色都跟诞生半球走。
+	#   （赤道惩罚仍按**当前纬度**算，见 equator_penalty_per_day。）
 	# ③.0 自动模式「移出地图」判定的兜底：只看台风**本体**是否真的出图。
 	#    ⚠ 2026-11-22 修 BUG：以前 _extend_auto_track 把「前瞻路径点越界」直接当成台风出图，
 	#      导致台风在 50~55°N（离北界 70°N 还差 15~20°）就被当 tick 杀掉，
@@ -1346,8 +1346,9 @@ func _start_storm(waypoints: PackedVector2Array) -> void:
 	storm.start_sim_day = SimClock.sim_days()
 	storm.sst_here = field.sst_at(Const.cell_index_from_world(waypoints[0])) + SimClock.seasonal_sst_amplitude()
 	storm.latitude = storm.current_lonlat().y
-	# 半球：投放时先按初始纬度定一次；之后每个物理 tick 由 _step_storm 按当前纬度更新
-	#（2026-12-06 修坑 1：跨赤道后会翻转，不再整场固定）
+	# 半球：**投放时按起始纬度定一次，之后整场不变**（用户 2026-12-06 确认：
+	# 台风的旋转方向诞生时就由地转偏向力决定了，跨赤道不会反向，除非消散）。
+	# 图标 north/south、F7 圈色都跟这个诞生半球走；赤道惩罚另按当前纬度算。
 	storm.start_latitude = storm.latitude
 	storm.northern = storm.latitude > 0.0
 	# ⑤A-1 多台风：加入活跃列表 + 建立本场独立的显示视图（图标/风圈/当前轨迹）

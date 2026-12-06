@@ -361,14 +361,9 @@ func _nudge(key: String, delta: float) -> void:
 				field.pressure[idx] = clampf(field.pressure[idx] + delta, 800.0, 1050.0)
 		"hemi":
 			if s != null:
-				# 2026-12-06：`northern` 已改为每物理 tick 按当前纬度更新（修跨赤道坑），
-				# 直接翻字段下一 tick 就会被覆盖。作弊键改为「瞬移到赤道另一侧」：
-				# 沿经线把实际位置镜像到赤道另一边（改 drift_offset，等下个 tick 纬度重算）。
-				var eq_y: float = Const.EQUATOR_WORLD_Y
-				var d := eq_y - s.actual_world_position().y
-				s.drift_offset.y += 2.0 * d
-				s.latitude = s.actual_lonlat().y
-				s.northern = s.latitude > 0.0
+				# 作弊键：直接翻转「诞生半球」。正常游戏里 northern 投放时固定、不再变，
+				# 所以这里改完不会被覆盖（跨赤道也不会改它，物理上旋转方向不随位置变）。
+				s.northern = not s.northern
 		"kt":
 			if s != null:
 				s.wind_kt = maxf(0.0, s.wind_kt + delta)
