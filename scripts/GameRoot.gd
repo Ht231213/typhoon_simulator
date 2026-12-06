@@ -121,6 +121,7 @@ func _ready() -> void:
 	# 投放环节强制 1x（规则④）：进入锁 1x、退出恢复原倍数
 	path_editor.placement_changed.connect(_on_placement_changed)
 	sim.storm_started.connect(_on_storm_started)
+	sim.storm_finished.connect(_on_storm_finished)
 	sim.super_landfall.connect(_on_super_landfall)
 	# 点击地图但当前不能投放（冷却 / 暂停 / 上限）→ 把原因显示到侧栏，不再静默吞掉
 	path_editor.placement_blocked.connect(
