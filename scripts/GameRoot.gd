@@ -519,7 +519,7 @@ func _handle_pan_input(event: InputEvent) -> bool:
 
 ## 每帧：刷新按钮/勾选框；缩放按指数插值逼近目标；跟随/手动位置都走同一个 goal
 func _process(delta: float) -> void:
-	if get_tree().paused:
+	if get_tree().paused or sim.paused:
 		return
 	_refresh_zoom_buttons()
 	_refresh_follow_checkbox()
