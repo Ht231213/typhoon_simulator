@@ -168,3 +168,13 @@ func is_idle_speed() -> bool:
 func seasonal_sst_amplitude() -> float:
 	return sin(deg_to_rad((month - 5) * 30.0)) * GameSettings.seasonal_amplitude \
 		+ (GameSettings.mean_sst - 30.0)
+
+
+## 季节强度适配度 F_season(月)，0~1，**峰值 10 月**（研究员 P3 方案，2026-12-06）。
+## 现实依据：1949-2024 巅峰达台风+ 占比 10 月最高（74%），9 月次之，11 月回落；
+##   夏 32.4 m/s → 秋 36.6 m/s。11 月的印象来自破纪录个体。
+## 用途：`TyphoonSim._wind_delta_rate` 的正增长乘子 `0.3 + 0.7·F`；
+##   旧的 Scratch 季节项（e^(−1.2·ln(月−8.4))/12 − rand）已删除（相位错，把峰值钉在 9 月）。
+func seasonal_favorability() -> float:
+	var m := clampi(month, 1, 12)
+	return Const.SEASON_FAVORABILITY[m - 1]

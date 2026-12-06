@@ -804,18 +804,14 @@ func _wind_delta_rate(storm: Storm) -> float:
 		delta = (shear_effect + (sst_effect * 2.0 + 0.5) + noise) * 0.05
 	delta += _rng.randf_range(-0.01, 0.03)
 
-	# ⑤ 季节项 `e^(-1.2·ln(月份-8.4))/12 - random(0.085, 0.09)`。
-	#    ⚠ 减数是 **random(0.085, 0.09)**，不是固定值。
-	#    ⚠ 月份-8.4 ≤ 0 时 ln 无定义；Scratch 的 ln 对非正数返回 0，
-	#      于是 e^0 = 1、这一项取 1/12 ≈ 0.083。必须照这个语义，
-	#      不能把参数夹到小的正数（那样 e 会爆成几百）。
-	var season := 0.0
-	var month_arg := float(SimClock.month) - 8.4
-	if month_arg > 0.0:
-		season = pow(2.718281828, -1.2 * log(month_arg)) / 12.0
-	else:
-		season = 1.0 / 12.0
-	delta += season - _rng.randf_range(0.085, 0.09)
+	# ⑤ 季节强度适配度乘子（研究员 P3 方案，2026-12-06）。
+	#    ❌ **删除旧 Scratch 季节项** `e^(-1.2·ln(月−8.4))/12 − random(0.085,0.09)`：
+	#       相位错（9 月 +8 kt/天、10 月 −4.8、11 月 −7.3、12 月 −8.4）→ 峰值被钉在 9 月、
+	#       秋冬被压死（9 月是 11 月的 2.6 倍，现实只差 +13%）。
+	#    ✅ 新：F_season(月) 峰值 **10 月**（现实 1949-2024 统计峰值），
+	#       乘子 = 0.3 + 0.7·F，**只乘正增长**（负增长/衰减照旧）。
+	if delta > 0.0:
+		delta *= 0.3 + 0.7 * SimClock.seasonal_favorability()
 
 	# 用户 2026-11-07：残余环流（<15 kt）**没有暖心结构，不该继续增强**。
 	# 这里只缩放**正向环境增量**（负值不动，冷洋面照样快速压弱），

@@ -470,6 +470,8 @@ func _save() -> void:
 	# 模拟设置
 	cfg.set_value("sim", "mean_sst", mean_sst)
 	cfg.set_value("sim", "seasonal_amplitude", seasonal_amplitude)
+	# 迁移标记（2026-12-06 P3）：写过一次之后不再把旧默认 1.5 强改成新默认 0.8
+	cfg.set_value("sim", "seasonal_amp_migrated_v13", true)
 	cfg.set_value("sim", "record_disturbances", record_disturbances)
 	cfg.set_value("sim", "best_track_enabled", best_track_enabled)
 	cfg.set_value("sim", "best_track_dir", best_track_dir)
@@ -532,6 +534,12 @@ func _load() -> void:
 	mean_sst = clampf(float(cfg.get_value("sim", "mean_sst", mean_sst)), 20.0, 100.0)
 	seasonal_amplitude = clampf(
 		float(cfg.get_value("sim", "seasonal_amplitude", seasonal_amplitude)), 0.0, 4.0)
+	# 2026-12-06 研究员 P3：SST 季节振幅默认 1.5 → 0.8℃（现实暖池 0.5~1.0℃，
+	# 不降振幅的话 SST 仍会主导季节相位）。老 settings.cfg 里存着旧默认 1.5 →
+	# **一次性迁移**到新默认；之后玩家自己在设置里调的值正常沿存（_save 会写迁移标记）。
+	if not bool(cfg.get_value("sim", "seasonal_amp_migrated_v13", false)) \
+			and is_equal_approx(seasonal_amplitude, 1.5):
+		seasonal_amplitude = Const.SEASONAL_AMPLITUDE
 	record_disturbances = bool(cfg.get_value("sim", "record_disturbances", record_disturbances))
 	best_track_enabled = bool(cfg.get_value("sim", "best_track_enabled", best_track_enabled))
 	best_track_dir = str(cfg.get_value("sim", "best_track_dir", best_track_dir))

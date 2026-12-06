@@ -976,7 +976,17 @@ const AUTO_DEPLOY_GAP_MAX := 6.0
 const DEPLOY_COOLDOWN_MIN := 5.0
 const DEPLOY_COOLDOWN_MAX := 15.0
 
-const SEASONAL_AMPLITUDE := 1.5
+## 季节强度适配度 F_season(月)（研究员 P3 方案，2026-12-06）：0~1，峰值 **10 月**。
+## 现实依据：中国天气网 1949-2024 巅峰达台风+ 占比 7/8 月<60%、9/10 月>60%、10 月 74% 最高；
+##   平均强度 夏 32.4 m/s → 秋 36.6 m/s。11 月的「最强印象」来自破纪录个体，不是统计峰值。
+## 用途：TyphoonSim._wind_delta_rate 的**正增长乘子** `0.3 + 0.7·F`（旧 Scratch 季节项已删）。
+const SEASON_FAVORABILITY: Array[float] = [
+	0.20, 0.18, 0.25, 0.40, 0.50, 0.60,
+	0.68, 0.78, 0.80, 1.00, 0.95, 0.45,
+]
+## SST 季节振幅（℃）。P3：1.5 → **0.8**（现实暖池约 0.5~1.0℃；不降振幅 SST 仍会主导相位）。
+## ⚠ 玩家可在「模拟设置」里改，存 settings.cfg；老存档里的旧默认 1.5 由 GameSettings 一次性迁移。
+const SEASONAL_AMPLITUDE := 0.8
 const MEAN_SST := 30.0
 const INITIAL_WIND_KT := 20.0        # 台风基础风速
 const WESTERLY_LATITUDE := 39.89473684210526
