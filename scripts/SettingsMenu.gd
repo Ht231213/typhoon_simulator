@@ -774,7 +774,19 @@ func _build_data_page() -> void:
 	open_btn.text = "打开资源包文件夹"
 	open_btn.custom_minimum_size = Vector2(0, 42)
 	open_btn.pressed.connect(func(): OS.shell_open(ProjectSettings.globalize_path("res://resources")))
-	left.add_child(open_btn)
+	var open_row := HBoxContainer.new()
+	open_row.add_theme_constant_override("separation", 8)
+	open_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	open_btn.size_flags_stretch_ratio = 0.7
+	open_row.add_child(open_btn)
+	var refresh_btn := Button.new()
+	refresh_btn.text = "刷新"
+	refresh_btn.custom_minimum_size = Vector2(0, 42)
+	refresh_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	refresh_btn.size_flags_stretch_ratio = 0.3
+	refresh_btn.pressed.connect(_on_data_refresh)
+	open_row.add_child(refresh_btn)
+	left.add_child(open_row)
 	row.add_child(left)
 
 	# 右栏：可滚动内容 + 固定底部状态/按钮
@@ -1151,6 +1163,53 @@ func _update_apply_button() -> void:
 		_data_apply_button.remove_theme_stylebox_override("hover")
 		_data_apply_button.remove_theme_stylebox_override("pressed")
 		_data_apply_button.remove_theme_font_override("font")
+
+
+func _on_data_refresh() -> void:
+	# 先显示遮罩，再清缓存/重扫
+	var layer := CanvasLayer.new()
+	layer.layer = 300
+	var shade := ColorRect.new()
+	shade.color = Color(0, 0, 0, 0.45)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(shade)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(center)
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(360, 110)
+	center.add_child(card)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	card.add_child(vb)
+	var lt := Label.new()
+	lt.text = "正在加载资源包…"
+	lt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(lt)
+	var bar := ProgressBar.new()
+	bar.max_value = 100.0
+	bar.value = 0.0
+	bar.show_percentage = false
+	vb.add_child(bar)
+	get_tree().current_scene.add_child(layer)
+	await get_tree().process_frame
+	bar.value = 30.0
+	await get_tree().process_frame
+	ResourcePacksClass.clear_cache()
+	var packs := ResourcePacksClass.pack_names()
+	bar.value = 70.0
+	if not packs.has(str(GameSettings.icon_pack)):
+		GameSettings.set_icon_pack("Default")
+	_data_pending_options.clear()
+	_data_pending_fonts.clear()
+	_data_dirty = false
+	_data_selected_pack = str(GameSettings.icon_pack)
+	_data_selection_active = true
+	_update_apply_button()
+	_refresh_data_page()
+	bar.value = 100.0
+	await get_tree().process_frame
+	layer.queue_free()
 
 
 func _on_data_apply() -> void:
