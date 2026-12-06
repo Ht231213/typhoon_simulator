@@ -15,28 +15,8 @@
     "mainicon.icon.north.c5": {
       "bgs": "mainicon.bgs.c5_170",
       "gradient": 1.0,
-      "hue_target": 225.0,
-      "hue_target_pull": 1.0,
-      "saturation": 3.0,
-      "brightness": 1.5,
-      "whiten": 0.0,
-      "desat_tint": "#16307A",
-      "desat_tint_amount": 1.0,
+      "hue_shift": -50.0,
       "speed": 170.0
-    }
-  },
-  {
-    "mainicon.icon.north.c5": {
-      "bgs": "mainicon.bgs.c5_170",
-      "gradient": 1.0,
-      "hue_target": 230.0,
-      "hue_target_pull": 1.0,
-      "saturation": 3.5,
-      "brightness": 2.7,
-      "whiten": 0.0,
-      "desat_tint": "#10245E",
-      "desat_tint_amount": 1.0,
-      "speed": 190.0
     }
   },
   {
@@ -55,28 +35,8 @@
     "mainicon.icon.south.c5": {
       "bgs": "mainicon.bgs.c5_170",
       "gradient": 1.0,
-      "hue_target": 225.0,
-      "hue_target_pull": 1.0,
-      "saturation": 3.0,
-      "brightness": 1.5,
-      "whiten": 0.0,
-      "desat_tint": "#16307A",
-      "desat_tint_amount": 1.0,
+      "hue_shift": -50.0,
       "speed": 170.0
-    }
-  },
-  {
-    "mainicon.icon.south.c5": {
-      "bgs": "mainicon.bgs.c5_170",
-      "gradient": 1.0,
-      "hue_target": 230.0,
-      "hue_target_pull": 1.0,
-      "saturation": 3.5,
-      "brightness": 2.7,
-      "whiten": 0.0,
-      "desat_tint": "#10245E",
-      "desat_tint_amount": 1.0,
-      "speed": 190.0
     }
   },
   {
