@@ -15,10 +15,20 @@ render_mode blend_premul_alpha;
 uniform vec4 tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 // 色相旋转（度）：保持饱和度和亮度，白色像素（低饱和）不受影响
 uniform float hue_shift_deg : hint_range(-180.0, 180.0) = 0.0;
-// 饱和度倍率（2026-12-06 超顶超 170+/190+ 蓝白特效）：1.0 = 不变，>1 = 更艳
-uniform float saturation : hint_range(0.0, 3.0) = 1.0;
+// 目标色相（度，0~360；<0 = 不用目标色相模式）。
+// ⚠ 2026-12-06 修「反色/绿斑」：固定平移 hue_shift 会把素材里原本偏青的像素推到绿色。
+//   目标色相模式改为把每个彩色像素的色相**朝同一个目标拉近**（最短路径），
+//   这样红/橙/品红都收敛到青蓝，而原本已经青的像素不会被推过头 → 不会出现绿斑。
+uniform float hue_target_deg : hint_range(-1.0, 360.0) = -1.0;
+// 目标色相拉近强度（0~1）：1 = 全部收到目标色相（环流几乎纯青）；0 = 不动
+uniform float hue_target_pull : hint_range(0.0, 1.0) = 1.0;
+// 饱和度倍率（2026-12-06 超顶超 170+/190+ 蓝白特效）：1.0 = 不变，>1 = 更艳（可拉满）
+uniform float saturation : hint_range(0.0, 5.0) = 1.0;
 // 亮度（HSV 的 V）倍率：1.0 = 不变，>1 = 更亮（白核会更烧）
-uniform float brightness : hint_range(0.0, 3.0) = 1.0;
+uniform float brightness : hint_range(0.0, 5.0) = 1.0;
+// 亮部混白（0~1）：只在**已经比较亮**的像素上向白色混合 → 「亮青白」的高光；
+// 暗部（光晕外缘/黑底）不受影响，保持「亮部亮、暗部暗」的明度结构。
+uniform float whiten : hint_range(0.0, 1.0) = 0.0;
 // 低饱和（白/灰）区域染色（2026-12-06 190+ 超顶超）：把纯白数字/高光压成指定颜色。
 //   amount=0 → 不生效；1 → 白色完全变成 desat_tint 颜色（保留亮度）。
 uniform vec4 desat_tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
@@ -51,20 +61,36 @@ void fragment() {
 	vec3 rgb = c.rgb / max(a, 0.004);
 	// 先按反预乘后的亮色乘调色，再重新预乘
 	rgb *= tint.rgb;
-	// 反预乘 → tint → effect（色相/饱和度/亮度）→ 档内颜色渐变（最后）
-	if (abs(hue_shift_deg) > 0.001 || abs(saturation - 1.0) > 0.001 || abs(brightness - 1.0) > 0.001) {
+	// 反预乘 → tint → effect（目标色相/饱和度/亮度/混白）→ 档内颜色渐变（最后）
+	if (hue_target_deg >= 0.0 || abs(hue_shift_deg) > 0.001
+			|| abs(saturation - 1.0) > 0.001 || abs(brightness - 1.0) > 0.001) {
 		vec3 hsv = rgb2hsv(rgb);
-		hsv.x = fract(hsv.x + hue_shift_deg / 360.0);
+		if (hue_target_deg >= 0.0) {
+			// 目标色相模式：最短路径把色相拉向同一目标（不会把青→绿，不会「反色」）
+			float target_h = fract(hue_target_deg / 360.0);
+			float d = mod(target_h - hsv.x + 0.5, 1.0) - 0.5;   // (-0.5, 0.5]
+			hsv.x = fract(hsv.x + d * clamp(hue_target_pull, 0.0, 1.0));
+		} else {
+			hsv.x = fract(hsv.x + hue_shift_deg / 360.0);
+		}
 		hsv.y = clamp(hsv.y * saturation, 0.0, 1.0);   // 饱和度倍率
 		hsv.z = clamp(hsv.z * brightness, 0.0, 1.0);   // 亮度倍率
 		rgb = hsv2rgb(hsv);
 	}
-	// 低饱和（白/灰）区域染色：环流已经是高饱和青色 → 几乎不受影响；
-	// 中间纯白数字（S≈0）→ 压成 desat_tint 的深蓝（保留原亮度）。
+	// 低饱和（白/灰）区域染色：环流是高饱和色 → 几乎不受影响；
+	// 中间纯白数字（S≈0）→ 压成 desat_tint 的深蓝。
+	// ⚠ 必须放在 whiten **之前**：先压数字，再把环流亮部提白；反过来会把刚压暗的数字又提亮。
 	if (desat_tint_amount > 0.001) {
 		vec3 hsvd = rgb2hsv(rgb);
 		float w = clamp((1.0 - hsvd.y) * desat_tint_amount, 0.0, 1.0);
 		rgb = mix(rgb, desat_tint.rgb * hsvd.z, w);
+	}
+	// 亮部混白：按「最大通道（≈HSV 的 V）」判断亮部 → 蓝色本身亮度低但 V 高，
+	// 用 V 才能把环流亮部提成「亮蓝白」，同时暗部/光晕外缘不被提亮（保持明度结构）。
+	if (whiten > 0.001) {
+		float vmax = max(rgb.r, max(rgb.g, rgb.b));
+		float w = clamp(whiten * smoothstep(0.35, 0.85, vmax), 0.0, 1.0);
+		rgb = mix(rgb, vec3(1.0), w);
 	}
 	// 档内颜色渐变（最后）
 	if (abs(tier_hue_deg) > 0.001) {

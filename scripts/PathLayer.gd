@@ -805,6 +805,15 @@ var _desat_shown := Color.WHITE
 var _desat_target := Color.WHITE
 var _desat_amt_shown := 0.0
 var _desat_amt_target := 0.0
+## 目标色相模式（2026-12-06 修「反色/绿斑」）：-1 = 用旧的 hue_shift 固定平移；
+## >=0 = 把彩色像素的色相朝该目标**拉近**（shader 里最短路径），不会把青→绿。
+var _hue_tgt_shown := -1.0
+var _hue_tgt_target := -1.0
+var _hue_pull_shown := 1.0
+var _hue_pull_target := 1.0
+## 亮部混白（0~1）：保持明度结构的同时让高光更「亮青白」
+var _whiten_shown := 0.0
+var _whiten_target := 0.0
 ## 上次做过调色目标计算的强度（同档每 tick 调用时避免重复查 effect；见 _update_icon 快速路径）
 var _tint_kt_cache := -999.0
 
@@ -847,6 +856,9 @@ func _target_tint() -> Dictionary:
 	return {
 		"color": tint,
 		"hue": float(e.get("hue_shift", 0.0)),
+		"hue_target": float(e.get("hue_target", -1.0)),
+		"hue_target_pull": clampf(float(e.get("hue_target_pull", 1.0)), 0.0, 1.0),
+		"whiten": clampf(float(e.get("whiten", 0.0)), 0.0, 1.0),
 		"gradient": maxf(0.0, float(e.get("gradient", 0.0))),
 		"saturation": sat,
 		"brightness": val,
@@ -860,6 +872,9 @@ func _reset_tint_target() -> void:
 	var t := _target_tint()
 	_tint_target = t["color"]
 	_hue_target = float(t.get("hue", 0.0))
+	_hue_tgt_target = float(t.get("hue_target", -1.0))
+	_hue_pull_target = float(t.get("hue_target_pull", 1.0))
+	_whiten_target = float(t.get("whiten", 0.0))
 	_sat_target = float(t.get("saturation", 1.0))
 	_bright_target = float(t.get("brightness", 1.0))
 	_desat_target = t.get("desat_tint", Color.WHITE)
@@ -868,6 +883,9 @@ func _reset_tint_target() -> void:
 	if _tint_gradient <= 0.0:
 		_tint_shown = _tint_target
 		_hue_shown = _hue_target
+		_hue_tgt_shown = _hue_tgt_target
+		_hue_pull_shown = _hue_pull_target
+		_whiten_shown = _whiten_target
 		_sat_shown = _sat_target
 		_bright_shown = _bright_target
 		_desat_shown = _desat_target
@@ -879,6 +897,9 @@ func _apply_video_tint() -> void:
 		if p != null and p.material is ShaderMaterial:
 			(p.material as ShaderMaterial).set_shader_parameter("tint", _tint_shown)
 			(p.material as ShaderMaterial).set_shader_parameter("hue_shift_deg", _hue_shown)
+			(p.material as ShaderMaterial).set_shader_parameter("hue_target_deg", _hue_tgt_shown)
+			(p.material as ShaderMaterial).set_shader_parameter("hue_target_pull", _hue_pull_shown)
+			(p.material as ShaderMaterial).set_shader_parameter("whiten", _whiten_shown)
 			(p.material as ShaderMaterial).set_shader_parameter("saturation", _sat_shown)
 			(p.material as ShaderMaterial).set_shader_parameter("brightness", _bright_shown)
 			(p.material as ShaderMaterial).set_shader_parameter("desat_tint", _desat_shown)
@@ -1023,11 +1044,25 @@ func _process(delta: float) -> void:
 	var bright_diff := absf(_bright_shown - _bright_target) > 0.001
 	var desat_diff := not _desat_shown.is_equal_approx(_desat_target) \
 		or absf(_desat_amt_shown - _desat_amt_target) > 0.001
-	if tint_diff or hue_diff or sat_diff or bright_diff or desat_diff:
+	# 目标色相模式：-1 ↔ 有效值 的切换直接跳（避免从 -1 渐变经过 0° 红色）
+	var tgt_mode_diff := (_hue_tgt_shown < 0.0) != (_hue_tgt_target < 0.0)
+	var tgt_diff := tgt_mode_diff or absf(_hue_tgt_shown - _hue_tgt_target) > 0.01
+	var pull_diff := absf(_hue_pull_shown - _hue_pull_target) > 0.001
+	var whiten_diff := absf(_whiten_shown - _whiten_target) > 0.001
+	if tint_diff or hue_diff or sat_diff or bright_diff or desat_diff \
+			or tgt_diff or pull_diff or whiten_diff:
 		if _tint_gradient > 0.0:
 			var k := minf(1.0, delta / _tint_gradient)
 			_tint_shown = _tint_shown.lerp(_tint_target, k)
 			_hue_shown = lerpf(_hue_shown, _hue_target, k)
+			if tgt_mode_diff:
+				_hue_tgt_shown = _hue_tgt_target
+			else:
+				_hue_tgt_shown = lerpf(_hue_tgt_shown, _hue_tgt_target, k)
+				if absf(_hue_tgt_shown - _hue_tgt_target) <= 0.01:
+					_hue_tgt_shown = _hue_tgt_target
+			_hue_pull_shown = lerpf(_hue_pull_shown, _hue_pull_target, k)
+			_whiten_shown = lerpf(_whiten_shown, _whiten_target, k)
 			_sat_shown = lerpf(_sat_shown, _sat_target, k)
 			_bright_shown = lerpf(_bright_shown, _bright_target, k)
 			_desat_shown = _desat_shown.lerp(_desat_target, k)
@@ -1036,6 +1071,10 @@ func _process(delta: float) -> void:
 				_tint_shown = _tint_target
 			if absf(_hue_shown - _hue_target) <= 0.01:
 				_hue_shown = _hue_target
+			if absf(_hue_pull_shown - _hue_pull_target) <= 0.001:
+				_hue_pull_shown = _hue_pull_target
+			if absf(_whiten_shown - _whiten_target) <= 0.001:
+				_whiten_shown = _whiten_target
 			if absf(_sat_shown - _sat_target) <= 0.001:
 				_sat_shown = _sat_target
 			if absf(_bright_shown - _bright_target) <= 0.001:
@@ -1047,6 +1086,9 @@ func _process(delta: float) -> void:
 		else:
 			_tint_shown = _tint_target
 			_hue_shown = _hue_target
+			_hue_tgt_shown = _hue_tgt_target
+			_hue_pull_shown = _hue_pull_target
+			_whiten_shown = _whiten_target
 			_sat_shown = _sat_target
 			_bright_shown = _bright_target
 			_desat_shown = _desat_target
