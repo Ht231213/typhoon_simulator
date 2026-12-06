@@ -882,6 +882,8 @@ func _refresh_applied_card() -> void:
 	intro.add_theme_font_size_override("font_size", 18)
 	intro.add_theme_color_override("font_color", Color(0.78, 0.82, 0.88))
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	intro.max_lines_visible = 2
+	intro.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	texts.add_child(intro)
 	_data_applied_box.add_child(card)
 
@@ -1000,6 +1002,8 @@ func _refresh_data_page() -> void:
 		intro.add_theme_font_size_override("font_size", 18)
 		intro.add_theme_color_override("font_color", Color(0.78, 0.82, 0.88))
 		intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		intro.max_lines_visible = 2
+		intro.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		texts.add_child(intro)
 		_data_pack_list.add_child(card)
 	if names.is_empty():
