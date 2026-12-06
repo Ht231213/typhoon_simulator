@@ -1121,13 +1121,15 @@ func _update_apply_button() -> void:
 		return
 	_data_apply_button.text = ("* 应用" if _data_dirty else "应用")
 	if _data_dirty:
-		# 高亮：浅蓝底 + 亮蓝边框
-		_data_apply_button.add_theme_stylebox_override("normal",
-			_card_style(Color(0.12, 0.38, 0.68, 1.0), Color(0.45, 0.82, 1.0, 1.0)))
-		_data_apply_button.add_theme_stylebox_override("hover",
-			_card_style(Color(0.16, 0.46, 0.78, 1.0), Color(0.60, 0.90, 1.0, 1.0)))
-		_data_apply_button.add_theme_stylebox_override("pressed",
-			_card_style(Color(0.08, 0.30, 0.55, 1.0), Color(0.45, 0.82, 1.0, 1.0)))
+		# 只改颜色：复制原 StyleBox（保留 border/content margin），避免撑大布局
+		for slot in ["normal", "hover", "pressed"]:
+			var base := _data_apply_button.get_theme_stylebox(slot)
+			if base is StyleBoxFlat:
+				var s := (base as StyleBoxFlat).duplicate()
+				s.bg_color = Color(0.12, 0.38, 0.68, 1.0) if slot == "normal" else (
+					Color(0.16, 0.46, 0.78, 1.0) if slot == "hover" else Color(0.08, 0.30, 0.55, 1.0))
+				s.border_color = Color(0.45, 0.82, 1.0, 1.0)
+				_data_apply_button.add_theme_stylebox_override(slot, s)
 		_data_apply_button.remove_theme_font_override("font")
 	else:
 		_data_apply_button.remove_theme_stylebox_override("normal")
