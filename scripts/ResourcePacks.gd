@@ -590,10 +590,17 @@ static func apply_pack_font(pack: String, preferred := "") -> void:
 	if _base_theme_font == null:
 		_base_theme_font = ThemeDB.fallback_font
 	var f := fonts[0]
+	if preferred != "":
+		var files := font_files(pack)
+		for i in mini(files.size(), fonts.size()):
+			if files[i].get_file() == preferred:
+				f = fonts[i]
+				break
 	var fallbacks: Array[Font] = []
-	for i in range(1, fonts.size()):
-		if fonts[i] != f:
-			fallbacks.append(fonts[i])
+	for i in range(0, fonts.size()):
+		if fonts[i] == f:
+			continue
+		fallbacks.append(fonts[i])
 	if _base_theme_font != null and _base_theme_font != f:
 		fallbacks.append(_base_theme_font)
 	f.fallbacks = fallbacks
@@ -618,6 +625,7 @@ static func apply_pack_font(pack: String, preferred := "") -> void:
 static func _apply_font_to_controls(node: Node, f: Font) -> void:
 	if node is Control and not (node is Window):
 		(node as Control).add_theme_font_override("font", f)
+		(node as Control).queue_redraw()
 	for c in node.get_children():
 		_apply_font_to_controls(c, f)
 
