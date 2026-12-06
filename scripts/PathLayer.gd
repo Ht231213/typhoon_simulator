@@ -31,7 +31,7 @@ const VIDEO_FADE_SECONDS := 0.10
 ## 视频图标的相位周期：素材实测 5.0 秒一圈，换档时按这个取模对齐
 const VIDEO_PHASE_SECONDS := 5.0
 ## 消散淡出时长
-const ICON_FADE_SECONDS := 1.5
+const ICON_FADE_SECONDS := 1.0
 
 # ------------------------- 当前这场台风的轨迹 -------------------------
 ## 用 Packed 数组（1.3 ④）：归档/导出要和 TrackArchive.Track 同一套类型，复制零成本。
@@ -1175,10 +1175,10 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 		# 新名称：1.4→1.0 从右下归位
 		if storm_display_name != "":
 			var ns := 1.4 + (1.0 - 1.4) * _name_intro_ease
-			var fs := maxi(6, int(roundf(14.0 * ns)))
+			var fs := maxi(6, int(roundf(20.0 * ns)))
 			var noff := Vector2(40.0, (Const.MAP_H + 80.0) - _render_position.y) * (1.0 - _name_intro_ease)
 			var nw := fnt.get_string_size(storm_display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-			var np := _render_position + Vector2(disc_r + 6.0, -6.0) + noff
+			var np := _render_position + Vector2(disc_r, -3.0) + noff
 			ci.draw_string_outline(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
 				-1, fs, 3, border_col)
 			ci.draw_string(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
