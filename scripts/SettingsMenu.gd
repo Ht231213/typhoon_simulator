@@ -1121,11 +1121,18 @@ func _update_apply_button() -> void:
 		return
 	_data_apply_button.text = ("* 应用" if _data_dirty else "应用")
 	if _data_dirty:
-		var fv := FontVariation.new()
-		fv.base_font = ResourcePacksClass.load_fonts(_data_selected_pack)[0] if not ResourcePacksClass.load_fonts(_data_selected_pack).is_empty() else ThemeDB.fallback_font
-		fv.variation_transform = Transform2D(Vector2(1, 0), Vector2(0.2, 1), Vector2.ZERO)
-		_data_apply_button.add_theme_font_override("font", fv)
+		# 高亮：浅蓝底 + 亮蓝边框
+		_data_apply_button.add_theme_stylebox_override("normal",
+			_card_style(Color(0.12, 0.38, 0.68, 1.0), Color(0.45, 0.82, 1.0, 1.0)))
+		_data_apply_button.add_theme_stylebox_override("hover",
+			_card_style(Color(0.16, 0.46, 0.78, 1.0), Color(0.60, 0.90, 1.0, 1.0)))
+		_data_apply_button.add_theme_stylebox_override("pressed",
+			_card_style(Color(0.08, 0.30, 0.55, 1.0), Color(0.45, 0.82, 1.0, 1.0)))
+		_data_apply_button.remove_theme_font_override("font")
 	else:
+		_data_apply_button.remove_theme_stylebox_override("normal")
+		_data_apply_button.remove_theme_stylebox_override("hover")
+		_data_apply_button.remove_theme_stylebox_override("pressed")
 		_data_apply_button.remove_theme_font_override("font")
 
 
