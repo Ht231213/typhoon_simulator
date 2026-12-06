@@ -581,6 +581,15 @@ static func effects_enabled(pack: String) -> bool:
 static var _base_theme_font: Font = null
 static var _pack_font: Font = null
 static var _font_hook_installed := false
+## 默认主字体：优先选非 Noto 的资源包字体（Noto 只作 fallback）
+static func default_font_file(pack: String) -> String:
+	var files := font_files(pack)
+	for f in files:
+		if not f.get_file().to_lower().begins_with("noto"):
+			return f.get_file()
+	return files[0].get_file() if not files.is_empty() else ""
+
+
 static func apply_pack_font(pack: String, preferred := "") -> void:
 	var fonts := load_fonts(pack)
 	if fonts.is_empty():
@@ -590,6 +599,8 @@ static func apply_pack_font(pack: String, preferred := "") -> void:
 	if _base_theme_font == null:
 		_base_theme_font = ThemeDB.fallback_font
 	var f := fonts[0]
+	if preferred == "":
+		preferred = default_font_file(pack)
 	if preferred != "":
 		var files := font_files(pack)
 		for i in mini(files.size(), fonts.size()):
@@ -616,6 +627,9 @@ static func apply_pack_font(pack: String, preferred := "") -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree != null:
 		tree.root.theme = th
+		var cs := tree.current_scene
+		if cs is Control:
+			(cs as Control).theme = th
 		_apply_font_to_controls(tree.root, f)
 		if not _font_hook_installed:
 			_font_hook_installed = true

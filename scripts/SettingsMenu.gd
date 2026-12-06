@@ -1086,6 +1086,8 @@ func _build_font_selector(pack: String) -> void:
 	opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	opt.add_theme_font_size_override("font_size", 16)
 	var current := str(_data_pending_fonts.get(pack, GameSettings.pack_font(pack)))
+	if current == "":
+		current = ResourcePacksClass.default_font_file(pack)
 	for i in files.size():
 		var name := files[i].get_file()
 		opt.add_item(name)
@@ -1143,6 +1145,33 @@ func _on_data_apply() -> void:
 		return
 	if not bool(_pack_version_status(_data_selected_pack).get("ok", true)):
 		return
+	# 小加载窗口：设置页保持可见
+	var load_layer := CanvasLayer.new()
+	load_layer.layer = 300
+	var shade := ColorRect.new()
+	shade.color = Color(0, 0, 0, 0.45)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	load_layer.add_child(shade)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	load_layer.add_child(center)
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(360, 110)
+	center.add_child(card)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	card.add_child(vb)
+	var lt := Label.new()
+	lt.text = "正在加载资源包…"
+	lt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(lt)
+	var lb := ProgressBar.new()
+	lb.max_value = 100.0
+	lb.value = 40.0
+	lb.show_percentage = false
+	vb.add_child(lb)
+	get_tree().current_scene.add_child(load_layer)
+	await get_tree().process_frame
 	# 只应用真正变化的勾选项
 	var changed := false
 	if _data_pending_options.has(_data_selected_pack):
@@ -1175,6 +1204,8 @@ func _on_data_apply() -> void:
 	if changed:
 		_refresh_data_page()
 	_data_status.text = "已应用：%s" % _data_selected_pack
+	await get_tree().process_frame
+	load_layer.queue_free()
 
 
 func _on_data_reset() -> void:
