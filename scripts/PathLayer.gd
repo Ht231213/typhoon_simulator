@@ -413,6 +413,7 @@ func set_live_position(world_pos: Vector2, kt: float, phase := 0, sst := -1.0, l
 	live_sst = sst
 	live_lat = lat
 	live_subtype_st = st
+	live_northern = northern
 	live_visible = true
 	_update_icon()
 	# 拉开足够距离才记录，避免高频调用堆出上万个点。

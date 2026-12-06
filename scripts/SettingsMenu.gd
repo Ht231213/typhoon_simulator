@@ -1145,6 +1145,12 @@ func _on_data_apply() -> void:
 		return
 	if not bool(_pack_version_status(_data_selected_pack).get("ok", true)):
 		return
+	# 先判断是否需要整包/字体重载，仅此情况显示加载条
+	var pack_changed := _data_selected_pack != str(GameSettings.icon_pack)
+	var current_font := GameSettings.pack_font(_data_selected_pack)
+	var pending_font := str(_data_pending_fonts.get(_data_selected_pack, ""))
+	var font_changed := pending_font != "" and pending_font != current_font
+	var need_loading := pack_changed or font_changed
 	# 小加载窗口：设置页保持可见
 	var load_layer := CanvasLayer.new()
 	load_layer.layer = 300
@@ -1170,8 +1176,9 @@ func _on_data_apply() -> void:
 	lb.value = 40.0
 	lb.show_percentage = false
 	vb.add_child(lb)
-	get_tree().current_scene.add_child(load_layer)
-	await get_tree().process_frame
+	if need_loading:
+		get_tree().current_scene.add_child(load_layer)
+		await get_tree().process_frame
 	# 只应用真正变化的勾选项
 	var changed := false
 	if _data_pending_options.has(_data_selected_pack):
@@ -1182,15 +1189,11 @@ func _on_data_apply() -> void:
 				GameSettings.set_pack_option(_data_selected_pack, key, want)
 				changed = true
 	# 字体：只有改了才重载
-	var current_font := GameSettings.pack_font(_data_selected_pack)
-	var pending_font := str(_data_pending_fonts.get(_data_selected_pack, ""))
-	var font_changed := pending_font != "" and pending_font != current_font
 	if font_changed:
 		GameSettings.set_pack_font(_data_selected_pack, pending_font)
 		current_font = pending_font
 		changed = true
 	# 资源包：只有换了才切换/重载
-	var pack_changed := _data_selected_pack != str(GameSettings.icon_pack)
 	if pack_changed:
 		GameSettings.set_icon_pack(_data_selected_pack)
 		changed = true
@@ -1204,8 +1207,9 @@ func _on_data_apply() -> void:
 	if changed:
 		_refresh_data_page()
 	_data_status.text = "已应用：%s" % _data_selected_pack
-	await get_tree().process_frame
-	load_layer.queue_free()
+	if need_loading:
+		await get_tree().process_frame
+		load_layer.queue_free()
 
 
 func _on_data_reset() -> void:
