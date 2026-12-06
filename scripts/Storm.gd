@@ -276,7 +276,13 @@ func advance_track(days: float) -> void:
 		segment += 1
 		_entered_new_cell = true
 	if segment >= waypoints.size() - 1:
-		segment_progress = minf(segment_progress, 1.0)
+		# ⚠ 2026-12-06 修「台风到终点停一下才消散」：
+		#   以前这里只 `minf(segment_progress, 1.0)`，跨过终点时减法的**剩余进度**
+		#   （0~1，通常 0.03~0.97）会留在最后一个点上继续累加 —— 位置已到终点不再移动，
+		#   要再空转 6 模拟小时（≈1 秒真实时间）把剩余进度填到 1.0，track_done() 才为真。
+		#   现在到最后一个路径点 = **立刻算走完**（track_done 当 tick 为真），
+		#   后续由 TyphoonSim 的消散渐隐接管。
+		segment_progress = 1.0
 
 
 func consume_cell_change() -> bool:
