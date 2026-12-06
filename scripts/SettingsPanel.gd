@@ -127,7 +127,7 @@ func _start_game_with_loading() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 200
 	var shade := ColorRect.new()
-	shade.color = Color(0.0, 0.0, 0.0, 0.72)
+	shade.color = Color(0.0, 0.0, 0.0, 1.0)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(shade)
 	var center := CenterContainer.new()
