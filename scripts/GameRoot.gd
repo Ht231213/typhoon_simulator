@@ -445,6 +445,27 @@ func _on_placement_changed(in_placement: bool) -> void:
 
 
 ## 投放成功：自动勾选「跟随」并选中/跟随新台风（1x 时只勾选，放大后才跟镜头）
+## 台风消散：有剩余台风则切换跟随，没有则镜头保持原位
+func _on_storm_finished(_record: Game.StormRecord) -> void:
+	if sim.storms.is_empty():
+		_manual_pos = map_layer.position
+		_manual_valid = true
+		_view_goal_pos = _manual_pos
+		_view_goal_valid = true
+		_follow_storm = null
+		_follow_prev = Vector2.ZERO
+		_follow_cur = Vector2.ZERO
+		return
+	var next := sim.focus_storm()
+	if next != null:
+		_follow_storm = null
+		_follow_prev = next.actual_world_position()
+		_follow_cur = _follow_prev
+		_view_goal_valid = false
+		if _zoom_target > 1.0001:
+			_apply_view(false)
+
+
 func _on_storm_started(storm: Storm) -> void:
 	if storm == null:
 		return
