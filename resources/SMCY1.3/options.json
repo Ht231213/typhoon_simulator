@@ -14,10 +14,6 @@
       ]
     },
     {
-      "title": "启用音乐",
-      "objects": ["music.*"]
-    },
-    {
       "title": "启用视频特效",
       "objects": "effect"
     },
