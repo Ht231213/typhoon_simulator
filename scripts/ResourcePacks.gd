@@ -323,7 +323,8 @@ static func font_files(pack: String) -> Array[String]:
 		var lf := f.to_lower()
 		if lf.ends_with(".ttf") or lf.ends_with(".otf") or lf.ends_with(".woff"):
 			out.append(dir.path_join(f))
-	out.sort()
+	out.sort_custom(func(a: String, b: String) -> bool:
+		return a.get_file().to_lower() < b.get_file().to_lower())
 	return out
 
 # ------------------------- 兼容旧 IconPacks API（调用点迁移用） -------------------------
@@ -589,8 +590,13 @@ static func apply_pack_font(pack: String) -> void:
 	if _base_theme_font == null:
 		_base_theme_font = ThemeDB.fallback_font
 	var f := fonts[0]
+	var fallbacks: Array[Font] = []
+	for i in range(1, fonts.size()):
+		if fonts[i] != f:
+			fallbacks.append(fonts[i])
 	if _base_theme_font != null and _base_theme_font != f:
-		f.fallbacks = [_base_theme_font]
+		fallbacks.append(_base_theme_font)
+	f.fallbacks = fallbacks
 	ThemeDB.fallback_font = f
 	_pack_font = f
 	f.multichannel_signed_distance_field = true
