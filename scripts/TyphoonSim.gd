@@ -85,6 +85,8 @@ var _event_sfx_last_ms: Dictionary = {}
 ## ⑤A-1 多台风：**每场台风独立的档位音效状态**（不能用单例字段，否则多台会互相打架）
 ##   key = storm.get_instance_id() → {"prev_category","prev_kt","prev_phase","cat_hist"}
 var _sfx_state: Dictionary = {}
+## 消散淡出中的视图：{view, meta, t}
+var _pending_fadeouts: Array[Dictionary] = []
 
 
 
