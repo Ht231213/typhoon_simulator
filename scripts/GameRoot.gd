@@ -58,6 +58,19 @@ var _panning := false
 var _manual_pos := Vector2.ZERO
 var _manual_valid := false
 
+# ------------------------- 跟随暂停（2026-12-06） -------------------------
+## 跟的台风已经停在路径末尾、场上又没有别的在动的台风时：
+## **暂时跳过每帧的跟随目标重算**（防抖），但「跟随」勾选框仍保持勾选（用户要求）。
+## 恢复：投放新台风（_on_storm_started）/ 原台风又动起来 → 下一帧自动恢复。
+var _follow_suspended := false
+## 上一帧跟随目标（instance_id + 实际世界位置），用来算「速度≈0」
+var _follow_probe_id := 0
+var _follow_probe_pos := Vector2.ZERO
+var _follow_probe_still := 0
+## 「停住」判定：实际位置每帧位移 < EPS，且连续 STILL_FRAMES 帧（≈ 速度≈0）
+const FOLLOW_STILL_EPS := 0.01
+const FOLLOW_STILL_FRAMES := 2
+
 
 func _ready() -> void:
 	ResourcePacks.apply_pack_font(GameSettings.icon_pack, GameSettings.pack_font(GameSettings.icon_pack))
@@ -167,6 +180,25 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 	if not (event is InputEventKey) or not event.pressed or event.echo:
 		return
+	# ① 键盘 +/− 缩放跳档（2026-12-06 用户要求）：和侧栏 ＋/− 按钮**完全同一逻辑**
+	#   （跳到「当前目标」的下一个/上一个整数档）。标题画面没有本场景，自然不生效；
+	#   游戏内任意界面（含 ESC 暂停菜单 / 结果面板）都能用，输入框有焦点时不抢键。
+	#   · 主键盘：不按 Shift 时 = / -；按 Shift 时 Godot 给 KEY_PLUS / KEY_UNDERSCORE
+	#   · 小键盘：KEY_KP_ADD / KEY_KP_SUBTRACT（另用 physical_keycode 兜底布局差异）
+	var zk := event as InputEventKey
+	if not _has_text_focus():
+		var kc := zk.keycode
+		var pkc := zk.physical_keycode
+		if kc == KEY_PLUS or kc == KEY_EQUAL or kc == KEY_KP_ADD \
+				or pkc == KEY_EQUAL or pkc == KEY_KP_ADD:
+			_on_zoom_step(1)
+			get_viewport().set_input_as_handled()
+			return
+		if kc == KEY_MINUS or kc == KEY_UNDERSCORE or kc == KEY_KP_SUBTRACT \
+				or pkc == KEY_MINUS or pkc == KEY_KP_SUBTRACT:
+			_on_zoom_step(-1)
+			get_viewport().set_input_as_handled()
+			return
 	match (event as InputEventKey).keycode:
 		KEY_F2:
 			# 海温查看模式（2026-11-22 由 T 键改为 F2）：**色块 + 鼠标探针，一开全给**。
@@ -424,6 +456,10 @@ func _set_follow_enabled(on: bool) -> void:
 
 func _on_follow_toggled(pressed: bool) -> void:
 	_follow_enabled = pressed
+	# 重新勾上「跟随」→ 清掉「停住挂起」（2026-12-06）
+	_follow_suspended = false
+	_follow_probe_id = 0
+	_follow_probe_still = 0
 	if pressed:
 		if sim.focus_storm() == null and not sim.storms.is_empty():
 			sim.select_storm_index(0)
@@ -471,6 +507,10 @@ func _on_storm_started(storm: Storm) -> void:
 		return
 	sim.select_storm(storm)
 	_follow_enabled = true
+	# 新台风投放 → 立刻解除「停住挂起」（2026-12-06）
+	_follow_suspended = false
+	_follow_probe_id = 0
+	_follow_probe_still = 0
 	if follow_check != null:
 		follow_check.set_pressed_no_signal(true)
 	if _zoom_target > 1.0001:
@@ -517,14 +557,69 @@ func _handle_pan_input(event: InputEvent) -> bool:
 	return false
 
 
+## 更新「跟随挂起」状态，返回本帧是否挂起（2026-12-06 用户要求）。
+##
+## 「停住」判据（两条件同时成立）：
+##   ① 目标台风已到路径末尾：`Storm.track_done()`（最后一段 segment_progress 已夹到 1.0，不再沿路径前进）
+##   ② 速度 ≈ 0：连续 FOLLOW_STILL_FRAMES 帧 `actual_world_position()` 位移 < FOLLOW_STILL_EPS
+##      （0.01 世界像素；正常移动的台风每帧约 0.5~1 px，不会误判）
+## 再加一个前提：**场上没有其他「还能跟」的台风**（其余台风也都 track_done）。
+## 满足 → 本帧不重算跟随目标（相机停在原处，防抖）；勾选框不动、_follow_enabled 不变。
+func _update_follow_suspension() -> bool:
+	if sim == null or not _follow_enabled:
+		_follow_probe_id = 0
+		_follow_probe_still = 0
+		_follow_suspended = false
+		return false
+	var focus := sim.focus_storm()
+	if focus == null:
+		# 没有可跟的台风：交给 _apply_view 的手动位置/居中分支（本来就不会抖）
+		_follow_probe_id = 0
+		_follow_probe_still = 0
+		_follow_suspended = false
+		return false
+	var pos := focus.actual_world_position()
+	var id := focus.get_instance_id()
+	if id != _follow_probe_id:
+		# 刚换跟随目标 → 重新开始测速
+		_follow_probe_id = id
+		_follow_probe_pos = pos
+		_follow_probe_still = 0
+	elif pos.distance_to(_follow_probe_pos) < FOLLOW_STILL_EPS:
+		_follow_probe_still += 1
+	else:
+		_follow_probe_still = 0
+	_follow_probe_pos = pos
+	var stopped := focus.track_done() and _follow_probe_still >= FOLLOW_STILL_FRAMES
+	if not stopped:
+		_follow_suspended = false
+		return false
+	# 还有别的台风在走 → 不算「没有其他台风可跟」，继续正常跟随
+	for s in sim.storms:
+		if s == focus:
+			continue
+		if not s.track_done():
+			_follow_suspended = false
+			return false
+	_follow_suspended = true
+	return true
+
+
+## 当前是否因「跟的台风停住」而暂时挂起跟随（勾选框仍是勾选状态；调试/探针用）
+func follow_suspended() -> bool:
+	return _follow_suspended
+
+
 ## 每帧：刷新按钮/勾选框；缩放按指数插值逼近目标；跟随/手动位置都走同一个 goal
 func _process(delta: float) -> void:
 	if get_tree().paused or sim.paused:
 		return
 	_refresh_zoom_buttons()
 	_refresh_follow_checkbox()
-	# 1x 时目标就是居中；>1x 用跟随/手动位置
-	_apply_view(false)
+	# 2026-12-06：目标台风停住且没有其他台风可跟 → **跳过跟随目标重算**（防抖）。
+	# 注意只跳过 goal 重算；下面的缩放/平滑照常跑，所以挂起期间滚轮/＋− 缩放仍然可用。
+	if not _update_follow_suspension():
+		_apply_view(false)
 	if not _view_goal_valid:
 		return
 	var t := 1.0 - exp(-delta / ZOOM_SMOOTH_TAU)

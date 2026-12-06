@@ -161,12 +161,17 @@ func _start_game_with_loading() -> void:
 	get_tree().current_scene.add_child(layer)
 	await get_tree().process_frame
 
+	# 预加载步骤（分帧跑，进度条按步推进）。
+	# ⚠ 2026-12-06 用户要求：**模拟音乐必须等资源包真正加载完再播**。
+	#   以前这里第 5 步就 MusicManager.play_sim()（进度才 83%、遮罩还没消失，
+	#   后面的 GameRoot.tscn 加载还在跑）→ 听着像「进度条刚开始就放歌」。
+	#   现在删掉这一步，统一由切场景后的 GameRoot._ready() 播（见 GameRoot.gd 第 64 行）：
+	#   遮罩随旧场景销毁、新场景 _ready 即开始播 → 正好是「加载完成后」。
 	var steps: Array[Callable] = [
 		func(): ResourcePacks.load_meta(GameSettings.icon_pack),
 		func(): ResourcePacks.load_fonts(GameSettings.icon_pack),
 		func(): ResourcePacks.load_effects(GameSettings.icon_pack),
 		func(): ResourcePacks.load_options(GameSettings.icon_pack),
-		func(): MusicManager.play_sim(),
 		func(): load("res://GameRoot.tscn"),
 	]
 	var scene: PackedScene = null
@@ -179,6 +184,7 @@ func _start_game_with_loading() -> void:
 		pct.text = "%d%%" % int(bar.value)
 		await get_tree().process_frame
 	await get_tree().process_frame
+	# 音乐不在这里播：下拉场景后由 GameRoot._ready() 调 MusicManager.play_sim()（= 加载完成之后）
 	if scene != null:
 		get_tree().change_scene_to_packed(scene)
 	else:
