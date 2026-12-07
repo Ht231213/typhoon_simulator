@@ -789,18 +789,33 @@ static func icon_diameter_for(base: float, kt: float) -> float:
 	return base * (1.0 + k)
 
 
-## 调色：**只来自方案包的 effect**（用户 2026-12-06 定案：RGB 三条通道曲线）
+## 调色：**只来自方案包的 effect**（2026-12-06 定案：RGB 三条通道曲线）
 ## effect 规则见 ResourcePacks.effect_for：图标命中后，speed ≤ 当前风速才生效。
-## 曲线值：-1 = 该通道不改；0~1 = 目标值。mix = 渐变权重（0=原值，1=完全到目标值）。
-## B 通道的 mix 由强度决定：170kt=0（保持原 B）→ 190kt=1（B=1 拉满）。
-const RGB_RAMP_FROM := 170.0
-const RGB_RAMP_TO := 190.0
+## 每个通道支持两种写法：
+##   ① 常量：`r_curve: 0.0` → 整体渐变到该值（mix 权重控制进度）
+##   ② **色调曲线**：`r_curve: [[0,0],[26,127],[255,255]]`（0~255 控制点，最多 8 个，x 升序）
+##      → g_out = curve(g_in)，逐通道逐点采样，保留原通道明暗层次（不会变纯色）
+## 每个通道的 mix 权重可由 `*_range: [a,b]` 按强度线性决定（用户 2026-12-07 方案）；不写则按 gradient 时间淡入。
 var _r_curve_shown := -1.0
 var _r_curve_target := -1.0
 var _g_curve_shown := -1.0
 var _g_curve_target := -1.0
 var _b_curve_shown := -1.0
 var _b_curve_target := -1.0
+var _r_pts_shown := PackedVector2Array()
+var _r_pts_target := PackedVector2Array()
+var _g_pts_shown := PackedVector2Array()
+var _g_pts_target := PackedVector2Array()
+var _b_pts_shown := PackedVector2Array()
+var _b_pts_target := PackedVector2Array()
+## 1D LUT 图片（2026-12-07 用户要求）：写了 `*_lut` 时优先于同通道控制点/常量
+var _r_lut_shown: Texture2D = null
+var _r_lut_target: Texture2D = null
+var _g_lut_shown: Texture2D = null
+var _g_lut_target: Texture2D = null
+var _b_lut_shown: Texture2D = null
+var _b_lut_target: Texture2D = null
+var _lut_cache: Dictionary = {}
 var _r_mix_shown := 0.0
 var _r_mix_target := 0.0
 var _g_mix_shown := 0.0
@@ -815,35 +830,94 @@ var _tier_hue_shown := 0.0
 var _channels_kt_cache := -999.0
 
 
+## 曲线字段是否有效（数组 >=2 点，或常量 >=0）
+static func _is_channel_spec(v: Variant) -> bool:
+	if typeof(v) == TYPE_ARRAY:
+		return (v as Array).size() >= 2
+	if typeof(v) == TYPE_FLOAT or typeof(v) == TYPE_INT:
+		return float(v) >= 0.0
+	return false
+
+
+## 把 0~255 控制点数组归一化成 shader 用的 0~1 PackedVector2Array（最多 8 点、按 x 升序）
+static func _parse_curve(v: Variant) -> PackedVector2Array:
+	var tmp: Array[Vector2] = []
+	if typeof(v) != TYPE_ARRAY:
+		return PackedVector2Array()
+	for it in (v as Array):
+		if typeof(it) == TYPE_ARRAY and (it as Array).size() >= 2:
+			var arr := it as Array
+			var x := clampf(float(arr[0]) / 255.0, 0.0, 1.0)
+			var y := clampf(float(arr[1]) / 255.0, 0.0, 1.0)
+			tmp.append(Vector2(x, y))
+	tmp.sort_custom(func(a: Vector2, b: Vector2): return a.x < b.x)
+	if tmp.size() > 8:
+		tmp = tmp.slice(0, 8)
+	return PackedVector2Array(tmp)
+
+
 func _target_channels() -> Dictionary:
 	var id := current_icon_id()
 	var e := IconPacksLoader.effect_for(icon_pack, id, live_intensity)
 	if e.is_empty():
 		return {}
-	var r_curve := float(e.get("r_curve", -1.0))
-	var g_curve := float(e.get("g_curve", -1.0))
-	var b_curve := float(e.get("b_curve", -1.0))
-	# B 通道渐变：170→190 随强度线性。数据分两条（170 档只有 r_curve、190 档才有 b_curve），
-	# 所以 170~189 当前命中的 170 条目本身没有 b_curve → **向前查找**同图标 190 档的 b_curve，
-	# 用它的目标值 + (kt-170)/20 权重做连续渐变（190+ 命中 190 条目，权重=1）。
-	var b_mix := 0.0
-	if b_curve < 0.0:
-		var e_next := IconPacksLoader.effect_for(icon_pack, id, RGB_RAMP_TO)
-		var bc_next := float(e_next.get("b_curve", -1.0))
-		if bc_next >= 0.0 and live_intensity < RGB_RAMP_TO:
-			b_curve = bc_next
-	if b_curve >= 0.0:
-		b_mix = clampf((live_intensity - RGB_RAMP_FROM) / maxf(RGB_RAMP_TO - RGB_RAMP_FROM, 0.001),
-			0.0, 1.0)
+	var r_val: Variant = e.get("r_curve", -1.0)
+	var g_val: Variant = e.get("g_curve", -1.0)
+	var b_val: Variant = e.get("b_curve", -1.0)
+	var r_pts := _parse_curve(r_val)
+	var g_pts := _parse_curve(g_val)
+	var b_pts := _parse_curve(b_val)
+	var r_curve := float(r_val) if typeof(r_val) == TYPE_FLOAT else -1.0
+	var g_curve := float(g_val) if typeof(g_val) == TYPE_FLOAT else -1.0
+	var b_curve := float(b_val) if typeof(b_val) == TYPE_FLOAT else -1.0
+	var r_lut := _channel_lut_tex(e, "r_lut")
+	var g_lut := _channel_lut_tex(e, "g_lut")
+	var b_lut := _channel_lut_tex(e, "b_lut")
 	return {
 		"r_curve": r_curve,
 		"g_curve": g_curve,
 		"b_curve": b_curve,
-		"r_mix": 1.0 if r_curve >= 0.0 else 0.0,
-		"g_mix": 1.0 if g_curve >= 0.0 else 0.0,
-		"b_mix": b_mix,
+		"r_pts": r_pts,
+		"g_pts": g_pts,
+		"b_pts": b_pts,
+		"r_lut": r_lut,
+		"g_lut": g_lut,
+		"b_lut": b_lut,
+		"r_mix": _channel_mix(e, "r_range", r_lut != null or _is_channel_spec(r_val)),
+		"g_mix": _channel_mix(e, "g_range", g_lut != null or _is_channel_spec(g_val)),
+		"b_mix": _channel_mix(e, "b_range", b_lut != null or _is_channel_spec(b_val)),
 		"gradient": maxf(0.0, float(e.get("gradient", 0.0))),
 	}
+
+
+## 取该通道的 1D LUT 图片（字段如 `g_lut: "lut.green_RGB"`）；按 pack+id 缓存 Texture2D。
+func _channel_lut_tex(e: Dictionary, key: String) -> Texture2D:
+	var lid := str(e.get(key, "")).strip_edges()
+	if lid == "":
+		return null
+	var ck := icon_pack + "|" + lid
+	if _lut_cache.has(ck):
+		return _lut_cache[ck]
+	var tex: Texture2D = IconPacksLoader.image(icon_pack, lid)
+	_lut_cache[ck] = tex
+	return tex
+
+
+## 通道渐变权重（用户 2026-12-07 方案）：
+##   写了 `*_range: [a, b]` → 按当前强度线性：kt ≤ a 时 0（原值），kt ≥ b 时 1（完全套用曲线/常量）；
+##   没写 range → 只要该通道有定义就 1（跨档时由 gradient 时间渐变淡入，旧行为）。
+func _channel_mix(e: Dictionary, range_key: String, active: bool) -> float:
+	if not active:
+		return 0.0
+	var rv: Variant = e.get(range_key, null)
+	if typeof(rv) == TYPE_ARRAY and (rv as Array).size() >= 2:
+		var arr := rv as Array
+		var a := float(arr[0])
+		var b := float(arr[1])
+		if is_equal_approx(a, b):
+			return 1.0 if live_intensity >= b else 0.0
+		return clampf((live_intensity - a) / (b - a), 0.0, 1.0)
+	return 1.0
 
 
 ## 重新计算目标通道（图标切换/强度变化时调用）
@@ -852,6 +926,12 @@ func _reset_channels_target() -> void:
 	_r_curve_target = float(t.get("r_curve", -1.0))
 	_g_curve_target = float(t.get("g_curve", -1.0))
 	_b_curve_target = float(t.get("b_curve", -1.0))
+	_r_pts_target = t.get("r_pts", PackedVector2Array())
+	_g_pts_target = t.get("g_pts", PackedVector2Array())
+	_b_pts_target = t.get("b_pts", PackedVector2Array())
+	_r_lut_target = t.get("r_lut", null)
+	_g_lut_target = t.get("g_lut", null)
+	_b_lut_target = t.get("b_lut", null)
 	_r_mix_target = float(t.get("r_mix", 0.0))
 	_g_mix_target = float(t.get("g_mix", 0.0))
 	_b_mix_target = float(t.get("b_mix", 0.0))
@@ -860,6 +940,12 @@ func _reset_channels_target() -> void:
 		_r_curve_shown = _r_curve_target
 		_g_curve_shown = _g_curve_target
 		_b_curve_shown = _b_curve_target
+		_r_pts_shown = _r_pts_target
+		_g_pts_shown = _g_pts_target
+		_b_pts_shown = _b_pts_target
+		_r_lut_shown = _r_lut_target
+		_g_lut_shown = _g_lut_target
+		_b_lut_shown = _b_lut_target
 		_r_mix_shown = _r_mix_target
 		_g_mix_shown = _g_mix_target
 		_b_mix_shown = _b_mix_target
@@ -868,13 +954,26 @@ func _reset_channels_target() -> void:
 func _apply_channel_tint() -> void:
 	for p in [_icon_video, _icon_video_prev]:
 		if p != null and p.material is ShaderMaterial:
-			(p.material as ShaderMaterial).set_shader_parameter("r_curve", _r_curve_shown)
-			(p.material as ShaderMaterial).set_shader_parameter("g_curve", _g_curve_shown)
-			(p.material as ShaderMaterial).set_shader_parameter("b_curve", _b_curve_shown)
-			(p.material as ShaderMaterial).set_shader_parameter("r_mix", _r_mix_shown)
-			(p.material as ShaderMaterial).set_shader_parameter("g_mix", _g_mix_shown)
-			(p.material as ShaderMaterial).set_shader_parameter("b_mix", _b_mix_shown)
-			(p.material as ShaderMaterial).set_shader_parameter("tier_hue_deg", _tier_hue_shown)
+			var m := p.material as ShaderMaterial
+			m.set_shader_parameter("r_curve", _r_curve_shown)
+			m.set_shader_parameter("g_curve", _g_curve_shown)
+			m.set_shader_parameter("b_curve", _b_curve_shown)
+			m.set_shader_parameter("r_curve_pts", _r_pts_shown)
+			m.set_shader_parameter("g_curve_pts", _g_pts_shown)
+			m.set_shader_parameter("b_curve_pts", _b_pts_shown)
+			m.set_shader_parameter("r_curve_n", _r_pts_shown.size())
+			m.set_shader_parameter("g_curve_n", _g_pts_shown.size())
+			m.set_shader_parameter("b_curve_n", _b_pts_shown.size())
+			m.set_shader_parameter("r_lut_tex", _r_lut_shown)
+			m.set_shader_parameter("g_lut_tex", _g_lut_shown)
+			m.set_shader_parameter("b_lut_tex", _b_lut_shown)
+			m.set_shader_parameter("r_lut_on", 1 if _r_lut_shown != null else 0)
+			m.set_shader_parameter("g_lut_on", 1 if _g_lut_shown != null else 0)
+			m.set_shader_parameter("b_lut_on", 1 if _b_lut_shown != null else 0)
+			m.set_shader_parameter("r_mix", _r_mix_shown)
+			m.set_shader_parameter("g_mix", _g_mix_shown)
+			m.set_shader_parameter("b_mix", _b_mix_shown)
+			m.set_shader_parameter("tier_hue_deg", _tier_hue_shown)
 
 
 func _apply_video_alpha() -> void:
@@ -1014,7 +1113,16 @@ func _process(delta: float) -> void:
 	var r_mode_diff := (_r_curve_shown < 0.0) != (_r_curve_target < 0.0)
 	var g_mode_diff := (_g_curve_shown < 0.0) != (_g_curve_target < 0.0)
 	var b_mode_diff := (_b_curve_shown < 0.0) != (_b_curve_target < 0.0)
+	# 曲线点/ LUT 图片变化不做插值（整组切，mix 权重负责渐显）
+	var r_pts_diff := _r_pts_shown != _r_pts_target
+	var g_pts_diff := _g_pts_shown != _g_pts_target
+	var b_pts_diff := _b_pts_shown != _b_pts_target
+	var r_lut_diff := _r_lut_shown != _r_lut_target
+	var g_lut_diff := _g_lut_shown != _g_lut_target
+	var b_lut_diff := _b_lut_shown != _b_lut_target
 	var chan_diff := r_mode_diff or g_mode_diff or b_mode_diff \
+		or r_pts_diff or g_pts_diff or b_pts_diff \
+		or r_lut_diff or g_lut_diff or b_lut_diff \
 		or absf(_r_curve_shown - _r_curve_target) > 0.001 \
 		or absf(_g_curve_shown - _g_curve_target) > 0.001 \
 		or absf(_b_curve_shown - _b_curve_target) > 0.001 \
@@ -1027,6 +1135,12 @@ func _process(delta: float) -> void:
 			_r_curve_shown = _r_curve_target if r_mode_diff else lerpf(_r_curve_shown, _r_curve_target, k)
 			_g_curve_shown = _g_curve_target if g_mode_diff else lerpf(_g_curve_shown, _g_curve_target, k)
 			_b_curve_shown = _b_curve_target if b_mode_diff else lerpf(_b_curve_shown, _b_curve_target, k)
+			_r_pts_shown = _r_pts_target
+			_g_pts_shown = _g_pts_target
+			_b_pts_shown = _b_pts_target
+			_r_lut_shown = _r_lut_target
+			_g_lut_shown = _g_lut_target
+			_b_lut_shown = _b_lut_target
 			_r_mix_shown = lerpf(_r_mix_shown, _r_mix_target, k)
 			_g_mix_shown = lerpf(_g_mix_shown, _g_mix_target, k)
 			_b_mix_shown = lerpf(_b_mix_shown, _b_mix_target, k)
@@ -1046,6 +1160,12 @@ func _process(delta: float) -> void:
 			_r_curve_shown = _r_curve_target
 			_g_curve_shown = _g_curve_target
 			_b_curve_shown = _b_curve_target
+			_r_pts_shown = _r_pts_target
+			_g_pts_shown = _g_pts_target
+			_b_pts_shown = _b_pts_target
+			_r_lut_shown = _r_lut_target
+			_g_lut_shown = _g_lut_target
+			_b_lut_shown = _b_lut_target
 			_r_mix_shown = _r_mix_target
 			_g_mix_shown = _g_mix_target
 			_b_mix_shown = _b_mix_target
