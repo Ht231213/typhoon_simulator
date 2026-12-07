@@ -663,11 +663,11 @@ func _update_icon() -> void:
 		var d_same := icon_diameter_for(icon_diameter, live_intensity)
 		_icon_video.size = Vector2(d_same, d_same * _icon_ratio)
 		_place_icon_at(live_position)
-		if absf(live_intensity - _tint_kt_cache) > 0.01:
-			_tint_kt_cache = live_intensity
-			_reset_tint_target()
+		if absf(live_intensity - _channels_kt_cache) > 0.01:
+			_channels_kt_cache = live_intensity
+			_reset_channels_target()
 			_update_tier_bright_target()
-			_apply_video_tint()
+			_apply_channel_tint()
 		return
 	if stream == null:
 		# 方案包没有这个 ID（且没有上一级可保留）→ 程序化渲染
@@ -709,11 +709,11 @@ func _update_icon() -> void:
 	# 以台风中心为中心（变高也不偏移）
 	_place_icon_at(live_position)
 	_icon_video.visible = true
-	_reset_tint_target()
+	_reset_channels_target()
 	_update_tier_bright_target()
-	_apply_video_tint()
+	_apply_channel_tint()
 	_apply_video_alpha()
-	_tint_kt_cache = live_intensity
+	_channels_kt_cache = live_intensity
 	_redraw_icon()
 
 
@@ -740,7 +740,7 @@ func _show_single_icon() -> void:
 			_procedural_icon = false
 			if _single_sprite != null:
 				_single_sprite.visible = false
-			_apply_video_tint()
+			_apply_channel_tint()
 			_apply_video_alpha()
 			_redraw_icon()
 			return
@@ -780,144 +780,91 @@ static func icon_diameter_for(base: float, kt: float) -> float:
 	return base * (1.0 + k)
 
 
-## 调色：**只来自方案包的 effect**（用户 2026-11-06：删掉写死的 170+ 变色）
-## effect 规则见 IconPacks.effect_for：图标命中后，speed ≤ 当前风速才生效。
-## gradient > 0 时用 _process 每帧向目标颜色线性逼近。
-var _tint_shown := Color.WHITE
-var _tint_target := Color.WHITE
-var _tint_gradient := 0.0
-## 档内颜色渐变（已停用，保留 0）
-var _tier_hue_target := 0.0
-var _tier_hue_shown := 0.0
-## 色相旋转（度）当前/目标/过渡时长
-var _hue_shown := 0.0
-var _hue_target := 0.0
-## 饱和度/亮度倍率（2026-12-06 超顶超 170+/190+ 蓝白特效）：1.0 = 不变。
-## 和色相一样由 effect 的 `saturation` / `brightness`（新式 HSV 字段）驱动，
-## 用 _tint_gradient 做渐变（gradient=1.0 → 跨档时约 1 秒平滑过渡）。
-var _sat_shown := 1.0
-var _sat_target := 1.0
-var _bright_shown := 1.0
-var _bright_target := 1.0
-## 低饱和（白/灰）区域染色（2026-12-06 190+ 超顶超「中间数字变深蓝」）：
-## 颜色 + 强度（0=不生效）。shader 里只在 effect HSV 之后作用，不影响高饱和环流。
-var _desat_shown := Color.WHITE
-var _desat_target := Color.WHITE
-var _desat_amt_shown := 0.0
-var _desat_amt_target := 0.0
-## 目标色相模式（2026-12-06 修「反色/绿斑」）：-1 = 用旧的 hue_shift 固定平移；
-## >=0 = 把彩色像素的色相朝该目标**拉近**（shader 里最短路径），不会把青→绿。
-var _hue_tgt_shown := -1.0
-var _hue_tgt_target := -1.0
-var _hue_pull_shown := 1.0
-var _hue_pull_target := 1.0
-## 亮部混白（0~1）：保持明度结构的同时让高光更「亮青白」
-var _whiten_shown := 0.0
-var _whiten_target := 0.0
-## 通道重映射（2026-12-06 用户最终方案，190kt）：-1 = 不重映射；>=0 = 把该通道设成该值
-## 数据示例：r_curve=0、b_curve=1 → 结果 (0, G, 1) 亮青蓝（绿通道保持）
+## 调色：**只来自方案包的 effect**（用户 2026-12-06 定案：RGB 三条通道曲线）
+## effect 规则见 ResourcePacks.effect_for：图标命中后，speed ≤ 当前风速才生效。
+## 曲线值：-1 = 该通道不改；0~1 = 目标值。mix = 渐变权重（0=原值，1=完全到目标值）。
+## B 通道的 mix 由强度决定：170kt=0（保持原 B）→ 190kt=1（B=1 拉满）。
+const RGB_RAMP_FROM := 170.0
+const RGB_RAMP_TO := 190.0
 var _r_curve_shown := -1.0
 var _r_curve_target := -1.0
+var _g_curve_shown := -1.0
+var _g_curve_target := -1.0
 var _b_curve_shown := -1.0
 var _b_curve_target := -1.0
+var _r_mix_shown := 0.0
+var _r_mix_target := 0.0
+var _g_mix_shown := 0.0
+var _g_mix_target := 0.0
+var _b_mix_shown := 0.0
+var _b_mix_target := 0.0
+var _channel_gradient := 0.0
+## 档内颜色渐变（1.2.0 行为，保留）
+var _tier_hue_target := 0.0
+var _tier_hue_shown := 0.0
 ## 上次做过调色目标计算的强度（同档每 tick 调用时避免重复查 effect；见 _update_icon 快速路径）
-var _tint_kt_cache := -999.0
+var _channels_kt_cache := -999.0
 
 
-func _target_tint() -> Dictionary:
+func _target_channels() -> Dictionary:
 	var id := current_icon_id()
 	var e := IconPacksLoader.effect_for(icon_pack, id, live_intensity)
 	if e.is_empty():
-		return {"color": Color.WHITE, "hue": 0.0, "gradient": 0.0,
-			"saturation": 1.0, "brightness": 1.0}
-	var tint := Color.WHITE
-	var color_str := str(e.get("color", "")).strip_edges()
-	if color_str != "":
-		tint = Color.from_string(color_str, Color.WHITE)
-	# 饱和度/亮度倍率（HSV 空间，shader 里在 hue_shift 之后乘）
-	var sat := 1.0
-	var val := 1.0
-	# 低饱和区域染色（190+ 深蓝数字）
-	var desat := Color.WHITE
-	var desat_amt := 0.0
-	if e.has("saturation"):
-		# 新式条目（2026-12-06 超顶超）：`saturation` 是饱和倍率，`brightness` **当亮度倍率**，
-		# 不再走下面旧的「±100 = 黑/白、其余 = tint 亮度百分比」语义。
-		sat = maxf(0.0, float(e.get("saturation", 1.0)))
-		val = maxf(0.0, float(e.get("brightness", 1.0)))
-		var ds := str(e.get("desat_tint", "")).strip_edges()
-		if ds != "":
-			desat = Color.from_string(ds, Color.WHITE)
-			desat_amt = clampf(float(e.get("desat_tint_amount", 0.0)), 0.0, 1.0)
-	else:
-		# 旧式 brightness（兼容历史效果）：[-100,100] 的 tint 亮度覆盖
-		var brightness := float(e.get("brightness", 0.0))
-		if brightness <= -100.0:
-			tint = Color.BLACK
-		elif brightness >= 100.0:
-			tint = Color.WHITE
-		elif brightness != 0.0:
-			var k := clampf(1.0 + brightness / 100.0, 0.0, 2.0)
-			tint = Color(tint.r * k, tint.g * k, tint.b * k, tint.a)
+		return {}
+	var r_curve := float(e.get("r_curve", -1.0))
+	var g_curve := float(e.get("g_curve", -1.0))
+	var b_curve := float(e.get("b_curve", -1.0))
+	# B 通道渐变：170→190 随强度线性。数据分两条（170 档只有 r_curve、190 档才有 b_curve），
+	# 所以 170~189 当前命中的 170 条目本身没有 b_curve → **向前查找**同图标 190 档的 b_curve，
+	# 用它的目标值 + (kt-170)/20 权重做连续渐变（190+ 命中 190 条目，权重=1）。
+	var b_mix := 0.0
+	if b_curve < 0.0:
+		var e_next := IconPacksLoader.effect_for(icon_pack, id, RGB_RAMP_TO)
+		var bc_next := float(e_next.get("b_curve", -1.0))
+		if bc_next >= 0.0 and live_intensity < RGB_RAMP_TO:
+			b_curve = bc_next
+	if b_curve >= 0.0:
+		b_mix = clampf((live_intensity - RGB_RAMP_FROM) / maxf(RGB_RAMP_TO - RGB_RAMP_FROM, 0.001),
+			0.0, 1.0)
 	return {
-		"color": tint,
-		"hue": float(e.get("hue_shift", 0.0)),
-		"hue_target": float(e.get("hue_target", -1.0)),
-		"hue_target_pull": clampf(float(e.get("hue_target_pull", 1.0)), 0.0, 1.0),
-		"whiten": clampf(float(e.get("whiten", 0.0)), 0.0, 1.0),
-		"r_curve": float(e.get("r_curve", -1.0)),
-		"b_curve": float(e.get("b_curve", -1.0)),
+		"r_curve": r_curve,
+		"g_curve": g_curve,
+		"b_curve": b_curve,
+		"r_mix": 1.0 if r_curve >= 0.0 else 0.0,
+		"g_mix": 1.0 if g_curve >= 0.0 else 0.0,
+		"b_mix": b_mix,
 		"gradient": maxf(0.0, float(e.get("gradient", 0.0))),
-		"saturation": sat,
-		"brightness": val,
-		"desat_tint": desat,
-		"desat_tint_amount": desat_amt,
 	}
 
 
-## 重新计算目标色（图标切换时调用）
-func _reset_tint_target() -> void:
-	var t := _target_tint()
-	_tint_target = t["color"]
-	_hue_target = float(t.get("hue", 0.0))
-	_hue_tgt_target = float(t.get("hue_target", -1.0))
-	_hue_pull_target = float(t.get("hue_target_pull", 1.0))
-	_whiten_target = float(t.get("whiten", 0.0))
+## 重新计算目标通道（图标切换/强度变化时调用）
+func _reset_channels_target() -> void:
+	var t := _target_channels()
 	_r_curve_target = float(t.get("r_curve", -1.0))
+	_g_curve_target = float(t.get("g_curve", -1.0))
 	_b_curve_target = float(t.get("b_curve", -1.0))
-	_sat_target = float(t.get("saturation", 1.0))
-	_bright_target = float(t.get("brightness", 1.0))
-	_desat_target = t.get("desat_tint", Color.WHITE)
-	_desat_amt_target = float(t.get("desat_tint_amount", 0.0))
-	_tint_gradient = float(t["gradient"])
-	if _tint_gradient <= 0.0:
-		_tint_shown = _tint_target
-		_hue_shown = _hue_target
-		_hue_tgt_shown = _hue_tgt_target
-		_hue_pull_shown = _hue_pull_target
-		_whiten_shown = _whiten_target
+	_r_mix_target = float(t.get("r_mix", 0.0))
+	_g_mix_target = float(t.get("g_mix", 0.0))
+	_b_mix_target = float(t.get("b_mix", 0.0))
+	_channel_gradient = float(t.get("gradient", 0.0))
+	if _channel_gradient <= 0.0:
 		_r_curve_shown = _r_curve_target
+		_g_curve_shown = _g_curve_target
 		_b_curve_shown = _b_curve_target
-		_sat_shown = _sat_target
-		_bright_shown = _bright_target
-		_desat_shown = _desat_target
-		_desat_amt_shown = _desat_amt_target
+		_r_mix_shown = _r_mix_target
+		_g_mix_shown = _g_mix_target
+		_b_mix_shown = _b_mix_target
 
 
-func _apply_video_tint() -> void:
+func _apply_channel_tint() -> void:
 	for p in [_icon_video, _icon_video_prev]:
 		if p != null and p.material is ShaderMaterial:
-			(p.material as ShaderMaterial).set_shader_parameter("tint", _tint_shown)
-			(p.material as ShaderMaterial).set_shader_parameter("hue_shift_deg", _hue_shown)
-			(p.material as ShaderMaterial).set_shader_parameter("hue_target_deg", _hue_tgt_shown)
-			(p.material as ShaderMaterial).set_shader_parameter("hue_target_pull", _hue_pull_shown)
-			(p.material as ShaderMaterial).set_shader_parameter("whiten", _whiten_shown)
 			(p.material as ShaderMaterial).set_shader_parameter("r_curve", _r_curve_shown)
+			(p.material as ShaderMaterial).set_shader_parameter("g_curve", _g_curve_shown)
 			(p.material as ShaderMaterial).set_shader_parameter("b_curve", _b_curve_shown)
-			(p.material as ShaderMaterial).set_shader_parameter("saturation", _sat_shown)
-			(p.material as ShaderMaterial).set_shader_parameter("brightness", _bright_shown)
-			(p.material as ShaderMaterial).set_shader_parameter("desat_tint", _desat_shown)
-			(p.material as ShaderMaterial).set_shader_parameter("desat_tint_amount", _desat_amt_shown)
+			(p.material as ShaderMaterial).set_shader_parameter("r_mix", _r_mix_shown)
+			(p.material as ShaderMaterial).set_shader_parameter("g_mix", _g_mix_shown)
+			(p.material as ShaderMaterial).set_shader_parameter("b_mix", _b_mix_shown)
 			(p.material as ShaderMaterial).set_shader_parameter("tier_hue_deg", _tier_hue_shown)
 
 
@@ -1049,88 +996,51 @@ func _process(delta: float) -> void:
 		_tier_hue_shown = lerpf(_tier_hue_shown, _tier_hue_target, minf(1.0, delta / 0.25))
 		if absf(_tier_hue_shown - _tier_hue_target) <= 0.05:
 			_tier_hue_shown = _tier_hue_target
-		_apply_video_tint()
+		_apply_channel_tint()
 
-	# effect 的 gradient：每帧向目标色线性逼近（用户 2026-11-06）
-	var tint_diff := not _tint_shown.is_equal_approx(_tint_target)
-	var hue_diff := absf(_hue_shown - _hue_target) > 0.01
-	var sat_diff := absf(_sat_shown - _sat_target) > 0.001
-	var bright_diff := absf(_bright_shown - _bright_target) > 0.001
-	var desat_diff := not _desat_shown.is_equal_approx(_desat_target) \
-		or absf(_desat_amt_shown - _desat_amt_target) > 0.001
-	# 目标色相模式：-1 ↔ 有效值 的切换直接跳（避免从 -1 渐变经过 0° 红色）
-	var tgt_mode_diff := (_hue_tgt_shown < 0.0) != (_hue_tgt_target < 0.0)
-	var tgt_diff := tgt_mode_diff or absf(_hue_tgt_shown - _hue_tgt_target) > 0.01
-	var pull_diff := absf(_hue_pull_shown - _hue_pull_target) > 0.001
-	var whiten_diff := absf(_whiten_shown - _whiten_target) > 0.001
-	# 通道重映射：-1 ↔ 有效值 的切换直接跳（避免从 -1 渐变出现半开通道）
+	# effect 的 RGB 曲线渐变（2026-12-06 定稿）：曲线值 + mix 权重都按 gradient 平滑过渡。
+	#   · 曲线 -1 ↔ 0/1 切换直接跳（避免从 -1 渐变出负数/半开通道）
+	#   · mix 权重做渐变：r_mix 0→1 就是「跨 170 后约 1 秒渐变成红色为 0」；
+	#     b_mix 由强度 170→190 连续变化，同样按 gradient 平滑。
 	var r_mode_diff := (_r_curve_shown < 0.0) != (_r_curve_target < 0.0)
+	var g_mode_diff := (_g_curve_shown < 0.0) != (_g_curve_target < 0.0)
 	var b_mode_diff := (_b_curve_shown < 0.0) != (_b_curve_target < 0.0)
-	var r_diff := r_mode_diff or absf(_r_curve_shown - _r_curve_target) > 0.001
-	var b_diff := b_mode_diff or absf(_b_curve_shown - _b_curve_target) > 0.001
-	if tint_diff or hue_diff or sat_diff or bright_diff or desat_diff \
-			or tgt_diff or pull_diff or whiten_diff or r_diff or b_diff:
-		if _tint_gradient > 0.0:
-			var k := minf(1.0, delta / _tint_gradient)
-			_tint_shown = _tint_shown.lerp(_tint_target, k)
-			_hue_shown = lerpf(_hue_shown, _hue_target, k)
-			if tgt_mode_diff:
-				_hue_tgt_shown = _hue_tgt_target
-			else:
-				_hue_tgt_shown = lerpf(_hue_tgt_shown, _hue_tgt_target, k)
-				if absf(_hue_tgt_shown - _hue_tgt_target) <= 0.01:
-					_hue_tgt_shown = _hue_tgt_target
-			_hue_pull_shown = lerpf(_hue_pull_shown, _hue_pull_target, k)
-			_whiten_shown = lerpf(_whiten_shown, _whiten_target, k)
-			if r_mode_diff:
-				_r_curve_shown = _r_curve_target
-			else:
-				_r_curve_shown = lerpf(_r_curve_shown, _r_curve_target, k)
-				if absf(_r_curve_shown - _r_curve_target) <= 0.001:
-					_r_curve_shown = _r_curve_target
-			if b_mode_diff:
-				_b_curve_shown = _b_curve_target
-			else:
-				_b_curve_shown = lerpf(_b_curve_shown, _b_curve_target, k)
-				if absf(_b_curve_shown - _b_curve_target) <= 0.001:
-					_b_curve_shown = _b_curve_target
-			_sat_shown = lerpf(_sat_shown, _sat_target, k)
-			_bright_shown = lerpf(_bright_shown, _bright_target, k)
-			_desat_shown = _desat_shown.lerp(_desat_target, k)
-			_desat_amt_shown = lerpf(_desat_amt_shown, _desat_amt_target, k)
-			if _tint_shown.is_equal_approx(_tint_target):
-				_tint_shown = _tint_target
-			if absf(_hue_shown - _hue_target) <= 0.01:
-				_hue_shown = _hue_target
-			if absf(_hue_pull_shown - _hue_pull_target) <= 0.001:
-				_hue_pull_shown = _hue_pull_target
-			if absf(_whiten_shown - _whiten_target) <= 0.001:
-				_whiten_shown = _whiten_target
+	var chan_diff := r_mode_diff or g_mode_diff or b_mode_diff \
+		or absf(_r_curve_shown - _r_curve_target) > 0.001 \
+		or absf(_g_curve_shown - _g_curve_target) > 0.001 \
+		or absf(_b_curve_shown - _b_curve_target) > 0.001 \
+		or absf(_r_mix_shown - _r_mix_target) > 0.001 \
+		or absf(_g_mix_shown - _g_mix_target) > 0.001 \
+		or absf(_b_mix_shown - _b_mix_target) > 0.001
+	if chan_diff:
+		if _channel_gradient > 0.0:
+			var k := minf(1.0, delta / _channel_gradient)
+			_r_curve_shown = _r_curve_target if r_mode_diff else lerpf(_r_curve_shown, _r_curve_target, k)
+			_g_curve_shown = _g_curve_target if g_mode_diff else lerpf(_g_curve_shown, _g_curve_target, k)
+			_b_curve_shown = _b_curve_target if b_mode_diff else lerpf(_b_curve_shown, _b_curve_target, k)
+			_r_mix_shown = lerpf(_r_mix_shown, _r_mix_target, k)
+			_g_mix_shown = lerpf(_g_mix_shown, _g_mix_target, k)
+			_b_mix_shown = lerpf(_b_mix_shown, _b_mix_target, k)
+			if absf(_r_mix_shown - _r_mix_target) <= 0.001:
+				_r_mix_shown = _r_mix_target
+			if absf(_g_mix_shown - _g_mix_target) <= 0.001:
+				_g_mix_shown = _g_mix_target
+			if absf(_b_mix_shown - _b_mix_target) <= 0.001:
+				_b_mix_shown = _b_mix_target
 			if absf(_r_curve_shown - _r_curve_target) <= 0.001:
 				_r_curve_shown = _r_curve_target
+			if absf(_g_curve_shown - _g_curve_target) <= 0.001:
+				_g_curve_shown = _g_curve_target
 			if absf(_b_curve_shown - _b_curve_target) <= 0.001:
 				_b_curve_shown = _b_curve_target
-			if absf(_sat_shown - _sat_target) <= 0.001:
-				_sat_shown = _sat_target
-			if absf(_bright_shown - _bright_target) <= 0.001:
-				_bright_shown = _bright_target
-			if _desat_shown.is_equal_approx(_desat_target):
-				_desat_shown = _desat_target
-			if absf(_desat_amt_shown - _desat_amt_target) <= 0.001:
-				_desat_amt_shown = _desat_amt_target
 		else:
-			_tint_shown = _tint_target
-			_hue_shown = _hue_target
-			_hue_tgt_shown = _hue_tgt_target
-			_hue_pull_shown = _hue_pull_target
-			_whiten_shown = _whiten_target
 			_r_curve_shown = _r_curve_target
+			_g_curve_shown = _g_curve_target
 			_b_curve_shown = _b_curve_target
-			_sat_shown = _sat_target
-			_bright_shown = _bright_target
-			_desat_shown = _desat_target
-			_desat_amt_shown = _desat_amt_target
-		_apply_video_tint()
+			_r_mix_shown = _r_mix_target
+			_g_mix_shown = _g_mix_target
+			_b_mix_shown = _b_mix_target
+		_apply_channel_tint()
 	if _icon_fading:
 		_icon_fade = maxf(0.0, _icon_fade - delta / ICON_FADE_SECONDS)
 		_apply_video_alpha()
