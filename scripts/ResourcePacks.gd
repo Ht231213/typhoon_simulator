@@ -17,7 +17,7 @@ extends RefCounted
 ## music 是目录级（titlescreen/simulation），随机取文件，不是 ID。
 
 const PACK_ROOT_RES := "res://resources"
-const PACK_VERSION := 8
+const PACK_VERSION := 9
 const META_FILES := ["pack.json", "effects.json", "options.json"]
 
 
