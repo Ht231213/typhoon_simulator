@@ -16,11 +16,11 @@
       "bgs": "mainicon.bgs.c5_170",
       "gradient": 1.0,
       "r_curve": 0.0,
-      "r_range": [170.0, 180.0],
+      "r_range": [170.0, 172.0],
       "b_curve": 1.0,
       "b_range": [169.0, 171.0],
       "g_lut": "lut.green_RGB",
-      "g_range": [180.0, 185.0],
+      "g_range": [175.0, 180.0],
       "speed": 170.0
     }
   },
@@ -41,11 +41,11 @@
       "bgs": "mainicon.bgs.c5_170",
       "gradient": 1.0,
       "r_curve": 0.0,
-      "r_range": [170.0, 180.0],
+      "r_range": [170.0, 172.0],
       "b_curve": 1.0,
       "b_range": [169.0, 171.0],
       "g_lut": "lut.green_RGB",
-      "g_range": [180.0, 185.0],
+      "g_range": [175.0, 180.0],
       "speed": 170.0
     }
   },
