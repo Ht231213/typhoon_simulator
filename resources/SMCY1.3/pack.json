@@ -1,5 +1,6 @@
 {
   "icon_type": "adv_extend",
+    "icon_size": 130,
   "pack": {
     "icon": "icon.png",
     "intro": "SMCY 1.3 资源包（由旧 index.json 迁移）。",
