@@ -419,7 +419,16 @@ static func _load_video(path: String) -> VideoStream:
 
 static func _load_texture(path: String) -> Texture2D:
 	if path.begins_with("res://"):
-		return load(path) as Texture2D
+		var t := load(path) as Texture2D
+		if t != null:
+			return t
+		# 未经过 import 的 res 文件（开发期直接拷入 resources/ 的 png，如 1D LUT 图）
+		# → 按磁盘文件读，保证数据包新增图片无需重启编辑器导入
+		var gp := ProjectSettings.globalize_path(path)
+		var gimg := Image.new()
+		if gimg.load(gp) == OK:
+			return ImageTexture.create_from_image(gimg)
+		return null
 	var img := Image.new()
 	if img.load(path) != OK:
 		return null

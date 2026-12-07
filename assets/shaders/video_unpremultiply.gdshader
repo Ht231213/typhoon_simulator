@@ -11,15 +11,31 @@ shader_type canvas_item;
 // 并且必须用预乘混合（blend_premul_alpha），否则半透明处又会变暗 —— 等于没修。
 render_mode blend_premul_alpha;
 
-// ------------------------- RGB 三条通道曲线（2026-12-06 用户最终方案）-------------------------
-// 每个通道：-1 = 不改；0~1 = 把该通道渐变到该目标值。
-// 渐变权重 mix（0~1）由 PathLayer 控制：
-//   · r_mix：跨 170 时 0→1（约 1 秒 gradient 过渡）
-//   · b_mix：170→190 随强度线性从 0→1（170 时 B 保持原值，190 时 B=1）
-//   · g_mix / g_curve：本数据不用（保持原图 G），保留通用能力
+// ------------------------- RGB 三条通道曲线（2026-12-06 定案 + 2026-12-07 色调曲线扩展）---------
+// 两种写法（每个通道独立）：
+//   ① 常量：`r_curve: 0.0` → 该通道整体渐变到常量（mix 权重控制进度）
+//   ② **色调曲线**：`r_curve: [[0,0],[26,127],[255,255]]`（0~255 控制点，逐点采样）
+//      → g_out = curve(g_in)，保留原通道的明暗层次，不会变成纯色。
+// PathLayer 把 0~255 的曲线点归一化成 0~1，并上传 `*_curve_pts[]` + `*_curve_n`。
+const int CURVE_MAX = 8;
 uniform float r_curve : hint_range(-1.0, 1.0) = -1.0;
 uniform float g_curve : hint_range(-1.0, 1.0) = -1.0;
 uniform float b_curve : hint_range(-1.0, 1.0) = -1.0;
+uniform int r_curve_n = 0;
+uniform int g_curve_n = 0;
+uniform int b_curve_n = 0;
+uniform vec2 r_curve_pts[CURVE_MAX];
+uniform vec2 g_curve_pts[CURVE_MAX];
+uniform vec2 b_curve_pts[CURVE_MAX];
+// ------------------------- 1D LUT 图片（2026-12-07 用户要求，png 一条 1D LUT 图）-----------------
+// 图片按「x = 输入值 0~255，像素通道 = 输出」解码：`g_lut` 取图片 G 通道、r_lut 取 R、b_lut 取 B。
+// 写了 `*_lut` 时**优先用 LUT 图片**（覆盖同通道的控制点/常量写法）。
+uniform sampler2D r_lut_tex : hint_default_white;
+uniform sampler2D g_lut_tex : hint_default_white;
+uniform sampler2D b_lut_tex : hint_default_white;
+uniform int r_lut_on = 0;
+uniform int g_lut_on = 0;
+uniform int b_lut_on = 0;
 uniform float r_mix : hint_range(0.0, 1.0) = 0.0;
 uniform float g_mix : hint_range(0.0, 1.0) = 0.0;
 uniform float b_mix : hint_range(0.0, 1.0) = 0.0;
@@ -45,6 +61,46 @@ vec3 hsv2rgb(vec3 c) {
 	return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
 }
 
+
+// 色调曲线采样：分段线性（控制点 x 升序，0~1），v 超出两端用端点值。
+float curve_sample(float v, vec2 pts[CURVE_MAX], int n) {
+	if (n < 2) {
+		return v;
+	}
+	float x = clamp(v, 0.0, 1.0);
+	for (int i = 1; i < n; i++) {
+		if (x <= pts[i].x) {
+			float dx = max(pts[i].x - pts[i - 1].x, 1.0e-5);
+			float t = (x - pts[i - 1].x) / dx;
+			return mix(pts[i - 1].y, pts[i].y, t);
+		}
+	}
+	return pts[n - 1].y;
+}
+
+
+// 单通道应用：LUT 图片优先 → 曲线点 → 常量（都没有则直通），最后按 w 与输入混合。
+// lut_on=1 时 lut_v 已由调用方从 LUT 图片采样得到。
+float apply_channel(float v, float constant, int n, vec2 pts[CURVE_MAX], float w,
+		int lut_on, float lut_v) {
+	if (w <= 0.001) {
+		return v;
+	}
+	float target = v;
+	bool active = false;
+	if (lut_on == 1) {
+		target = lut_v;
+		active = true;
+	} else if (n >= 2) {
+		target = curve_sample(v, pts, n);
+		active = true;
+	} else if (constant >= 0.0) {
+		target = constant;
+		active = true;
+	}
+	return active ? mix(v, target, w) : v;
+}
+
 void fragment() {
 	vec4 c = texture(TEXTURE, UV);
 	float a = max(c.r, max(c.g, c.b));
@@ -56,19 +112,25 @@ void fragment() {
 		rgb = hsv2rgb(hsv);
 	}
 	// RGB 通道曲线（最后覆盖，带渐变权重）：
-	//   R 通道 -> r_curve（190+ 为 0：红压到底）
-	//   B 通道 -> b_curve（190+ 为 1：蓝拉满；170→190 由 b_mix 从原值渐变到 1）
-	//   G 通道保持（g_curve=-1 时不动）→ 最终 ≈ (0, G, 1) 亮青蓝
-	// 输出仍是预乘 rgb × alpha → alpha=0 的黑底/透明区域不会被填成亮蓝。
-	if (r_mix > 0.001 && r_curve >= 0.0) {
-		rgb.r = mix(rgb.r, r_curve, r_mix);
+	//   ① 1D LUT 图片（优先）：按输入值 x 在图片上采样对应通道（r/.r、g/.g、b/.b）
+	//   ② 曲线点：逐点采样 g_out = curve(g_in)，保留原通道层次
+	//   ③ 常量：整体渐变到常量（旧行为）
+	// 输出仍是预乘 rgb × alpha → alpha=0 的黑底/透明区域不会被填成亮色。
+	float r_lut_v = 0.0;
+	float g_lut_v = 0.0;
+	float b_lut_v = 0.0;
+	if (r_lut_on == 1) {
+		r_lut_v = texture(r_lut_tex, vec2(clamp(rgb.r, 0.0, 1.0), 0.5)).r;
 	}
-	if (g_mix > 0.001 && g_curve >= 0.0) {
-		rgb.g = mix(rgb.g, g_curve, g_mix);
+	if (g_lut_on == 1) {
+		g_lut_v = texture(g_lut_tex, vec2(clamp(rgb.g, 0.0, 1.0), 0.5)).g;
 	}
-	if (b_mix > 0.001 && b_curve >= 0.0) {
-		rgb.b = mix(rgb.b, b_curve, b_mix);
+	if (b_lut_on == 1) {
+		b_lut_v = texture(b_lut_tex, vec2(clamp(rgb.b, 0.0, 1.0), 0.5)).b;
 	}
+	rgb.r = apply_channel(rgb.r, r_curve, r_curve_n, r_curve_pts, r_mix, r_lut_on, r_lut_v);
+	rgb.g = apply_channel(rgb.g, g_curve, g_curve_n, g_curve_pts, g_mix, g_lut_on, g_lut_v);
+	rgb.b = apply_channel(rgb.b, b_curve, b_curve_n, b_curve_pts, b_mix, b_lut_on, b_lut_v);
 	float out_a = a * fade * COLOR.a;   // COLOR 此时是 modulate
 	COLOR = vec4(rgb * out_a, out_a);
 }
