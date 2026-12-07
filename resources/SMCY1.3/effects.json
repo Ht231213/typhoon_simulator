@@ -15,7 +15,7 @@
     "mainicon.icon.north.c5": {
       "bgs": "mainicon.bgs.c5_170",
       "gradient": 1.0,
-      "hue_shift": -50.0,
+      "r_curve": 0.0,
       "speed": 170.0
     }
   },
@@ -44,7 +44,7 @@
     "mainicon.icon.south.c5": {
       "bgs": "mainicon.bgs.c5_170",
       "gradient": 1.0,
-      "hue_shift": -50.0,
+      "r_curve": 0.0,
       "speed": 170.0
     }
   },
