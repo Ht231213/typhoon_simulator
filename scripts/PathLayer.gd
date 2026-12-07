@@ -21,6 +21,15 @@ const VIDEO_SHADER := preload("res://assets/shaders/video_unpremultiply.gdshader
 const ICON_DIAMETER_FALLBACK := 100.0
 ## 登陆特效视频的显示直径（世界像素）
 const LANDFALL_VIDEO_DIAMETER := 150.0
+## 登陆状态条（2026-12-07 用户要求多实例）：
+##   · 每次登陆独立一条，互不覆盖；从屏幕底部移入 → 登陆点下方 20px；2.0x → 1.0x 缩放；
+##   · 之后随生命周期逐渐上移/淡出；只显示登陆风速 + 气压（不再显示等级文字）。
+const LANDFALL_TEXT_TTL := 3.0        # 存活秒数
+const LANDFALL_TEXT_INTRO := 0.5      # 从屏幕底部移入 + 缩放归位的时长
+const LANDFALL_TEXT_BELOW := 20.0     # 最终位置：登陆点下方像素
+const LANDFALL_TEXT_DRIFT := 20.0     # 生命周期内逐渐上移的像素
+const LANDFALL_TEXT_FADE := 0.7       # 末尾淡出时长
+const LANDFALL_TEXT_MAX := 8          # 同屏最多保留条数
 ## 粒子 / 瞬间特效的显示直径
 const FX_ERI_SIZE := 170.0
 const FX_NOTE_TS_SIZE := 140.0
@@ -1096,14 +1105,14 @@ func set_storm_meta(display_name: String, peak_kt: float, named: bool) -> void:
 	_redraw_icon()
 
 
-## 登陆时显示「145kt C5 910 mb」：字体（上段色）与外圈（下段色）都按**登陆时的等级 kt** 取色
-## ⚠ 2026-12-06 用户要求「外圈颜色跟着等级变」：之前外圈取的是**历史峰值**的等级，
-##   登陆强度低于峰值时外圈颜色和文字里的等级对不上（例：峰值 C5、登陆 TS 时外圈还是品红）。
+## 登陆时显示「145 kt 910 mb」：每次登陆**独立一条**，可多条同时存在（用户 2026-12-07）。
+## 字体（上段色）与外圈（下段色）都按**登陆时的等级 kt** 取色。
 func spawn_landfall_text(world_pos: Vector2, kt: float, peak_kt: float, pressure_hpa: float) -> void:
-	# 下一次登陆刷新旧文字，不叠加
-	landfall_texts.clear()
 	landfall_texts.append({"pos": world_pos, "kt": kt, "peak": peak_kt,
-		"mb": pressure_hpa, "age": 0.0, "ttl": 2.5})
+		"mb": pressure_hpa, "age": 0.0, "ttl": LANDFALL_TEXT_TTL})
+	# 只保留最新 N 条，避免极端连击时无限增长
+	while landfall_texts.size() > LANDFALL_TEXT_MAX:
+		landfall_texts.pop_front()
 	_redraw_icon()
 
 
@@ -1275,21 +1284,31 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 			ci.draw_string(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
 				-1, fs, Color(1, 1, 1, 0.95 * da))
 	for tx in (landfall_texts if GameSettings.show_landfall_info else []):
-		var tt2 := float(tx["age"]) / float(tx["ttl"])
-		var fade2 := clampf(1.0 - tt2, 0.0, 1.0)
+		# 每条独立动画（2026-12-07 用户要求多实例）：
+		#   · 0~INTRO：从屏幕最下方移入登陆点下方 20px，同时字号 2.0x → 1.0x
+		#   · 之后：随寿命逐渐上移（DRIFT px）+ 末尾淡出
+		var age := float(tx["age"])
+		var ttl := float(tx["ttl"])
+		var intro := clampf(age / LANDFALL_TEXT_INTRO, 0.0, 1.0)
+		var ie := 1.0 - pow(1.0 - intro, 3.0)          # ease-out cubic
+		var scale := 1.0 + (2.0 - 1.0) * (1.0 - ie)    # 2.0x → 1.0x
 		var fnt3 := ThemeDB.fallback_font
-		var fs3 := 20
+		var fs3 := maxi(8, int(roundf(20.0 * scale)))
 		var kt2 := float(tx["kt"])
-		var label3 := "%dkt %s %d mb" % [int(roundf(kt2)),
-			Const.category_short(Const.category_from_wind(kt2)),
-			int(roundf(float(tx["mb"])))]
+		# 只显示登陆风速 + 气压（用户 2026-12-07：不再显示等级文字）
+		var label3 := "%d kt  %d mb" % [int(roundf(kt2)), int(roundf(float(tx["mb"])))]
 		var w3 := fnt3.get_string_size(label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3).x
-		var p3: Vector2 = tx["pos"] + Vector2(-w3 * 0.5, -58.0 - 18.0 * tt2)
-		# 外圈 = 下段色（暗），按**登陆时等级**取色（2026-12-06：跟随文字里的等级，不再用峰值）
+		var target_p := Vector2(float(tx["pos"].x) - w3 * 0.5,
+			float(tx["pos"].y) + LANDFALL_TEXT_BELOW - LANDFALL_TEXT_DRIFT * (age / ttl))
+		var bottom_p := Vector2(target_p.x, Const.MAP_H + 80.0)   # 屏幕最下方
+		var p3 := bottom_p.lerp(target_p, ie)
+		var fade3 := minf(1.0, age / 0.12) \
+			* clampf((ttl - age) / LANDFALL_TEXT_FADE, 0.0, 1.0)
+		# 外圈 = 下段色（暗），按**登陆时等级**取色
 		ci.draw_string_outline(fnt3, p3, label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3, 4,
-			Color(_name_color("bottom", kt2), fade2 * 0.9 * da))
+			Color(_name_color("bottom", kt2), fade3 * 0.9 * da))
 		ci.draw_string(fnt3, p3, label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3,
-			Color(_name_color("top", kt2), fade2 * da))
+			Color(_name_color("top", kt2), fade3 * da))
 
 
 ## 名称/登陆文字颜色：数据包 colors.json 优先，缺失回落内置表
