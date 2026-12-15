@@ -51,3 +51,7 @@ test.ogg.import
 # 数据包素材不做 Godot 导入（外置资源，运行时直接读文件）
 resources/**/*.uid
 resources/**/*.import
+
+# 版权受限素材：不进源码仓库（只在本地测试用）
+resources/SMCY1.3/music/
+resources/SMCY1.3/front/*创中黑*
