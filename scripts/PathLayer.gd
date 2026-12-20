@@ -26,7 +26,7 @@ const LANDFALL_VIDEO_DIAMETER := 150.0
 ##   · 之后随生命周期逐渐上移/淡出；只显示登陆风速 + 气压（不再显示等级文字）。
 const LANDFALL_TEXT_TTL := 3.0        # 存活秒数
 const LANDFALL_TEXT_INTRO := 0.5      # 从屏幕底部移入 + 缩放归位的时长
-const LANDFALL_TEXT_BELOW := 20.0     # 最终位置：登陆点下方像素
+const LANDFALL_TEXT_BELOW := 40.0     # 最终位置：登陆点下方像素（2026-12-20 用户：再向下 20px）
 const LANDFALL_TEXT_DRIFT := 20.0     # 生命周期内逐渐上移的像素
 const LANDFALL_TEXT_FADE := 0.7       # 末尾淡出时长
 const LANDFALL_TEXT_MAX := 8          # 同屏最多保留条数

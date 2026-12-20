@@ -2,6 +2,7 @@
   "options": [
     {
       "title": "启用扩展图标",
+      "default": false,
       "objects": [
         "mainicon.icon.north.ts_plus",
         "mainicon.icon.north.c2_minus",

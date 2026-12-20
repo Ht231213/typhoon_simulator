@@ -139,12 +139,14 @@ static func parse_options_text(text: String) -> Array[Dictionary]:
 						out.append({
 							"title": str(d.get("title", "")),
 							"objects": _to_string_array(d.get("objects", [])),
+							# 2026-12-20：可选 default（没存过时用）；缺省 true（旧行为）
+							"default": bool(d.get("default", true)),
 						})
 			if not out.is_empty():
 				return out
-	# 容错：从原文里抓每个 "title" ... "objects" 列表
+	# 容错：从原文里抓每个 "title" ... "objects" 列表（附带可选 default）
 	var re := RegEx.new()
-	re.compile('"title"\\s*:\\s*"([^"]*)"[\\s\\S]*?"objects"\\s*:\\s*\\[([\\s\\S]*?)\\]')
+	re.compile('"title"\\s*:\\s*"([^"]*)"[\\s\\S]*?"objects"\\s*:\\s*\\[([\\s\\S]*?)\\](?:\\s*,\\s*"default"\\s*:\\s*(true|false))?')
 	for m in re.search_all(text):
 		var objs: Array[String] = []
 		var obj_text := m.get_string(2)
@@ -152,7 +154,11 @@ static func parse_options_text(text: String) -> Array[Dictionary]:
 		re2.compile('"([^"]+)"')
 		for mm in re2.search_all(obj_text):
 			objs.append(mm.get_string(1))
-		out.append({"title": m.get_string(1), "objects": objs})
+		var def_val := true
+		var ds := m.get_string(3)
+		if ds != "":
+			def_val = ds == "true"
+		out.append({"title": m.get_string(1), "objects": objs, "default": def_val})
 	return out
 
 

@@ -195,9 +195,20 @@ func set_show_storm_names(enabled: bool) -> void:
 	changed.emit()
 
 
+## 2026-12-20：没存过时取该选项在 options.json 里的 `default`（缺省 true）；
+## 例：SMCY 的「启用扩展图标」default=false → 新档默认不启用；另两个选项没写 default → 仍 true。
+func _pack_option_default(pack: String, title: String) -> bool:
+	for opt in IconPacksLoader.load_options(pack):
+		if str(opt.get("title", "")) == title:
+			return bool(opt.get("default", true))
+	return true
+
+
 func pack_option_enabled(pack: String, title: String) -> bool:
 	var d: Dictionary = pack_option_states.get(pack, {})
-	return bool(d.get(title, true))
+	if d.has(title):
+		return bool(d[title])
+	return _pack_option_default(pack, title)
 
 
 func set_pack_option(pack: String, title: String, enabled: bool) -> void:
