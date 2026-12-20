@@ -1978,7 +1978,7 @@ func status_state_lines() -> PackedStringArray:
 	elif paused:
 		state = "已暂停"
 	if GameSettings.pause_timeline:
-		state += " · 暂停季节"
+		state += " · 固定季节 %d 月" % clampi(GameSettings.season_fixed_month, 1, 12)
 	out.append("状态：%s" % state)
 	out.append("运行时长：%d 模拟日（第 %d 年）" % [SimClock.total_days, SimClock.year])
 	out.append("台风：本年完成 %d 场 · 进行中 %d 场（上限 %d）" % [

@@ -120,10 +120,12 @@ var wind_unit_index := 0
 ## ⚠ 用户 2026-11-10：**默认关闭**（之前是默认开）。方案包是否「有这个能力」看
 ##   index.json 的 `tier_variants: true`（决定勾选框是否显示），默认值本身由这里决定。
 var tier_variants := false
-## 2026-12-20 语义：「暂停时间轴」实际只暂停季节（冻结 seasonal_sst_amplitude 的季节值）；
-## 日历照常推进、最佳路径记录照常。键名 pause_timeline 保留（避免 settings 迁移）。
-## 放在「环境参数」里算作弊项：冻结季节变化会改变难度。
+## 2026-12-20：UI「固定季节」的开关（键名 pause_timeline 保留，避免 settings 迁移）。
+## 勾选后海温季节增幅固定按 season_fixed_month 算；日期照常推进、最佳路径记录照常。
+## 放在「环境参数」里算作弊项：固定季节会改变难度。
 var pause_timeline := false
+## 2026-12-20：「固定季节」选定的月份 1~12；0 = 还没设过 → 勾选时自动填当前月。
+var season_fixed_month := 0
 ## 是否在游戏里显示台风路径折线（当前 + 历史）。1.3 ④ 新增，默认开。
 ## 只影响画面显示；**导出图片始终包含全部路径**（导出和显示是两回事，用户 2026-11-22 定）。
 var show_tracks := true
@@ -159,13 +161,29 @@ static func is_builtin_pack(name: String) -> bool:
 	return BUILTIN_PACKS.has(name)
 
 
+## 「固定季节」开关（2026-12-20）。
 func set_pause_timeline(enabled: bool) -> void:
 	if enabled == pause_timeline:
 		return
 	pause_timeline = enabled
-	# 2026-12-20 用户：「暂停时间轴」= 只暂停季节（冻结 seasonal_sst_amplitude 的季节项），
-	# 日历照常推进、记录照常（键名 pause_timeline 不变，避免 settings 迁移）。
-	SimClock.set_season_paused(enabled)
+	# 勾选瞬间若还没设过月份 → 默认填当前月（SimClock.month）
+	if enabled and season_fixed_month < 1:
+		season_fixed_month = clampi(SimClock.month, 1, 12)
+	_save()
+	changed.emit()
+
+
+## 语义化别名（新 UI 用「固定季节」称呼）
+func set_season_fixed(enabled: bool) -> void:
+	set_pause_timeline(enabled)
+
+
+## 「固定季节」月份（1~12）；立即生效并写 settings.cfg
+func set_season_fixed_month(m: int) -> void:
+	m = clampi(m, 1, 12)
+	if m == season_fixed_month:
+		return
+	season_fixed_month = m
 	_save()
 	changed.emit()
 
@@ -476,6 +494,7 @@ func _save() -> void:
 	# 迁移标记（用户 2026-11-10）：写过一次之后不再强制关「等级扩展图标」
 	cfg.set_value("video", "tier_variants_migrated_v120", true)
 	cfg.set_value("sim", "pause_timeline", pause_timeline)
+	cfg.set_value("sim", "season_fixed_month", season_fixed_month)
 	cfg.set_value("sim", "show_tracks", show_tracks)
 	cfg.set_value("sim", "pack_options", JSON.stringify(pack_option_states))
 	cfg.set_value("sim", "pack_fonts", JSON.stringify(pack_fonts))
@@ -535,6 +554,8 @@ func _load() -> void:
 	if not bool(cfg.get_value("video", "tier_variants_migrated_v120", false)):
 		tier_variants = false
 	pause_timeline = bool(cfg.get_value("sim", "pause_timeline", pause_timeline))
+	# 2026-12-20：固定季节月份；缺省 0 = 没设过（SimClock._ready 会在已勾选时补当前月）
+	season_fixed_month = clampi(int(cfg.get_value("sim", "season_fixed_month", season_fixed_month)), 0, 12)
 	show_tracks = bool(cfg.get_value("sim", "show_tracks", show_tracks))
 	var po: Variant = JSON.parse_string(str(cfg.get_value("sim", "pack_options", "{}")))
 	pack_option_states = po if typeof(po) == TYPE_DICTIONARY else {}

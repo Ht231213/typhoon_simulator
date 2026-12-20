@@ -32,7 +32,7 @@ var running := false
 ## 第几年（1 起步）。非风季模式跨年时 +1，reset() 回 1。
 ## 侧栏「模拟状态」的「本年完成 N 场」用它区分年度（2026-11-22 新增）。
 var year := 1
-## 本局已运行的总模拟日（从开局累计，跨年不清零；「暂停季节」也不停日历）。
+## 本局已运行的总模拟日（从开局累计，跨年不清零；「固定季节」也不停日历）。
 ## 侧栏「运行时长」用它；reset() 回 0。
 var total_days := 0
 
@@ -68,7 +68,7 @@ func _physics_process(delta: float) -> void:
 		return
 
 	# 2026-12-20 用户：「暂停时间轴」实际只想暂停季节 → **日历照常推进**（不再早退）。
-	# 季节冻结见 seasonal_sst_amplitude() / set_season_paused()。
+	# 2026-12-20 晚改：「固定季节」= seasonal_sst_amplitude 按 GameSettings.season_fixed_month 算（见下）。
 	_day_accumulator += delta
 	var spd := seconds_per_day()
 	var guard := 0
@@ -104,8 +104,6 @@ func _advance_day() -> void:
 ## 开局 / 重开：重置日历并开始走表
 func begin() -> void:
 	reset()
-	# 2026-12-20：若设置里「暂停季节」已开（settings 里 pause_timeline=true），开局就冻结季节值
-	set_season_paused(GameSettings.pause_timeline)
 	running = true
 
 
@@ -159,25 +157,17 @@ func is_idle_speed() -> bool:
 ##   （GameSettings.seasonal_amplitude / mean_sst，出厂默认值来自 Const）。
 ##   每次现取，所以改设置后立刻生效，不用重启。
 ##
-## 2026-12-20 用户：「暂停时间轴」实际只是想暂停季节 → 只冻结本函数的季节海温值，
-## 日历/日期照常推进（SimClock._physics_process 不再早退），记录（BestTrack）照常采样。
-## 2026-11-10 的旧结论（不缓存、按当前 month 现算）只在未暂停季节时适用；
-## 暂停季节时返回 set_season_paused(true) 那一刻记下的 _season_paused_amp。
-var _season_paused := false
-var _season_paused_amp := 0.0
-
-
-## 冻结/恢复季节海温增幅：p=true 时把当前 seasonal_sst_amplitude() 的值记下来，
-## 之后不管月份怎么走都返回这个冻结值；p=false 恢复按月份实时计算。
-func set_season_paused(p: bool) -> void:
-	if p:
-		_season_paused_amp = sin(deg_to_rad((month - 5) * 30.0)) * GameSettings.seasonal_amplitude \
-			+ (GameSettings.mean_sst - 30.0)
-	_season_paused = p
+## 2026-12-20 用户：「暂停时间轴」→ 改为「固定季节」：勾选后海温季节增幅固定按所选月份算；
+## 日期照常推进、记录照常。**不再缓存冻结值**——直接读 GameSettings.season_fixed_month。
+func _ready() -> void:
+	# 旧 settings.cfg（pause_timeline=true）里没有 season_fixed_month → 首次用当前月份补上
+	if GameSettings.pause_timeline and GameSettings.season_fixed_month < 1:
+		GameSettings.season_fixed_month = clampi(month, 1, 12)
 
 
 func seasonal_sst_amplitude() -> float:
-	if _season_paused:
-		return _season_paused_amp
-	return sin(deg_to_rad((month - 5) * 30.0)) * GameSettings.seasonal_amplitude \
+	var m := month
+	if GameSettings.pause_timeline:
+		m = clampi(GameSettings.season_fixed_month, 1, 12)
+	return sin(deg_to_rad((m - 5) * 30.0)) * GameSettings.seasonal_amplitude \
 		+ (GameSettings.mean_sst - 30.0)

@@ -41,8 +41,10 @@ const ROW_FONT_SIZE := 19
 @onready var mean_sst_spin: SpinBox = %MeanSstSpin
 @onready var seasonal_amp_spin: SpinBox = %SeasonalAmpSpin
 @onready var record_disturbances_check: CheckBox = %RecordDisturbancesCheck
-## 「暂停时间轴」勾选框（2026-11-08）
+## 「固定季节」勾选框（2026-11-08 原「暂停时间轴」；仍用 pause_timeline 键）
 var pause_timeline_check: CheckBox = null
+## 固定季节月份 SpinBox（2026-12-20，和「调整日期」的 MonthSpin 一样 1~12 步长 1）
+var season_fixed_month_spin: SpinBox = null
 ## 「显示台风路径」勾选框（1.3 ④，2026-11-22）
 var show_tracks_check: CheckBox = null
 ## 「显示台风名称」勾选框（2026-11-29）
@@ -124,11 +126,26 @@ const SettingsStyleClass := preload("res://scripts/SettingsStyle.gd")
 func _build_sections() -> void:
 	# 2026-11-22：两个分组改用**1.2.0 的蓝色框**（和设置其它分组统一样式），标题替代原「── xx ──」小标题。
 	pause_timeline_check = CheckBox.new()
-	pause_timeline_check.text = "暂停季节"
+	pause_timeline_check.text = "固定季节"
 	pause_timeline_check.custom_minimum_size = Vector2(200, pause_timeline_check.custom_minimum_size.y)
 	pause_timeline_check.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	pause_timeline_check.tooltip_text = "只冻结季节海温增幅；日期照常推进、记录照常"
+	pause_timeline_check.tooltip_text = "勾选后海温的季节增幅固定按所选月份计算；日期照常推进、记录照常"
 	pause_timeline_check.toggled.connect(_on_pause_timeline_toggled)
+	# 2026-12-20：月份 SpinBox（和「调整日期」的 MonthSpin 一样：min 1 / max 12 / step 1）
+	season_fixed_month_spin = SpinBox.new()
+	season_fixed_month_spin.min_value = 1.0
+	season_fixed_month_spin.max_value = 12.0
+	season_fixed_month_spin.step = 1.0
+	var init_month: int = GameSettings.season_fixed_month if GameSettings.season_fixed_month >= 1 else SimClock.month
+	season_fixed_month_spin.value = clampi(init_month, 1, 12)
+	season_fixed_month_spin.custom_minimum_size = Vector2(90, 0)
+	season_fixed_month_spin.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	season_fixed_month_spin.tooltip_text = "固定季节的月份（1~12）；勾选「固定季节」后生效"
+	season_fixed_month_spin.value_changed.connect(_on_season_fixed_month_changed)
+	var season_fixed_row := HBoxContainer.new()
+	season_fixed_row.add_theme_constant_override("separation", 8)
+	season_fixed_row.add_child(pause_timeline_check)
+	season_fixed_row.add_child(season_fixed_month_spin)
 	# 「显示台风路径」（1.3 ④）：模拟选项（非作弊项），只影响画面，不影响导出。
 	show_tracks_check = CheckBox.new()
 	show_tracks_check.text = "显示台风路径"
@@ -161,7 +178,7 @@ func _build_sections() -> void:
 	var opt_box := SettingsStyleClass.group_box("模拟选项",
 		[mode_row, season_check, record_disturbances_check, show_tracks_check, names_row])
 	var env_box := SettingsStyleClass.group_box("环境参数（影响强度）",
-		[mean_row, amp_row, pause_timeline_check])
+		[mean_row, amp_row, season_fixed_row])
 	sep_mid2.queue_free()
 	content.add_child(opt_box)
 	content.add_child(env_box)
@@ -176,7 +193,28 @@ func _make_section_label(text_value: String) -> Label:
 
 
 func _on_pause_timeline_toggled(pressed: bool) -> void:
-	GameSettings.set_pause_timeline(pressed)
+	# 2026-12-20：勾选瞬间若还没设过月份 → 默认填当前月（SimClock.month）
+	if pressed and GameSettings.season_fixed_month < 1:
+		GameSettings.set_season_fixed_month(SimClock.month)
+	GameSettings.set_season_fixed(pressed)
+	if season_fixed_month_spin != null and GameSettings.season_fixed_month >= 1:
+		season_fixed_month_spin.set_value_no_signal(GameSettings.season_fixed_month)
+	_update_season_month_editable()
+
+
+func _on_season_fixed_month_changed(value: float) -> void:
+	var m := clampi(int(roundf(value)), 1, 12)
+	if m != GameSettings.season_fixed_month:
+		GameSettings.set_season_fixed_month(m)
+
+
+## 月份 SpinBox 只在「勾了固定季节」且「环境参数可编辑（非风季进行中）」时可用
+func _update_season_month_editable() -> void:
+	if season_fixed_month_spin == null:
+		return
+	var env_editable := not (_in_game and _season)
+	var checked := pause_timeline_check != null and pause_timeline_check.button_pressed
+	_set_editable(season_fixed_month_spin, env_editable and checked)
 
 
 ## 「显示台风路径」：只影响显示，写入 settings.cfg（1.3 ④）
@@ -250,6 +288,7 @@ func set_context(p_in_game: bool, p_season: bool) -> void:
 	_dim_label(seasonal_amp_label, not env_editable)
 	if pause_timeline_check != null:
 		_set_editable(pause_timeline_check, env_editable)
+	_update_season_month_editable()
 
 	# ④ 模拟选项（非作弊项）：记录扰动 / 显示台风路径——**风季模式下也保持可改**。
 	#    （「最佳路径数据集」已搬到设置的「导出」页，本组件不再管它。）
@@ -275,6 +314,12 @@ func refresh_from_store() -> void:
 	seasonal_amp_spin.set_value_no_signal(GameSettings.seasonal_amplitude)
 	if pause_timeline_check != null:
 		pause_timeline_check.set_pressed_no_signal(GameSettings.pause_timeline)
+	if season_fixed_month_spin != null:
+		var sm: int = GameSettings.season_fixed_month
+		if sm < 1:
+			sm = SimClock.month      # 还没设过 → 显示当前月
+		season_fixed_month_spin.set_value_no_signal(clampi(sm, 1, 12))
+		_update_season_month_editable()
 	if show_tracks_check != null:
 		show_tracks_check.set_pressed_no_signal(GameSettings.show_tracks)
 	if show_names_check != null:
@@ -304,7 +349,7 @@ func _setup_mode_options() -> void:
 
 ## SpinBox 的字号要单独补，见 ROW_FONT_SIZE 的注释。
 func _apply_spin_fonts() -> void:
-	for spin in [mean_sst_spin, seasonal_amp_spin]:
+	for spin in [mean_sst_spin, seasonal_amp_spin, season_fixed_month_spin]:
 		(spin as SpinBox).get_line_edit().add_theme_font_size_override(
 			"font_size", ROW_FONT_SIZE)
 
