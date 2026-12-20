@@ -1304,11 +1304,12 @@ func draw_icon_layer(ci: CanvasItem) -> void:
 		_draw_procedural_icon_on(ci, c)
 
 
-## 2026-12-20 用户：名称文字描边对齐参考图 →「白色内描边很粗；外侧彩色描边很细」。
-## 三层（先外后内）：彩色细描边 → 白色粗描边 → 白填充；宽度按字号等比缩放
-## （基准 fs=20：彩色 8px、白 6px → 露出的彩色外环约 2px）。旧名称/登陆文字同款。
-const TEXT_STROKE_COLOR_PX := 8.0
-const TEXT_STROKE_WHITE_PX := 6.0
+## 2026-12-20 用户修正描边：**回到两层观感** —— 文字本体（白）+ 一条细彩色描边；
+## 「字本体粗一点」用很轻的**同色白描边**加粗字形（不是大粗边，不会糊）。
+## 顺序（先外后内）：彩色细描边 → 白色细描边(同填充色，加粗字形) → 白填充。
+## 宽度按字号等比缩放（基准 fs=20：彩色 4px、白 2px → 可见彩色环约 2px，字形比原来略粗）。
+const TEXT_STROKE_COLOR_PX := 4.0
+const TEXT_STROKE_WHITE_PX := 2.0
 
 
 func _draw_stroked_text(ci: CanvasItem, fnt: Font, pos: Vector2, text: String, fs: int,
