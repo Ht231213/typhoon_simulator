@@ -207,10 +207,10 @@
 
 本工程是把一个 Scratch / TurboWarp 作品移植到 Godot 4 的重制版。
 
-第三方素材：
+随包分发的第三方素材（只有这些）：
 
-- **Noto Sans SC** — SIL Open Font License 1.1（随公开资源包分发）
-- **Rajdhani**（Medium，OFL 1.1）— 可选字体，见资源包内说明
+- **Noto Sans SC** — SIL Open Font License 1.1
 - **台风图标** — 麦块姚是屑（SMCY），作者声明允许用于衍生作品，转载需标注
 - **地图** — 麦块姚是屑
-- **音乐** — 不随公开包分发（版权归各曲作者）
+
+不在公开包内：**音乐**（版权归各曲作者）、**创中黑字体**。
