@@ -162,6 +162,14 @@ func _describe(world: Vector2) -> String:
 		L.append("海温偏移 %+.2f ℃ · 冷水坑 %s" % [
 			offset, ("−%.2f ℃" % drop) if drop > 0.005 else "0.00 ℃"])
 
+	# 2026-12-21 追加：风切变大小（探针点、当前时刻；和风暴读的同一套）
+	#   = max(0, EnvField.shear(lat,lon,current_month_frac()) + EnvField.shear_noise(lat,lon))
+	#   气候态 12 月场 + 每格 AR(1) 天气扰动（kt）；陆地也显示（切变场无陆地特殊处理）。
+	var sh_clim: float = EnvField.shear(ll.y, ll.x, mf)
+	var sh_noise: float = EnvField.shear_noise(ll.y, ll.x)
+	var sh_used: float = maxf(0.0, sh_clim + sh_noise)
+	L.append("风切变 %.1f kt（气候态 %.1f + 天气扰动 %+.1f）" % [sh_used, sh_clim, sh_noise])
+
 	# ---- 地形标记（像素级判定，和物理一致；不用整格掩膜）----
 	var tags := PackedStringArray()
 	if field.is_land_at_world(world):
