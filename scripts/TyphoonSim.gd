@@ -1,6 +1,8 @@
 class_name TyphoonSim
 extends Node2D
 const ResourcePacksClass := preload("res://scripts/ResourcePacks.gd")
+## 1.3.1：1° 环境场（SST + 风切变 12 月场，月间线性插值）静态工具模块
+const EnvField := preload("res://scripts/EnvField.gd")
 ## 模拟引擎：驱动台风沿路径移动、增强、登陆、消散。
 ##
 ## 时间结构沿用原 Scratch 工程的「连续积分 + 离散计日」：
@@ -120,7 +122,7 @@ func _ready() -> void:
 	Game.begin_session()
 	paused = false
 	_year_finished = 0
-	# 风季模式下让时钟停在 12月30日 不回绕，结算时才不会漏掉跨年那一拍
+	# 风季模式下让时钟停在 12 月最后一天 不回绕，结算时才不会漏掉跨年那一拍
 	SimClock.clamp_at_year_end = season_mode
 	SimClock.begin()
 	_season_start_day = SimClock.sim_days()
@@ -166,6 +168,15 @@ func _physics_process(delta: float) -> void:
 	_update_background_sfx()
 
 
+## 1.3.1：1° 环境场 SST（月间线性/固定季节取固定月）+ mean_sst 全局偏移 − 冷水坑降温。
+## lonlat = (经度, 纬度)；mean_sst 默认 0，范围 −10~70℃。
+## （冷水坑仍跑在 192 格 OceanField 上：`field.sst` 比 sst_base 下降的 ℃ 直接减到 SST 上；
+##   单位一致（℃），旧的阈值/逻辑照旧。Cold pool 的 192 格数据仅作降温量用，不再作风暴 SST 来源。）
+func _env_sst_at(lonlat: Vector2, cell_index: int) -> float:
+	var base := EnvField.sst(lonlat.y, lonlat.x, EnvField.current_month_frac())
+	return clampf(base + GameSettings.mean_sst - field.cooling_drop_at(cell_index), -10.0, Const.SST_READ_CAP)
+
+
 ## 推进单场台风一个物理 tick（原来的整段 _physics_process 逻辑，参数化到每场）。
 ## finished：本 tick 判散了就把自己塞进去，由 _physics_process 循环后统一 _finish_storm。
 func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void:
@@ -187,8 +198,10 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	# ② 位置：物理/海温/陆地/显示都用**实际位置**（路径位置 + 藤原偏移）
 	var pos := storm.actual_world_position()
 	var cell := Const.cell_index_from_world(pos)
-	storm.sst_here = minf(Const.SST_READ_CAP, field.sst_at(cell) + SimClock.seasonal_sst_amplitude())
-	storm.latitude = storm.actual_lonlat().y
+	# 1.3.1：SST 来自 1° 环境场（月间插值，固定季节取固定月）+ mean_sst 全局偏移（默认 0）
+	var ll := storm.actual_lonlat()
+	storm.sst_here = _env_sst_at(ll, cell)
+	storm.latitude = ll.y
 	# ⚠ 2026-12-06 用户确认（物理）：台风的旋转方向由**诞生时**的地转偏向力决定，
 	#   一旦形成就不会改变（除非消散）——**跨赤道不会让已存在的台风反向**。
 	#   所以 `northern` 保持「投放时按起始纬度定一次、整场不变」（见 _start_storm），
@@ -775,10 +788,11 @@ func _wind_delta_rate(storm: Storm) -> float:
 		sst_for_effect = Const.LAND_SST
 	var sst_effect := Const.sst_effect(sst_for_effect)
 
-	# ② 风切变效应
+	# ② 风切变效应（1.3.1：shear 直接是 kt，按研究 04 号 §2.2 方案 C 重标）
+	#    ΔKt_shear = −1.5 × max(0, shear_kt − 10) kt/天 → 转成每 tick 增量（÷ TICKS_PER_DAY）
 	var shear_effect := 0.0
 	if storm.shear > 10.0:
-		shear_effect = (storm.shear - 10.0) * -0.002
+		shear_effect = -1.5 * (storm.shear - 10.0) / float(Const.TICKS_PER_DAY)
 
 	# ③ 地转偏向力。⚠ 2026-12-06 用户要求：**原样还原 1.2.0**（1.2.0 commit dd215c9）。
 	#    参考按**半球**分开判断（`northern` 投放时按起始纬度定一次、整场不变）：
@@ -799,25 +813,13 @@ func _wind_delta_rate(storm: Storm) -> float:
 	var noise := _rng.randf_range(-0.05, 1.5)
 	var delta := 0.0
 	if storm.phase != Storm.Phase.TROPICAL:
-		delta = (shear_effect + sst_effect * 0.1 + noise) * 0.05
+		delta = (sst_effect * 0.1 + noise) * 0.05
 	else:
-		delta = (shear_effect + (sst_effect * 2.0 + 0.5) + noise) * 0.05
+		delta = ((sst_effect * 2.0 + 0.5) + noise) * 0.05
 	delta += _rng.randf_range(-0.01, 0.03)
-
-	# ⑤ 季节项 `e^(-1.2·ln(月份-8.4))/12 - random(0.085, 0.09)`。
-	#    ⚠ 2026-12-20 用户要求：撤掉 P3 的 F_season 乘子，恢复旧 Scratch 季节项（峰值 9 月）。
-	#    ⚠ 减数是 **random(0.085, 0.09)**，不是固定值。
-	#    ⚠ 月份-8.4 ≤ 0 时 ln 无定义；Scratch 的 ln 对非正数返回 0，
-	#      于是 e^0 = 1、这一项取 1/12 ≈ 0.083。必须照这个语义，
-	#      不能把参数夹到小的正数（那样 e 会爆成几百）。
-	#    2026-12-20 用户：固定季节时这条按月份的强度增强项也要固定 → 用 SimClock.season_month()
-	var season := 0.0
-	var month_arg := float(SimClock.season_month()) - 8.4
-	if month_arg > 0.0:
-		season = pow(2.718281828, -1.2 * log(month_arg)) / 12.0
-	else:
-		season = 1.0 / 12.0
-	delta += season - _rng.randf_range(0.085, 0.09)
+	delta += shear_effect
+	# ⑤ 1.3.1：旧 Scratch 季节项（e^(−1.2·ln(month−8.4))/12 − rand）已删除；
+	#    季节强度变化交给 12 个月的切变场（+ SST 12 月场）。
 
 	# 用户 2026-11-07：残余环流（<15 kt）**没有暖心结构，不该继续增强**。
 	# 这里只缩放**正向环境增量**（负值不动，冷洋面照样快速压弱），
@@ -1020,57 +1022,14 @@ func _update_erc(storm: Storm, sim_delta: float) -> void:
 					notice.emit("%s 眼壁置换完成（新眼墙更大）" % storm.number_text())
 
 
-## 风切变演进。逐条照抄参考「台风中心.md」里那三个西风带脚本：
-##
-##   ① 每 0.1 秒 ±5 随机游走一次，然后取整
-##   ② 超过 500 就夹到 500
-##   ③ 按纬度分档：越过某一档就把垂直风切变**瞬间顶到**该档目标值
-##      （+20→30 / +33→75 / +50→120 / +70→250 / +90→400，步长 1/2/3/4/5）
-##      同时把加进去的量记进 `西风带风切`
-##   ④ 退回第一档以南：把 `西风带风切` 整个扣回去并清零，结果不小于 0
-##
-## ⚠ 参考用的 `repeat until` 是**瞬间加满**，不是每天慢慢爬——我原来写成「每天增长」是错的。
+## 风切变：1.3.1 起来自 1° 环境场（12 月气候态 + 月间插值）+ 每格 AR(1) 天气扰动（kt）。
+## 旧版「每 0.1s ±5 随机游走 + 纬度分档瞬间顶满（0~500 内部刻度）」已删除。
+## shear 现在直接是 kt（= shear_display）；相关阈值（10/15/25/30 kt 等）按研究员 kt 尺度对齐。
 func _update_shear(storm: Storm) -> void:
-	# ① 每 0.1 秒随机游走一次（tick 数 = 帧率 × 0.1，默认 30 Hz → 3 个 tick）
-	storm.shear_walk_counter += 1
-	if storm.shear_walk_counter >= int(round(Const.SHEAR_WALK_INTERVAL * float(Const.TICKS_PER_SECOND))):
-		storm.shear_walk_counter = 0
-		storm.shear += _rng.randf_range(-Const.SHEAR_WALK_STEP, Const.SHEAR_WALK_STEP)
-		storm.shear = roundf(storm.shear)
-
-	# ② 上限
-	if storm.shear > Const.SHEAR_MAX:
-		storm.shear = Const.SHEAR_MAX
-
-	# ③④ 分档。从最高档往低档找，第一个满足的就是当前所在档
-	var tier := -1
-	for i in range(Const.SHEAR_TIER_LATITUDE.size() - 1, -1, -1):
-		if storm.latitude > Const.SHEAR_TIER_LATITUDE[i]:
-			tier = i
-			break
-
-	if tier >= 0:
-		var target: float = Const.SHEAR_TIER_TARGET[tier]
-		if storm.shear < target:
-			var step: float = Const.SHEAR_TIER_STEP[tier]
-			if step > 0.0:
-				while storm.shear < target:
-					storm.shear += step
-					storm.westerly_shear += step
-	else:
-		# 退回西风带以南：把累计的那部分扣回去
-		storm.shear -= storm.westerly_shear
-		storm.westerly_shear = 0.0
-		if storm.shear < 0.0:
-			storm.shear = 0.0
-
-	# 显示用的「风切」（参考里那段换算，物理计算不用）
-	if storm.shear_display > 25.0:
-		storm.shear_display = 25.0
-	elif storm.shear < 250.0:
-		storm.shear_display = roundf(storm.shear / 2.5) / 10.0
-	else:
-		storm.shear_display = roundf((storm.shear - 250.0) / 2.5 + 100.0) / 10.0
+	var ll := storm.actual_lonlat()
+	var mf := EnvField.current_month_frac()
+	storm.shear = maxf(0.0, EnvField.shear(ll.y, ll.x, mf) + EnvField.shear_noise(ll.y, ll.x))
+	storm.shear_display = storm.shear
 
 
 ## 变性阶段变化时给一句提示
@@ -1318,7 +1277,8 @@ func _start_storm(waypoints: PackedVector2Array) -> void:
 	# 名字**先留空**。只有增强到台风级（Kt > 33）才从命名表取名，
 	# 在此之前信息栏的名称是空的，命名表游标也不会推进。
 	storm.start_sim_day = SimClock.sim_days()
-	storm.sst_here = field.sst_at(Const.cell_index_from_world(waypoints[0])) + SimClock.seasonal_sst_amplitude()
+	# 1.3.1：投放时的 SST 也来自 1° 环境场（+ mean_sst 全局偏移 − 冷水坑降温）
+	storm.sst_here = _env_sst_at(storm.current_lonlat(), Const.cell_index_from_world(waypoints[0]))
 	storm.latitude = storm.current_lonlat().y
 	# 半球：**投放时按起始纬度定一次，之后整场不变**（用户 2026-12-06 确认：
 	# 台风的旋转方向诞生时就由地转偏向力决定了，跨赤道不会反向，除非消散）。
@@ -1771,7 +1731,7 @@ func _play_landfall_sfx(storm: Storm) -> void:
 
 # ============================ 风季模式 ============================
 
-## 时钟走完整年时触发（12月30日 → 下一年）。风季模式就靠这一拍结算。
+## 时钟走完整年时触发（12月31日 → 下一年）。风季模式就靠这一拍结算。
 func _on_year_completed() -> void:
 	# 最佳路径：这一年结束就把这一年的台风写盘（跨年台风会延后，见 BestTrack.gd）
 	# ⚠ 1.2.0：游戏内 UI 不提供路径选择（用户 2026-10-30 决定删掉），
@@ -1792,7 +1752,7 @@ func _on_best_track_notice(message: String) -> void:
 func _check_season_end() -> void:
 	if not season_mode or season_over:
 		return
-	if _elapsed_season_days() >= float(Const.SEASON_MONTHS * Const.DAYS_PER_MONTH):
+	if _elapsed_season_days() >= float(Const.days_in_year(SimClock.year)):
 		_end_season()
 
 
@@ -1815,14 +1775,14 @@ func _elapsed_season_days() -> float:
 func season_progress_text() -> String:
 	if not season_mode:
 		return "无限"
-	var elapsed_months := int(_elapsed_season_days() / float(Const.DAYS_PER_MONTH))
-	return "第 %d / %d 月" % [clampi(elapsed_months + 1, 1, Const.SEASON_MONTHS), Const.SEASON_MONTHS]
+	# 1.3.1：公历大小月/闰年 → 风季固定从 1月1日 起，直接报当前月份
+	return "第 %d / %d 月" % [clampi(SimClock.month, 1, Const.SEASON_MONTHS), Const.SEASON_MONTHS]
 
 
 func season_progress_ratio() -> float:
 	if not season_mode:
 		return 0.0
-	return clampf(_elapsed_season_days() / float(Const.SEASON_MONTHS * Const.DAYS_PER_MONTH), 0.0, 1.0)
+	return clampf(_elapsed_season_days() / float(Const.days_in_year(SimClock.year)), 0.0, 1.0)
 
 
 # ============================ 操作 ============================
@@ -1986,8 +1946,7 @@ func status_state_lines() -> PackedStringArray:
 		_year_finished, storms.size(), Game.max_active_storms()])
 	out.append("ACE：%.2f（本局）" % Game.total_ace)
 	out.append("风季：%s" % (("风季 · " + season_progress_text()) if season_mode else "非风季（无限）"))
-	out.append("海温：平均 %.1f℃ · 季节幅度 %.1f℃ · 当前增幅 %+.1f℃" % [
-		GameSettings.mean_sst, GameSettings.seasonal_amplitude, SimClock.seasonal_sst_amplitude()])
+	out.append("海温：1° 环境场月采样 · 全局偏移 %+.1f℃" % GameSettings.mean_sst)
 	if _show_cooldown() and storms.is_empty() and not season_over:
 		var cool_text := "还需 %.1f 天" % days_until_deploy() if on_deploy_cooldown() else "✓ 可投放"
 		out.append("投放冷却：%s" % cool_text)
@@ -2085,7 +2044,7 @@ func debug_text() -> String:
 	out.append("风季：%s  已过 %.0f 天  上限 %d 天  结束=%s  停在年末=%s" % [
 		"开" if season_mode else "关",
 		_elapsed_season_days(),
-		Const.SEASON_MONTHS * Const.DAYS_PER_MONTH,
+		Const.days_in_year(SimClock.year),
 		season_over, SimClock.clamp_at_year_end])
 	out.append("模式：%s   暂停=%s" % [Game.mode_label(), paused])
 	out.append("")

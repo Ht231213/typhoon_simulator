@@ -248,11 +248,12 @@ func cooling_cell_count() -> int:
 	return n
 
 
-## 某格相对原始海温降了多少度
+## 某格相对原始海温降了多少度（冷水坑降温量，℃，≥0）。
+## 1.3.1：风暴 SST 改由 1° 环境场给出后，这里作为冷水坑耦合项从 EnvField SST 里减去。
 func cooling_drop_at(index: int) -> float:
 	if index < 1 or index > Const.CELL_COUNT:
 		return 0.0
-	return sst_base[index - 1] - sst[index - 1]
+	return maxf(0.0, sst_base[index - 1] - sst[index - 1])
 
 
 func toggle_layer() -> void:

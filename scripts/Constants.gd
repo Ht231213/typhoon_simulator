@@ -165,8 +165,6 @@ func _load_sim_config() -> void:
 		"seconds_per_day_idle", SECONDS_PER_DAY_IDLE)
 	COOLING_APPLY_INTERVAL_SECONDS = _cfg_num(base, base_ok, over, over_ok,
 		"cooling_apply_interval_seconds", COOLING_APPLY_INTERVAL_SECONDS)
-	SHEAR_WALK_INTERVAL = _cfg_num(base, base_ok, over, over_ok,
-		"shear_walk_interval_seconds", SHEAR_WALK_INTERVAL)
 
 	# 陆地海温（[ocean] 段）——台风在陆地上时海温按这个值算，见 TyphoonSim ①
 	LAND_SST = _cfg_num_in(base, base_ok, over, over_ok,
@@ -205,8 +203,7 @@ func _load_sim_config() -> void:
 		"physics", "extratropical_weakening", EXTRATROPICAL_WEAKENING)
 	EXTRATROPICAL_WEAKENING_DONE = _cfg_num_in(base, base_ok, over, over_ok,
 		"physics", "extratropical_weakening_done", EXTRATROPICAL_WEAKENING_DONE)
-	SHEAR_WALK_STEP = _cfg_num_in(base, base_ok, over, over_ok,
-		"physics", "shear_walk_step", SHEAR_WALK_STEP)
+	# 1.3.1：风切变改由 1° 环境场（EnvField）给出 → 旧的切变随机游走参数已删除（不再读取）。
 	# 陆地背景衰减仍来自 [ocean]（不在 [physics] 的 13 项清单内）
 	LAND_DECAY_BG_KT = _cfg_num_in(base, base_ok, over, over_ok,
 		"ocean", "land_decay_bg_kt", LAND_DECAY_BG_KT)
@@ -237,7 +234,6 @@ func _load_sim_config() -> void:
 	SECONDS_PER_DAY = clampf(SECONDS_PER_DAY, 0.1, 600.0)
 	SECONDS_PER_DAY_IDLE = clampf(SECONDS_PER_DAY_IDLE, 0.05, SECONDS_PER_DAY)
 	COOLING_APPLY_INTERVAL_SECONDS = clampf(COOLING_APPLY_INTERVAL_SECONDS, 0.01, 60.0)
-	SHEAR_WALK_INTERVAL = clampf(SHEAR_WALK_INTERVAL, 0.01, 60.0)
 	# ⚠ 上限别卡到 10 —— 默认值 26.5 就是「海温项归零」的意思，卡 10 会被夹掉
 	LAND_SST = clampf(LAND_SST, -30.0, 40.0)
 	# 浅海上限：必须单调（越浅上限越低），且不能为负
@@ -257,9 +253,9 @@ func _load_sim_config() -> void:
 
 	SIM_HOURS_PER_REAL_SECOND = 24.0 / SECONDS_PER_DAY
 	print("[Const] 仿真节拍配置：%s" % sim_config_source)
-	print("[Const] 帧率=%d Hz  1 模拟日=%.2f 秒  空闲=%.2f 秒  降温间隔=%.2f 秒  风切游走=%.2f 秒  陆地海温=%.1f℃" % [
+	print("[Const] 帧率=%d Hz  1 模拟日=%.2f 秒  空闲=%.2f 秒  降温间隔=%.2f 秒  陆地海温=%.1f℃" % [
 		physics_ticks_per_second, SECONDS_PER_DAY, SECONDS_PER_DAY_IDLE,
-		COOLING_APPLY_INTERVAL_SECONDS, SHEAR_WALK_INTERVAL, LAND_SST])
+		COOLING_APPLY_INTERVAL_SECONDS, LAND_SST])
 	print("[Const] 超顶超抑制：超过 %.0f kt 后增长额外除以 1+(Kt−%.0f)/%.0f" % [
 		SUPER_LIMIT_KT, SUPER_LIMIT_KT, SUPER_RAMP_KT])
 
@@ -388,28 +384,9 @@ const TT_LAT_MAX := 30.0
 const TT_SHEAR_MAX := 10.0
 
 # ------------------------- 西风带 / 风切变 -------------------------
-## 台风越过西风带纬度就开始受中纬西风影响（风切变上升、逐渐变性）。
-## 常量本体在下面（WESTERLY_LATITUDE，值 39.89，由地图上 y=243 那条线换算而来）。
-##
-## 参考「台风中心.md」里那个西风带脚本判的是 y 坐标：
-##   `y position > (4.8 × 西风带纬度 − 144) + offset`，offset = 20/33/50/70/90
-## 本工程手上只有纬度，用 `纬度 = (y + 107) / 4.8` 反解：
-##   纬度门限 = 西风带纬度 − 37/4.8 + offset/4.8
-## 常数项 39.89473684210526 − 37/4.8 = 32.18640350877193
-const SHEAR_TIER_LATITUDE: Array[float] = [
-	36.3531,   # offset 20 → 越过这里，风切变顶到 30
-	39.0614,   # offset 33 → 75
-	42.6031,   # offset 50 → 120
-	46.7697,   # offset 70 → 250
-	50.9364,   # offset 90 → 400
-]
-## 每一档把垂直风切变「直接顶到」的值。
-## ⚠ 参考用的是 `repeat until not(垂直风切变 < 目标)`，也就是**瞬间加满**，不是每天慢慢爬。
-const SHEAR_TIER_TARGET: Array[float] = [30.0, 75.0, 120.0, 250.0, 400.0]
-## 每一档加满时每次的步长（参考：+1 / +2 / +3 / +4 / +5），与上面同序
-const SHEAR_TIER_STEP: Array[float] = [1.0, 2.0, 3.0, 4.0, 5.0]
-## 风切变硬上限（参考：`if 垂直风切变 > 500: set 垂直风切变 = 500`）
-const SHEAR_MAX := 500.0
+## 2026-12-21 / 1.3.1：风切变改由 1° 环境场（EnvField：12 月气候态 + 月间插值 + 每格 AR(1)）给出，
+## 单位直接是 kt（旧的 0~500 内部刻度 + 纬度分档瞬间顶满 + 每 0.1s ±5 随机游走 已删除）。
+## 旧的分档目标/步长/上限与随机游走常量已在 1.3.1 全部删除（切变改为 kt 环境场）。
 
 # ============================ 强度自限（B′ + 眼壁置换）============================
 # 背景：参考的 ΔKt 公式里**没有任何与 Kt 有关的负反馈**（唯一相关的是地转项 Kt/20），
@@ -506,10 +483,10 @@ const ERC_FAIL_DIP_FRACTION := 0.35
 # ---- 失败判定：风切变太大 或 海温太低 ----
 # 真实原因：强垂直风切变会把涡旋切歪、外眼墙组织不起来；
 # 海温不够时也没有多余能量去维持内外两圈眼墙。
-## 风切变超过这里开始明显偏向失败
-const ERC_FAIL_SHEAR_START := 40.0
+## 切变改 kt 后按研究 08 号 §5.2 重标：15 / 30 kt（原来是内部刻度 40 / 100）。
+const ERC_FAIL_SHEAR_START := 15.0
 ## 风切变到这里基本必崩
-const ERC_FAIL_SHEAR_FULL := 100.0
+const ERC_FAIL_SHEAR_FULL := 30.0
 ## 海温低于这里开始危险
 const ERC_FAIL_SST_START := 27.0
 ## 海温低到这里基本必崩
@@ -646,13 +623,6 @@ static func rmw_km_from_kt(kt: float, lat: float) -> float:
 	var v_ms := kt * 0.514
 	var r := 46.4 * exp(-0.0155 * v_ms + 0.0169 * absf(lat))
 	return clampf(r, 10.0, 80.0)
-## 随机游走幅度（参考：每 0.1 秒 `change 垂直风切变 by random(5, -5)`）
-var SHEAR_WALK_STEP := 5.0
-## 随机游走的间隔（秒）
-## 随机游走间隔（秒）。**值由 config/simulation.cfg 决定**，见文件顶部。
-var SHEAR_WALK_INTERVAL := 0.1
-## 初始风切变范围（参考在开始模拟前 `set 垂直风切变 = random(0, 30)`）
-const SHEAR_INIT_MAX := 30.0
 ## 变性中每天的额外衰减（节/天）。参考里没有这一项，是本工程保留的附加项。
 var EXTRATROPICAL_WEAKENING := 4.5
 ## 完全变性后每天的额外衰减（节/天），比变性中更快
@@ -759,7 +729,7 @@ var sst_data_source := "（未加载）"
 ## 当台风被判定在陆地上时，海温按这个值算（陆地上没有海表面温度）。
 ## 参考用「海温 ≤ 10℃」编码陆地；这里取 2.0（参考里最常见的陆地编码值）。
 ## 值在 config/simulation.cfg 的 [ocean] 段里可调。
-## 台风能"读到"的海温上限（℃）。平均海温可以设到 100，但读进来最多这么多。
+## 台风能"读到"的海温上限（℃）。1.3.1：EnvField SST + mean_sst 偏移 − 冷水坑后 clamp 到它。
 ## 用户 2026-10-17：大数值增加可玩性；上限防止 MPI 软限算出荒谬的数。
 const SST_READ_CAP := 100.0
 var LAND_SST := 2.0
@@ -901,9 +871,43 @@ const STORM_NAMES: Array[String] = ["Damrey", "Haikui", "Kirogi", "Yun-yeung", "
 const START_MONTH := 1
 const START_DAY := 1
 
-## 日历：每月固定 30 天，12 个月 = 360 天
-const DAYS_PER_MONTH := 30
+## 2026-12-21 / 1.3.1：日历改为**公历大小月 + 闰年**（原来是每月固定 30 天 = 360 天）。
+## 1 月 31、2 月 28/29、3 月 31、4 月 30、5 月 31、6 月 30、
+## 7 月 31、8 月 31、9 月 30、10 月 31、11 月 30、12 月 31。
+## year 是游戏内的「第 N 年」，直接代入公历规则。
 const MONTHS_PER_YEAR := 12
+const MONTH_DAYS: Array[int] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+
+
+## 标准公历闰年规则：year%4==0 且（year%100!=0 或 year%400==0）。
+static func is_leap_year(year: int) -> bool:
+	return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+
+
+## 某年某月多少天（month 1~12；非法 month 夹紧）。
+static func days_in_month(month: int, year: int) -> int:
+	var m := clampi(month, 1, MONTHS_PER_YEAR)
+	if m == 2 and is_leap_year(year):
+		return 29
+	return MONTH_DAYS[m - 1]
+
+
+## 某年共多少天：平年 365 / 闰年 366。
+static func days_in_year(year: int) -> int:
+	return 366 if is_leap_year(year) else 365
+
+
+## 年内第 d 天（0 = 1月1日）→ (month, day)。越界时夹到当年范围。
+static func month_day_from_day_of_year(d: int, year: int) -> Vector2i:
+	var rem := clampi(d, 0, days_in_year(year) - 1)
+	var m := 1
+	while m < MONTHS_PER_YEAR:
+		var n := days_in_month(m, year)
+		if rem < n:
+			break
+		rem -= n
+		m += 1
+	return Vector2i(m, rem + 1)
 
 # ---- 时间模型（三者必须自洽）----
 # 原工程：路径点之间 1 秒走完，两点之间代表 6 小时；时间轴同样是 4 秒 = 1 天。
@@ -976,10 +980,8 @@ const AUTO_DEPLOY_GAP_MAX := 6.0
 const DEPLOY_COOLDOWN_MIN := 5.0
 const DEPLOY_COOLDOWN_MAX := 15.0
 
-## SST 季节振幅（℃）。2026-12-20 撤销 P3：0.8 → 恢复 **1.5**（与旧 Scrarch 季节项配合，峰值 9 月）。
-## ⚠ 玩家可在「模拟设置」里改，存 settings.cfg。
-const SEASONAL_AMPLITUDE := 1.5
-const MEAN_SST := 30.0
+## 1.3.1：旧的 sin 季节海温振幅与固定 30℃ 基准已删除；
+## SST 的 12 个月场自带季节循环，mean_sst 只是 GameSettings 的全局偏移（默认 0）。
 const INITIAL_WIND_KT := 20.0        # 台风基础风速
 const WESTERLY_LATITUDE := 39.89473684210526
 const CALM_PRESSURE := 1013.0

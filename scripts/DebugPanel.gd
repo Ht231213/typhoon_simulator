@@ -2,17 +2,16 @@ extends CanvasLayer
 ## 调试面板（快捷键 F6 开关）
 ##
 ## 两块内容，都是「先看、再改」，改完立刻反映到物理循环里：
-##   ① 运算输入：台风所在格、该格观测海温 / 当前海温、季节增幅、
-##               真正参与运算的 sst_here、垂直风切变、该格气压、半球
+##   ① 运算输入：台风所在格、冷水坑用的 192 格基准/当前海温、海温偏移（mean_sst）、
+##               真正参与运算的 sst_here（1° 环境场 + 偏移 − 冷水坑）、垂直风切变(kt)、该格气压、半球
 ##   ② 台风数值：Kt、中心气压、类别、变性阶段、巅峰风速、ACE、路径段/进度
 ##   ③ 快捷操作：重置海温、让台风立刻消散、投放测试台风
 ##
 ## ⚠ 只在调试时用。本面板直接改物理状态，绕过正常流程。
 ##
-## ⚠ 「季节增幅」那行的【−】/【＋】调的是**全局幅度** `GameSettings.seasonal_amplitude`
-##   （0~4℃，和「模拟设置」里同一个值），**不是**改某个格子的海温。
-##   显示里同时给出「本月算出的季节偏移」和「幅度」两个数——因为幅度是乘数，
-##   5 月 / 11 月 sin=0 时算出来的偏移恒为 0，只显示偏移会让人以为按钮坏了。
+## ⚠ 1.3.1：SST 改由 1° 环境场（EnvField）给出；旧的「季节增幅」幅度已删除。
+##   「海温偏移」那行的【−】/【＋】调的是 `GameSettings.mean_sst`（−10~70℃，全局加在环境场 SST 上）。
+##   「该格观测/当前海温」仍是 192 格冷水坑（OceanField）的数据，只用于冷水坑降温量。
 
 var sim: Node = null
 var field: OceanField = null
@@ -36,10 +35,9 @@ const FIELDS: Array[Dictionary] = [
 	{"key": "cell", "label": "台风所在格", "step": 0.0},
 	{"key": "base_sst", "label": "该格观测海温", "step": 0.5},
 	{"key": "sst", "label": "该格当前海温", "step": 0.5},
-	# ⚠ season 的 step 从 0.0 改成 0.5：这一行现在**可调**（改的是 GameSettings.seasonal_amplitude），
-	#   step = 0 时 _add_row 不会建【−】/【＋】按钮，看起来还是只读的。
-	{"key": "season", "label": "季节增幅", "step": 0.5},
-	{"key": "sst_here", "label": "★ 实际运算用海温", "step": 0.5},
+	# 1.3.1：SST 改由 1° 环境场 + mean_sst 偏移 − 冷水坑 → 「海温偏移」可调（GameSettings.mean_sst）
+	{"key": "mean_sst", "label": "海温偏移", "step": 0.5},
+	{"key": "sst_here", "label": "★ 实际运算用海温", "step": 0.0},
 	{"key": "shear", "label": "风切", "step": 5.0},
 	{"key": "pressure", "label": "该格气压", "step": 5.0},
 	{"key": "hemi", "label": "半球", "step": 1.0},
@@ -176,13 +174,11 @@ func _add_row(key: String, label_text: String, step: float) -> void:
 	value_label.add_theme_font_size_override("font_size", 15)
 	row.add_child(value_label)
 
-	# 「季节增幅」这一行有两个容易混的数：本月算出的偏移 vs 可调的幅度。
-	# 把完整说明放进 tooltip 兜底（数值本身已经两个都显示了）。
+	# 「海温偏移」这一行可调的是 GameSettings.mean_sst（1.3.1：−10~70℃，全局加在 1° 环境场 SST 上）。
 	# ⚠ Label 默认 mouse_filter = IGNORE，鼠标根本进不来、tooltip 不会弹，所以要显式设 STOP。
-	if key == "season":
-		var tip: String = "前一个数 = 本月算出的季节海温偏移：sin((月−5)×30°) × 幅度 + (平均海温−30)\n" \
-			+ "后一个数 = 【−】/【＋】真正在改的全局「季节海温增幅」（0~4℃，会写进设置文件）\n" \
-			+ "5 月 / 11 月 sin=0，按按钮时前一个数不变是正常的。"
+	if key == "mean_sst":
+		var tip: String = "【−】/【＋】调的是全局海温偏移 mean_sst（−10~70℃，会写进设置文件）\n" \
+			+ "SST_used = 1° 环境场 SST(lat,lon,month_frac) + mean_sst − 冷水坑降温"
 		for node in [name_label, value_label]:
 			var lbl := node as Label
 			lbl.tooltip_text = tip
@@ -266,19 +262,13 @@ func _get_val(key: String) -> String:
 			return "%.2f ℃" % field.sst_base[idx] if field != null else "—"
 		"sst":
 			return "%.2f ℃" % field.sst[idx] if field != null else "—"
-		"season":
-			# 两个数一起给，缺一个都会让人看不懂：
-			#   前一个 = 本月**算出来**的季节偏移（sin((月−5)×30°)×幅度 + 平均海温−30）
-			#   后一个 = 【−】/【＋】真正在改的**幅度**（全局设置）
-			# 5 月 / 11 月 sin=0，此时按按钮前一个数不会变，只能靠后一个数看出按钮有效。
-			return "%+.2f ℃（幅度 %.2f）" % [
-				SimClock.seasonal_sst_amplitude(), GameSettings.seasonal_amplitude]
+		"mean_sst":
+			return "%+.2f ℃（SST 全局偏移）" % GameSettings.mean_sst
 		"sst_here":
 			return "%.2f ℃" % s.sst_here if s != null else "—"
 		"shear":
-			# ⚠ 参考里内部变量「垂直风切变」是 0~500 的**无量纲刻度**（原始工程里它是隐藏变量），
-			#   界面上显示的是换算后的「风切」。所以这里主显风切，内部值放括号里且不标 kt。
-			return "%.1f  (内部刻度 %.0f)" % [s.shear_display, s.shear] if s != null else "—"
+			# 1.3.1：shear 直接是 kt（EnvField 风切变场 + 每格 AR(1) 天气扰动）
+			return "%.1f kt" % s.shear if s != null else "—"
 		"pressure":
 			return "%d hPa" % int(roundf(field.pressure[idx])) if field != null else "—"
 		"hemi":
@@ -339,22 +329,12 @@ func _nudge(key: String, delta: float) -> void:
 		"sst":
 			if field != null:
 				field.sst[idx] = clampf(field.sst[idx] + delta, 0.0, 35.0)
-		"sst_here":
-			if s != null:
-				# 直接改「实际运算海温」：同时改该格当前海温，保证下一帧也生效
-				s.sst_here = clampf(s.sst_here + delta, 0.0, 35.0)
-				if field != null:
-					field.sst[idx] = clampf(s.sst_here - SimClock.seasonal_sst_amplitude(), 0.0, 35.0)
 		"shear":
 			if s != null:
-				s.shear = clampf(s.shear + delta, 0.0, Const.SHEAR_MAX)
-		"season":
-			# 改的是**全局幅度**（GameSettings.seasonal_amplitude），不是格子海温。
-			# 范围 0~4℃ 与「模拟设置」里的 SpinBox 一致；旧模型「改格子海温」的做法已废弃，
-			# 这里**不要**再碰 field.sst。
-			# 这是玩家设置项，改完落盘（DebugPanel 是调试工具，不追求去抖）。
-			GameSettings.seasonal_amplitude = clampf(
-				GameSettings.seasonal_amplitude + delta, 0.0, 4.0)
+				s.shear = clampf(s.shear + delta, 0.0, 120.0)
+		"mean_sst":
+			# 改的是**海温全局偏移**（GameSettings.mean_sst，−10~70℃），所有海区一起加减。
+			GameSettings.mean_sst = clampf(GameSettings.mean_sst + delta, -10.0, 70.0)
 			GameSettings.commit()
 		"pressure":
 			if field != null:

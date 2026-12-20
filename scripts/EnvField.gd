@@ -1,0 +1,176 @@
+extends RefCounted
+## 1.3.1（2026-12-21）：1° 环境场（SST + 垂直风切变）12 个月，月间线性插值。
+##
+## 数据：`res://assets/env/manifest.json` + 12 帧 PNG/变量（100×80，row0=最北，col0=最西）。
+##   · `Image.load_from_file()` 直接读文件（**不走 import 贴图**）；
+##   · 灰度码 → 物理值：value = code/255 × (vmax−vmin) + vmin；
+##   · 月合成为**月间线性**：month_frac = (month−1) + (day−1)/days_in_month(month, year)，12→1 wrap；
+##   · 固定季节（GameSettings.pause_timeline）：直接取 season_fixed_month 那一月、不插值；
+##   · 空间：按格中心（90.5, 69.5）1° 间距做双线性；边界夹紧（不 wrap）。
+##   · 风切变额外叠一层每格 AR(1) 天气扰动（不存盘，逐【模拟日】步进一次）：
+##         x' = 0.9·x + N(0, σ≈4 kt)
+##     初始 x ~ N(0, 4/√(1−0.9²))（平稳分布）；逐格（8000 float）。
+##
+## SST 用法（TyphoonSim）：`storm.sst_here = clamp(EnvField.sst(lat, lon, mf) + GameSettings.mean_sst, …)`
+##   mean_sst 是**全局偏移**（默认 0），不是旧的「平均海温 30℃」。
+## 风切变用法：`storm.shear = max(0, EnvField.shear(lat, lon, mf) + EnvField.shear_noise(lat, lon))`
+##   单位直接是 kt（旧的 0~500 内部刻度已废弃）。
+
+const BASE_DIR := "res://assets/env/"
+const NLON := 100
+const NLAT := 80
+const LON_CENTER0 := 90.5
+const LAT_CENTER0 := 69.5
+const NCELLS := NLON * NLAT
+
+## 每个变量的编码范围 + 12 张图的相对路径模板（按 manifest.json 的变量条目）
+const VARS := {
+	"sst": {"vmin": 0.0, "vmax": 32.0, "file": "sst/sst_m%02d.png"},
+	"shear": {"vmin": 0.0, "vmax": 80.0, "file": "shear/shear_m%02d.png"},
+}
+
+## AR(1) 天气扰动：x' = 0.9x + N(0, σ)；时间尺度约数天（研究 04 号 §2.3）
+const AR1_PHI := 0.9
+const AR1_SIGMA := 4.0
+
+static var _months: Dictionary = {}            # var_name → Array[PackedFloat32Array]（12）
+static var _noise := PackedFloat32Array()       # 8000 格 AR(1) 当前值（kt）
+static var _noise_day_key := -99999999
+static var _noise_rng := RandomNumberGenerator.new()
+static var _noise_rng_ready := false
+
+
+# ============================ 月场加载 ============================
+
+static func _ensure_loaded(var_name: String) -> Array:
+	if _months.has(var_name):
+		return _months[var_name]
+	var out: Array = []
+	var spec: Dictionary = VARS.get(var_name, {})
+	if spec.is_empty():
+		push_warning("[EnvField] 未知变量：%s" % var_name)
+		_months[var_name] = out
+		return out
+	var vmin: float = float(spec.get("vmin", 0.0))
+	var vmax: float = float(spec.get("vmax", 1.0))
+	var template: String = str(spec.get("file", ""))
+	for m in range(1, 13):
+		var rel := template % m
+		var abs_path := ProjectSettings.globalize_path(BASE_DIR + rel)
+		var img: Image = Image.load_from_file(abs_path)
+		var arr := PackedFloat32Array()
+		arr.resize(NCELLS)
+		if img == null:
+			push_warning("[EnvField] 读不到环境场图：%s（按 0 处理）" % abs_path)
+		else:
+			if img.get_width() != NLON or img.get_height() != NLAT:
+				push_warning("[EnvField] %s 尺寸 %dx%d ≠ 100x80" % [rel, img.get_width(), img.get_height()])
+			for r in range(mini(img.get_height(), NLAT)):
+				for c in range(mini(img.get_width(), NLON)):
+					var code: float = roundf(img.get_pixel(c, r).r * 255.0)
+					arr[r * NLON + c] = code / 255.0 * (vmax - vmin) + vmin
+		out.append(arr)
+	_months[var_name] = out
+	return out
+
+
+# ============================ 月分数 / 采样 ============================
+
+## 某日期 → 月分数（0=1月，... 11=12月；12 月 31 日在闰年可为 11.999…，wrap 在采样里做）。
+static func month_frac_for(month: int, day: int, year: int) -> float:
+	var m := clampi(month, 1, 12)
+	return float(m - 1) + float(day - 1) / float(maxi(1, Const.days_in_month(m, year)))
+
+
+## 当前日期（或固定季节）对应的采样月分数。固定季节：取固定月**不插值** → 整数下标。
+static func current_month_frac() -> float:
+	if GameSettings.pause_timeline:
+		return float(clampi(GameSettings.season_fixed_month, 1, 12) - 1)
+	return month_frac_for(SimClock.month, SimClock.day, SimClock.year)
+
+
+static func _bilinear(arr: PackedFloat32Array, x: float, y: float) -> float:
+	if arr.size() < NCELLS:
+		return 0.0
+	var xc := clampf(x, 0.0, float(NLON - 1))
+	var yc := clampf(y, 0.0, float(NLAT - 1))
+	var x0 := int(floor(xc))
+	var y0 := int(floor(yc))
+	var x1 := mini(x0 + 1, NLON - 1)
+	var y1 := mini(y0 + 1, NLAT - 1)
+	var fx := xc - float(x0)
+	var fy := yc - float(y0)
+	var v00 := arr[y0 * NLON + x0]
+	var v10 := arr[y0 * NLON + x1]
+	var v01 := arr[y1 * NLON + x0]
+	var v11 := arr[y1 * NLON + x1]
+	return lerpf(lerpf(v00, v10, fx), lerpf(v01, v11, fx), fy)
+
+
+## 通用采样：空间双线性 + 月间线性（12→1 wrap）。lat 纬度（北正），lon 经度（0–360 制）。
+static func sample(var_name: String, lat: float, lon: float, month_frac: float) -> float:
+	var months := _ensure_loaded(var_name)
+	if months.is_empty():
+		return 0.0
+	var x := (lon - LON_CENTER0)        # dlon = 1.0°
+	var y := (LAT_CENTER0 - lat)        # dlat = −1.0°
+	if months.size() < 12:
+		return _bilinear(months[0], x, y)
+	var m := fposmod(month_frac, 12.0)
+	var m0 := int(floor(m))
+	if m0 >= 12:
+		m0 = 0
+	var m1 := (m0 + 1) % 12
+	var t := m - float(int(floor(m)))
+	var a := _bilinear(months[m0], x, y)
+	var b := _bilinear(months[m1], x, y)
+	return lerpf(a, b, t)
+
+
+static func sst(lat: float, lon: float, month_frac: float) -> float:
+	return sample("sst", lat, lon, month_frac)
+
+
+static func shear(lat: float, lon: float, month_frac: float) -> float:
+	return sample("shear", lat, lon, month_frac)
+
+
+# ============================ 风切变 AR(1) 天气扰动 ============================
+
+static func _ensure_noise_rng() -> void:
+	if not _noise_rng_ready:
+		_noise_rng_ready = true
+		_noise_rng.randomize()
+
+
+## 逐【模拟日】步进一次；同一天内重复调用不推进。
+static func _advance_noise_to_today() -> void:
+	var day_key: int = SimClock.year * 400 + int(SimClock.sim_days())
+	if day_key == _noise_day_key and _noise.size() == NCELLS:
+		return
+	_ensure_noise_rng()
+	if _noise.size() != NCELLS:
+		# 初始取 AR(1) 平稳分布：σ / sqrt(1−φ²)
+		var init_sigma: float = AR1_SIGMA / sqrt(1.0 - AR1_PHI * AR1_PHI)
+		_noise.resize(NCELLS)
+		for i in NCELLS:
+			_noise[i] = _noise_rng.randfn(0.0, init_sigma)
+	else:
+		# 新的一天：每个格子 AR(1) 走一步（若日期被手动跳了多天，也只走一步）
+		for i in NCELLS:
+			_noise[i] = _noise[i] * AR1_PHI + _noise_rng.randfn(0.0, AR1_SIGMA)
+	_noise_day_key = day_key
+
+
+## 当前格点的风切变天气扰动（kt，可正可负；插值后与气候态相加）。
+static func shear_noise(lat: float, lon: float) -> float:
+	_advance_noise_to_today()
+	return _bilinear(_noise, lon - LON_CENTER0, LAT_CENTER0 - lat)
+
+
+## 测试/自检用：丢弃已加载的月场与 AR(1) 状态。
+static func reset_cache() -> void:
+	_months.clear()
+	_noise = PackedFloat32Array()
+	_noise_day_key = -99999999
+	_noise_rng_ready = false

@@ -59,6 +59,8 @@ func _ready() -> void:
 	storm_select.item_selected.connect(_on_storm_selected)
 
 	date_dialog.confirmed.connect(_on_date_confirmed)
+	# 1.3.1：改月份时按公历大小月（+闰年）更新 DaySpin 的 max，并把 day 夹到合法值
+	month_spin.value_changed.connect(_on_month_spin_changed)
 
 	sim.state_changed.connect(refresh)
 	sim.storm_finished.connect(_on_storm_finished)
@@ -349,9 +351,23 @@ func _on_storm_selected(index: int) -> void:
 	refresh()
 
 
+func _on_month_spin_changed(_value: float) -> void:
+	_update_day_spin_range()
+
+
+## DaySpin 的最大值 = 所选月份在当年（SimClock.year，闰年 2 月=29）的实际天数；
+## 当前 day 超上限时夹到月末。
+func _update_day_spin_range() -> void:
+	var m := clampi(int(roundf(month_spin.value)), 1, Const.MONTHS_PER_YEAR)
+	day_spin.max_value = float(Const.days_in_month(m, SimClock.year))
+	if day_spin.value > day_spin.max_value:
+		day_spin.value = day_spin.max_value
+
+
 func _on_date_pressed() -> void:
 	month_spin.value = SimClock.month
-	day_spin.value = SimClock.day
+	_update_day_spin_range()
+	day_spin.value = minf(float(SimClock.day), day_spin.max_value)
 	date_dialog.popup_centered()
 
 

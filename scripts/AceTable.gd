@@ -128,12 +128,11 @@ static func build_empty(parent: Node, text: String) -> void:
 
 # ============================ 数据格式化（两处共用） ============================
 
-## 年内第 N 天（1月1日 = 0）→ 「6月20日」
-static func end_day_text(end_day: float) -> String:
-	var d := int(roundf(end_day))
-	var month := clampi(d / Const.DAYS_PER_MONTH + 1, 1, Const.MONTHS_PER_YEAR)
-	var day := clampi(d % Const.DAYS_PER_MONTH + 1, 1, Const.DAYS_PER_MONTH)
-	return "%d月%d日" % [month, day]
+## 年内第 N 天（1月1日 = 0）→ 「6月20日」。1.3.1：按公历大小月换算
+## （year 缺省 1 = 平年；闰年请传实际 year）。
+static func end_day_text(end_day: float, year: int = 1) -> String:
+	var md := Const.month_day_from_day_of_year(int(roundf(end_day)), year)
+	return "%d月%d日" % [md.x, md.y]
 
 
 ## 持续天数（结束日 − 开始日）

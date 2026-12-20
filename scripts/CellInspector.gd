@@ -13,6 +13,7 @@ extends CanvasLayer
 ##   要是吃掉鼠标事件，就没法在地图上点路径点了。
 
 var map_layer: Node2D = null
+const EnvField := preload("res://scripts/EnvField.gd")
 var field: OceanField = null
 var sim: Node = null
 
@@ -130,7 +131,6 @@ func _describe(world: Vector2, idx: int) -> String:
 	var row := i / Const.COLS + 1
 	var col := i % Const.COLS + 1
 
-	var seasonal: float = SimClock.seasonal_sst_amplitude()
 	var base: float = field.sst_base[i]
 	var cur: float = field.sst[i]
 	var drop: float = base - cur
@@ -145,9 +145,13 @@ func _describe(world: Vector2, idx: int) -> String:
 	var ll := Const.lonlat_from_uv(Const.uv_from_world(world))
 	L.append("经纬   %.2f°E  %.2f°N" % [ll.x, ll.y])
 
-	L.append("观测海温   %.2f ℃" % base)
-	L.append("季节增幅   %+.2f ℃" % seasonal)
-	L.append("★ 实际运算 %.2f ℃" % (cur + seasonal))
+	# 1.3.1：风暴 SST = 1° 环境场（月间插值/固定季节） + mean_sst 偏移 − 冷水坑降温
+	var env_sst: float = EnvField.sst(ll.y, ll.x, EnvField.current_month_frac())
+	var used_sst: float = clampf(env_sst + GameSettings.mean_sst - maxf(0.0, drop), -10.0, Const.SST_READ_CAP)
+	L.append("观测海温（192格基准） %.2f ℃" % base)
+	L.append("环境场 SST（1°场·当月） %.2f ℃" % env_sst)
+	L.append("海温偏移（mean_sst） %+.2f ℃" % GameSettings.mean_sst)
+	L.append("★ 实际运算 %.2f ℃（− 冷水坑 %.2f）" % [used_sst, maxf(0.0, drop)])
 
 	# ---- 冷水坑状态（用户重点要的）----
 	if drop > 0.001:

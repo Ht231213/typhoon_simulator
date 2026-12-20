@@ -17,7 +17,7 @@ extends VBoxContainer
 ##   记录类三项（记录扰动 / 最佳路径 / 路径）**没有任何 setter 会写盘**。
 ##   所以本组件在每次真正改动之后统一调一次 `GameSettings.commit()`（它的文档就是「再存一次」），
 ##   否则玩家改完这些开关，重开游戏就丢了。
-## ⚠ 本组件不决定「怎么用」这些值（比如平均海温怎么影响物理），只负责读写与权限。
+## ⚠ 本组件不决定「怎么用」这些值（比如海温偏移怎么影响物理），只负责读写与权限。
 
 ## 任何一项被用户改动后发一次。程序内部同步（refresh_from_store / set_context）不会发。
 signal settings_changed
@@ -39,7 +39,6 @@ const ROW_FONT_SIZE := 19
 @onready var mode_option: OptionButton = %ModeOption
 @onready var season_check: CheckBox = %SeasonCheck
 @onready var mean_sst_spin: SpinBox = %MeanSstSpin
-@onready var seasonal_amp_spin: SpinBox = %SeasonalAmpSpin
 @onready var record_disturbances_check: CheckBox = %RecordDisturbancesCheck
 ## 「固定季节」勾选框（2026-11-08 原「暂停时间轴」；仍用 pause_timeline 键）
 var pause_timeline_check: CheckBox = null
@@ -55,7 +54,6 @@ var show_landfall_check: CheckBox = null
 # 跟着权限一起压暗的标签（锁住的项如果只有控件变灰、标签还亮着，看起来像坏了）
 @onready var mode_label: Label = %ModeLabel
 @onready var mean_sst_label: Label = %MeanSstLabel
-@onready var seasonal_amp_label: Label = %SeasonalAmpLabel
 
 ## 当前权限上下文（进游戏前 / 进游戏后·非风季 / 进游戏后·风季）
 var _in_game := false
@@ -129,7 +127,7 @@ func _build_sections() -> void:
 	pause_timeline_check.text = "固定季节"
 	pause_timeline_check.custom_minimum_size = Vector2(200, pause_timeline_check.custom_minimum_size.y)
 	pause_timeline_check.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	pause_timeline_check.tooltip_text = "勾选后海温的季节增幅固定按所选月份计算；日期照常推进、记录照常"
+	pause_timeline_check.tooltip_text = "勾选后 1° 环境场（海温、风切变）固定按所选月份采样（月间不插值）；日期照常推进、记录照常"
 	pause_timeline_check.toggled.connect(_on_pause_timeline_toggled)
 	# 2026-12-20：月份 SpinBox（和「调整日期」的 MonthSpin 一样：min 1 / max 12 / step 1）
 	season_fixed_month_spin = SpinBox.new()
@@ -174,7 +172,6 @@ func _build_sections() -> void:
 	var season_check: Control = content.get_node("SeasonCheck")
 	var sep_mid2: Control = content.get_node("SepMid2")
 	var mean_row: Control = content.get_node("MeanSstRow")
-	var amp_row: Control = content.get_node("SeasonalAmpRow")
 	# 2026-12-20 用户：「模拟模式 / 风季模式」两行其实没用，不要显示。
 	# （_ready 里的 %ModeOption / %SeasonCheck 查找在 reparent 后失效 → 这里用局部引用直接隐藏，
 	#   并且不再把它们放进 group_box → 不会重新出现在模拟页里）
@@ -183,7 +180,7 @@ func _build_sections() -> void:
 	var opt_box := SettingsStyleClass.group_box("模拟选项",
 		[record_disturbances_check, show_tracks_check, names_row])
 	var env_box := SettingsStyleClass.group_box("环境参数（影响强度）",
-		[mean_row, amp_row, season_fixed_row])
+		[mean_row, season_fixed_row])
 	sep_mid2.queue_free()
 	content.add_child(opt_box)
 	content.add_child(env_box)
@@ -247,7 +244,7 @@ func setup(p_in_game: bool, p_season: bool) -> void:
 
 ## 用户 2026-10-31：下拉/数值框不占满整行，统一 200 px 宽（和最佳路径的选择框一致）
 func _normalize_control_widths() -> void:
-	for ctrl in [mode_option, mean_sst_spin, seasonal_amp_spin,
+	for ctrl in [mode_option, mean_sst_spin,
 			record_disturbances_check]:
 		if ctrl == null:
 			continue
@@ -261,7 +258,7 @@ func _normalize_control_widths() -> void:
 ##   │ 进游戏前          │ 全部可改                                      │
 ##   │ 进游戏后·非风季   │ 模式 / 风季 → 禁用（模拟已经开跑，改了也没用）；  │
 ##   │                  │ 其余全部可改                                  │
-##   │ 进游戏后·风季     │ 只锁「环境参数」区块：平均海温 / 季节海温增幅 /  │
+##   │ 进游戏后·风季     │ 只锁「环境参数」区块：海温偏移 / 固定季节 /  │
 ##   │                  │ 暂停时间轴（调这些等于作弊）；                  │
 ##   │                  │ 模拟选项（记录扰动 / 显示路径）可改              │
 ##   └──────────────────┴──────────────────────────────────────────────┘
@@ -285,12 +282,10 @@ func set_context(p_in_game: bool, p_season: bool) -> void:
 	# ② 单位：任何上下文都能改。它只影响显示（侧栏/战报读哪个单位），不碰物理。
 
 	# ③ **风季模式只锁「环境参数」区块**（用户 2026-11-10）：
-	#    平均海温 / 季节海温增幅 / 暂停时间轴 → 禁用（改这些会影响/冻结物理，算作弊）。
+	#    海温偏移 / 固定季节 → 禁用（改这些会影响/冻结物理，算作弊）。
 	var env_editable := not (p_in_game and p_season)
 	_set_editable(mean_sst_spin, env_editable)
 	_dim_label(mean_sst_label, not env_editable)
-	_set_editable(seasonal_amp_spin, env_editable)
-	_dim_label(seasonal_amp_label, not env_editable)
 	if pause_timeline_check != null:
 		_set_editable(pause_timeline_check, env_editable)
 	_update_season_month_editable()
@@ -316,7 +311,6 @@ func refresh_from_store() -> void:
 	var unit_count := TyphoonSim.WIND_UNITS.size()
 
 	mean_sst_spin.set_value_no_signal(GameSettings.mean_sst)
-	seasonal_amp_spin.set_value_no_signal(GameSettings.seasonal_amplitude)
 	if pause_timeline_check != null:
 		pause_timeline_check.set_pressed_no_signal(GameSettings.pause_timeline)
 	if season_fixed_month_spin != null:
@@ -354,7 +348,7 @@ func _setup_mode_options() -> void:
 
 ## SpinBox 的字号要单独补，见 ROW_FONT_SIZE 的注释。
 func _apply_spin_fonts() -> void:
-	for spin in [mean_sst_spin, seasonal_amp_spin, season_fixed_month_spin]:
+	for spin in [mean_sst_spin, season_fixed_month_spin]:
 		(spin as SpinBox).get_line_edit().add_theme_font_size_override(
 			"font_size", ROW_FONT_SIZE)
 
@@ -364,7 +358,6 @@ func _connect_signals() -> void:
 	mode_option.item_selected.connect(_on_mode_selected)
 	season_check.toggled.connect(_on_season_toggled)
 	mean_sst_spin.value_changed.connect(_on_mean_sst_changed)
-	seasonal_amp_spin.value_changed.connect(_on_seasonal_amp_changed)
 	record_disturbances_check.toggled.connect(_on_record_disturbances_toggled)
 
 
@@ -390,13 +383,6 @@ func _on_mean_sst_changed(value: float) -> void:
 	if is_equal_approx(GameSettings.mean_sst, value):
 		return
 	GameSettings.mean_sst = value
-	_persist()
-
-
-func _on_seasonal_amp_changed(value: float) -> void:
-	if is_equal_approx(GameSettings.seasonal_amplitude, value):
-		return
-	GameSettings.seasonal_amplitude = value
 	_persist()
 
 

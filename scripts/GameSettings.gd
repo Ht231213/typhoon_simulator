@@ -93,14 +93,12 @@ var window_size_index := -1
 # ------------------------- 模拟设置（1.1.0 新增）-------------------------
 # ⚠ 这些不是"玩家偏好"，而是**影响模拟结果的参数**。
 #   和 Const 里的出厂默认值分开存，因为玩家可以在「模拟设置」里改。
-#   出厂默认值本身来自 Const，保证只有一处定义。
 #
-# 海温：SimClock.seasonal_sst_amplitude() 直接用这两个值：
-#   海温增幅（最终）= sin((月份−5)×30) × seasonal_amplitude + (mean_sst − 30)
-## 平均海温（℃）。默认 = Const.MEAN_SST。可设 20~100（用户 2026-10-17：大数值增加可玩性）
-var mean_sst := Const.MEAN_SST
-## 季节海温增幅（℃）。默认 = Const.SEASONAL_AMPLITUDE
-var seasonal_amplitude := Const.SEASONAL_AMPLITUDE
+# 2026-12-21 / 1.3.1：SST 改由 1° 环境场（EnvField，12 个月自带季节循环）给出；
+#   旧的 sin 季节振幅已删除。
+## 海温全局偏移（℃）。1.3.1 起默认 **0**（旧语义「平均海温 30℃」）；范围 −10 ~ +70。
+## 用法：SST_used = EnvField.sst(lat, lon, month_frac) + mean_sst
+var mean_sst := 0.0
 ## 是否把热带扰动和热带低压（<30 kt）也记进台风列表。
 ## ⚠ **不影响 ACE 排行榜** —— ACE 只统计台风级（≥34 kt）及以上。
 var record_disturbances := false
@@ -496,7 +494,7 @@ func _save() -> void:
 	cfg.set_value("video", "tier_variants_migrated_v120", true)
 	# 2026-12-20 用户：**模拟标签页的所有设置不存 cfg**（每次重启恢复默认）→ 不写
 	# pause_timeline / season_fixed_month / show_tracks / show_storm_names / show_landfall_info /
-	# mean_sst / seasonal_amplitude / record_disturbances。
+	# mean_sst / record_disturbances（旧季节振幅已于 1.3.1 删除）。
 	# 其它页的 pack_options / pack_fonts / best_track_* / wind_unit_index 照常存。
 	cfg.set_value("sim", "pack_options", JSON.stringify(pack_option_states))
 	cfg.set_value("sim", "pack_fonts", JSON.stringify(pack_fonts))
@@ -549,10 +547,10 @@ func _load() -> void:
 	# 之后玩家自己勾开的会正常保存（_save 会写标记），不会被反复关掉。
 	if not bool(cfg.get_value("video", "tier_variants_migrated_v120", false)):
 		tier_variants = false
-	# 2026-12-20 用户：**模拟标签页的 8 个设置不读 cfg**（暂停/固定季节、显示路径/名称/登陆、
-	# 平均海温、季节增幅、记录扰动）→ 每次启动都用 var 的初始默认值：
+	# 2026-12-20 用户：**模拟标签页的设置不读 cfg**（暂停/固定季节、显示路径/名称/登陆、
+	# 海温偏移、记录扰动）→ 每次启动都用 var 的初始默认值：
 	# pause_timeline=false、season_fixed_month=0、show_tracks/show_storm_names/show_landfall_info=true、
-	# mean_sst=30.0、seasonal_amplitude=1.5、record_disturbances=false。
+	# mean_sst=0.0、record_disturbances=false。（旧季节振幅已删除）
 	var po: Variant = JSON.parse_string(str(cfg.get_value("sim", "pack_options", "{}")))
 	pack_option_states = po if typeof(po) == TYPE_DICTIONARY else {}
 	var pf: Variant = JSON.parse_string(str(cfg.get_value("sim", "pack_fonts", "{}")))
@@ -566,10 +564,9 @@ func _load() -> void:
 	wind_unit_index = clampi(int(cfg.get_value("sim", "wind_unit_index", wind_unit_index)), 0, 2)
 
 
-## 改海温相关参数后调一次：广播变化让各系统重新取用
-func set_sim_sst(mean_value: float, season_value: float) -> void:
-	mean_sst = clampf(mean_value, 20.0, 100.0)
-	seasonal_amplitude = clampf(season_value, 0.0, 4.0)
+## 改海温全局偏移后调一次：广播变化让各系统重新取用（1.3.1：范围 −10~70）
+func set_sim_sst(mean_value: float) -> void:
+	mean_sst = clampf(mean_value, -10.0, 70.0)
 	_save()
 	changed.emit()
 

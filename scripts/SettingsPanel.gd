@@ -105,7 +105,7 @@ func _update_description() -> void:
 	else:
 		lines.append("· 手动模式：点「添加台风」进入投放环节，在地图上左键标记路径点，再点「投放台风」。")
 	if season:
-		lines.append("· 风季模式：只模拟 12 个月（1月1日 → 12月30日），结束后结算并写入 ACE 存档；风季下「调整日期」被禁用。")
+		lines.append("· 风季模式：只模拟 12 个月（1月1日 → 12月31日），结束后结算并写入 ACE 存档；风季下「调整日期」被禁用。")
 	else:
 		lines.append("· 非风季：从 1月1日 起无限模拟，一年结束后回到 1月1日继续。")
 	desc_label.text = "\n\n".join(lines)

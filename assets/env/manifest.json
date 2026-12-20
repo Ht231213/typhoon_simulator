@@ -1,0 +1,53 @@
+{
+  "format_version": 1,
+  "grid": {
+    "nlon": 100,
+    "nlat": 80,
+    "lon_min": 90.0,
+    "lon_max": 190.0,
+    "lat_min": -10.0,
+    "lat_max": 70.0,
+    "lon_center0": 90.5,
+    "dlon": 1.0,
+    "lat_center0": 69.5,
+    "dlat": -1.0,
+    "orientation": "row0 = north (lat 69.5), col0 = west (lon 90.5)",
+    "lon_convention": "0-360"
+  },
+  "variables": {
+    "shear": {
+      "unit": "kt",
+      "vmin": 0.0,
+      "vmax": 80.0,
+      "desc": "垂直风切变 (200–850 hPa)，1.3.1 起接入；纬向均匀的 12 月场（经度不区分）",
+      "months": 12,
+      "files": "shear/shear_m%02d.png"
+    },
+    "sst": {
+      "unit": "degC",
+      "vmin": 0.0,
+      "vmax": 32.0,
+      "desc": "海表温度（月度气候态，OISST v2.1 1991-2020 月内 15 日）",
+      "months": 12,
+      "files": "sst/sst_m%02d.png"
+    },
+    "d26": {
+      "unit": "m",
+      "vmin": 0.0,
+      "vmax": 200.0,
+      "desc": "26℃ 等温线深度 D26（WOA 月度温度气候态，0-300m 线性插值）",
+      "months": 12,
+      "files": "d26/d26_m%02d.png"
+    }
+  },
+  "sources": {
+    "shear": "NCEP R1 1981-2010 月平均，110-180E 纬向平均，200-850 hPa 风切变（kt，>80 截断；研究文档 17 号 §8.5 的 6 纬度带月表）；经度方向视为均匀，带间按纬度线性插值；南半球用 0-10N 行、>60N 用 50-60N 行",
+    "sst": "NOAA OISST v2.1 (AVHRR-only), 0.25 deg daily; 1991-2020, 每月 15 日; 来源 ERDDAP ncdcOisst21Agg_LonPM180",
+    "d26": "WOA 月度温度气候态 (AOML ERDDAP WOA_TEMP_d48d_916b_3478), 0.25 deg, 0-300m; 气候态时段 1955-2017"
+  },
+  "notes": [
+    "land / no-data = code 0",
+    "value = code / 255 * (vmax - vmin) + vmin",
+    "sst vmin 用 0℃（不是 2℃），为了给陆地留专用码 0"
+  ]
+}

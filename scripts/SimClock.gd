@@ -3,23 +3,22 @@ extends Node
 ##
 ## 设计（照原项目那样，只有「天」和「月」两个变量）：
 ##   · 正常速度：4 真实秒 → 天 +1
-##   · 空闲加速：1 真实秒 → 天 +1
-##   · 天满 30 进月，月满 12 回 1 月
+##   · 空闲加速：0.5 真实秒 → 天 +1
+##   · 按公历大小月进月（1.3.1）：1 月 31 天、2 月 28/29 天…；满 12 月回 1 月
 ##
-## `sim_days` 不再是独立累加的变量，而是**从 month/day 派生**出来的
+## `sim_days` 不再是独立累加的变量，而是**从 month/day/year 派生**出来的
 ## 「年内第几天」。这样它永远不会和界面上显示的日期对不上。
 
 signal day_advanced
 signal month_changed(month: int)
-## 走完一整年（12月30日 → 下一年）
+## 走完一整年（12月31日 → 下一年）
 signal year_completed
 ## 每帧都发一次，让 UI 能连续刷新（台风信息、日期）
 signal clock_ticked
 
 # ------------------------- 日历常量 -------------------------
-const DAYS_PER_MONTH := Const.DAYS_PER_MONTH
+# 2026-12-21 / 1.3.1：改为公历大小月 + 闰年，天数表与 helper 在 Constants.gd。
 const MONTHS_PER_YEAR := Const.MONTHS_PER_YEAR
-const DAYS_PER_YEAR := DAYS_PER_MONTH * MONTHS_PER_YEAR      # 360
 
 # ⚠ 日长**不在这里写死** —— 统一从 `Const` 拿，而 `Const` 又是从
 #   `config/simulation.cfg` 读的。以前这里另写了一份 4.0 / 1.0，
@@ -39,7 +38,7 @@ var total_days := 0
 ## true = 空闲加速（1 秒/天）；false = 正常（4 秒/天）。
 ## 由 TyphoonSim 根据「有没有活跃台风」设置。
 var idle_boost := false
-## 到 12月30日 之后是否停在原地不回到 1 月（风季模式用，避免跨年回绕把结算漏掉）
+## 到 12月最后一天之后是否停在原地不回到 1 月（风季模式用，避免跨年回绕把结算漏掉）
 var clamp_at_year_end := false
 
 var _day_accumulator := 0.0
@@ -50,9 +49,12 @@ func seconds_per_day() -> float:
 	return Const.SECONDS_PER_DAY_IDLE if idle_boost else Const.SECONDS_PER_DAY
 
 
-## 从 month/day 派生的「年内第几天」，1月1日 = 0，12月30日 = 359
+## 从 month/day/year 派生的「年内第几天」（0 = 1月1日；12月31日 = 364 / 闰年 365）。
 func sim_days() -> float:
-	return float((month - 1) * DAYS_PER_MONTH + (day - 1))
+	var d := 0
+	for m in range(1, month):
+		d += Const.days_in_month(m, year)
+	return float(d + (day - 1))
 
 
 ## ⚠ 必须跑在**物理帧**（`_physics_process`）上，不能跑渲染帧（`_process`）。
@@ -67,8 +69,8 @@ func _physics_process(delta: float) -> void:
 	if not running:
 		return
 
-	# 2026-12-20 用户：「暂停时间轴」实际只想暂停季节 → **日历照常推进**（不再早退）。
-	# 2026-12-20 晚改：「固定季节」= seasonal_sst_amplitude 按 GameSettings.season_fixed_month 算（见下）。
+	# 2026-12-20：「暂停时间轴」= 只暂停季节 → 日历照常推进（不再早退）。
+	# 1.3.1：「固定季节」只影响 EnvField 的月采样（不再有 sin 季节项）。
 	_day_accumulator += delta
 	var spd := seconds_per_day()
 	var guard := 0
@@ -80,14 +82,14 @@ func _physics_process(delta: float) -> void:
 	clock_ticked.emit()
 
 
-## 天 +1；满 30 进月；满 12 月则回到 1 月（或按 clamp_at_year_end 停住）
+## 天 +1；按公历大小月进月（1.3.1）；满 12 月则回到 1 月（或按 clamp_at_year_end 停住）
 func _advance_day() -> void:
-	if day >= DAYS_PER_MONTH:
+	if day >= Const.days_in_month(month, year):
 		if month >= MONTHS_PER_YEAR:
-			# 已经是 12月30日，再走一天就是新的一年
+			# 已经是 12 月最后一天，再走一天就是新的一年
 			year_completed.emit()
 			if clamp_at_year_end:
-				return                       # 停在 12月30日，等结算（不涨天数）
+				return                       # 停在 12 月最后一天，等结算（不涨天数）
 			month = 1
 			year += 1
 			month_changed.emit(month)
@@ -128,9 +130,15 @@ func reset() -> void:
 
 
 ## 手动改日期（右侧栏的「调整日期」，风季模式下会被禁用）
+## 1.3.1：日的上限按当月实际天数夹紧（闰年 2 月 29）。
 func set_date(month_value: int, day_value: int) -> void:
 	month = clampi(month_value, 1, MONTHS_PER_YEAR)
-	day = clampi(day_value, 1, DAYS_PER_MONTH)
+	day = clampi(day_value, 1, Const.days_in_month(month, year))
+
+
+## 当前年月的天数（1 月 31 … 闰年 2 月 29 … 12 月 31）—— 日期对话框 DaySpin 用
+func days_in_current_month() -> int:
+	return Const.days_in_month(month, year)
 
 
 ## 物理层用：真实秒 → 模拟天。
@@ -150,31 +158,10 @@ func is_idle_speed() -> bool:
 	return idle_boost
 
 
-## 海温的季节变化幅度。对应原角色「基础系统//海温季节变化」：
-## 海温增幅（最终）= sin((月份 - 5) * 30) * 季节海温变化幅度 + (平均海温 - 30)
-##
-## ⚠ 幅度和平均海温**不再是常量**：玩家可以在「模拟设置」里调
-##   （GameSettings.seasonal_amplitude / mean_sst，出厂默认值来自 Const）。
-##   每次现取，所以改设置后立刻生效，不用重启。
-##
-## 2026-12-20 用户：「暂停时间轴」→ 改为「固定季节」：勾选后海温季节增幅固定按所选月份算；
-## 日期照常推进、记录照常。**不再缓存冻结值**——直接读 GameSettings.season_fixed_month。
+## 2026-12-21 / 1.3.1：SST/切变改由 1° 环境场（`EnvField`）按月采样；
+## 旧 sin 季节项与旧月份强度乘子已删除。
+## 「固定季节」现在只在 `EnvField.current_month_frac()` 里生效（取 season_fixed_month，不插值）。
 func _ready() -> void:
 	# 旧 settings.cfg（pause_timeline=true）里没有 season_fixed_month → 首次用当前月份补上
 	if GameSettings.pause_timeline and GameSettings.season_fixed_month < 1:
 		GameSettings.season_fixed_month = clampi(month, 1, 12)
-
-
-## 2026-12-20 用户：「固定季节」也要同时固定**按月份的强度增强项** → 统一的「季节月份」。
-## 固定时 = GameSettings.season_fixed_month；未固定 = 真实 month。
-## ⚠ 仅供季节物理用；BestTrack 的 birth_month 等记录仍用真实 SimClock.month（别改）。
-func season_month() -> int:
-	if GameSettings.pause_timeline:
-		return clampi(GameSettings.season_fixed_month, 1, 12)
-	return month
-
-
-func seasonal_sst_amplitude() -> float:
-	var m := season_month()
-	return sin(deg_to_rad((m - 5) * 30.0)) * GameSettings.seasonal_amplitude \
-		+ (GameSettings.mean_sst - 30.0)
