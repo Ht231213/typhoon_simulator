@@ -680,6 +680,17 @@ static func uv_from_world(pos: Vector2) -> Vector2:
 	return Vector2(pos.x / MAP_W, pos.y / MAP_H)
 
 
+## 显示用经度文本（2026-12-21 用户）：地图数据用 0~360 东经约定，但 **>180° 显示为西经**
+## （360−lon）°W：184.2 → 175.8°W。180° 整显示 180.0°E。
+## ⚠ 只用于**显示文本**；数据 / 导出（actual_lonlat、BestTrack 的 lon、IBTrACS 等）仍是 0~360 东经，别动。
+static func lon_text(lon: float, digits: int = 1) -> String:
+	var l := fposmod(lon, 360.0)
+	var fmt := "%." + str(maxi(0, digits)) + "f°%s"
+	if l > 180.0:
+		return fmt % [360.0 - l, "W"]
+	return fmt % [l, "E"]
+
+
 ## 世界坐标 → 海区编号（1..192）
 static func cell_index_from_world(pos: Vector2) -> int:
 	var col := clampi(int(floor(pos.x / CELL_W)), 0, COLS - 1)

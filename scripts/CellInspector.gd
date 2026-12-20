@@ -149,8 +149,8 @@ func _describe(world: Vector2) -> String:
 			is_land = true        # 1° 海格但四角全是陆地 → 视为无海温数据
 
 	var L := PackedStringArray()
-	L.append("经度 %.2f°%s   纬度 %.2f°%s" % [
-		absf(ll.x), ("E" if ll.x >= 0.0 else "W"),
+	L.append("经度 %s   纬度 %.2f°%s" % [
+		Const.lon_text(ll.x, 2),
 		absf(ll.y), ("N" if ll.y >= 0.0 else "S")])
 	if is_land:
 		# 2026-12-21 紧急修：sst 的 code==0 是陆地/无数据，不是 0℃

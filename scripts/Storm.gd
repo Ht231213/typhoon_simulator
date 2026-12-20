@@ -590,8 +590,8 @@ func wind_text(unit := "kt") -> String:
 func latlon_text() -> String:
 	var ll := current_lonlat()
 	var ns := "N" if ll.y >= 0.0 else "S"
-	var ew := "E" if ll.x >= 0.0 else "W"
-	return "%.1f°%s  %.1f°%s" % [absf(ll.y), ns, absf(ll.x), ew]
+	# 2026-12-21：经度显示 >180 转西经（Const.lon_text；数据本身仍是 0~360 东经）
+	return "%.1f°%s  %s" % [absf(ll.y), ns, Const.lon_text(ll.x, 1)]
 
 
 ## 类别文本。变性中 / 已变性会替换掉热带气旋分级。
