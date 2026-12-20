@@ -1304,21 +1304,16 @@ func draw_icon_layer(ci: CanvasItem) -> void:
 		_draw_procedural_icon_on(ci, c)
 
 
-## 2026-12-20 用户修正描边：**回到两层观感** —— 文字本体（白）+ 一条细彩色描边；
-## 「字本体粗一点」用很轻的**同色白描边**加粗字形（不是大粗边，不会糊）。
-## 顺序（先外后内）：彩色细描边 → 白色细描边(同填充色，加粗字形) → 白填充。
-## 宽度按字号等比缩放（基准 fs=20：彩色 4px、白 2px → 可见彩色环约 2px，字形比原来略粗）。
-const TEXT_STROKE_COLOR_PX := 4.0
-const TEXT_STROKE_WHITE_PX := 2.0
+## 2026-12-20 用户：换用 Rajdhani-Medium 中粗字体后，撤掉白色仿粗描边 → 回到两层：
+## 文字本体（白填充）+ 一条细彩色描边（基准 fs=20：3px，按字号等比）。
+const TEXT_STROKE_COLOR_PX := 3.0
 
 
 func _draw_stroked_text(ci: CanvasItem, fnt: Font, pos: Vector2, text: String, fs: int,
 		col_outer: Color, col_fill: Color) -> void:
 	var k := float(fs) / 20.0
 	var w_outer := maxi(2, int(roundf(TEXT_STROKE_COLOR_PX * k)))
-	var w_white := maxi(1, int(roundf(TEXT_STROKE_WHITE_PX * k)))
 	ci.draw_string_outline(fnt, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, w_outer, col_outer)
-	ci.draw_string_outline(fnt, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, w_white, col_fill)
 	ci.draw_string(fnt, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col_fill)
 
 
