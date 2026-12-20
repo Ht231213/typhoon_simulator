@@ -170,10 +170,17 @@ func _physics_process(delta: float) -> void:
 
 ## 1.3.1：1° 环境场 SST（月间线性/固定季节取固定月）+ mean_sst 全局偏移 − 冷水坑降温。
 ## lonlat = (经度, 纬度)；mean_sst 默认 0，范围 −10~70℃。
-## （冷水坑仍跑在 192 格 OceanField 上：`field.sst` 比 sst_base 下降的 ℃ 直接减到 SST 上；
+## 2026-12-21 紧急修：sst 的 code==0 是「陆地 / 无数据」（不是 0℃！）→ 陆地直接用 Const.LAND_SST
+##   （config ocean/land_sst=10；**不 + mean_sst、不扣冷水坑**，和旧 `storm.landfall → LAND_SST` 一致）。
+## （冷水坑仍跑在 192 格 OceanField 上：`field.sst` 比 sst_base 下降的 ℃ 直接减到海上 SST 上；
 ##   单位一致（℃），旧的阈值/逻辑照旧。Cold pool 的 192 格数据仅作降温量用，不再作风暴 SST 来源。）
 func _env_sst_at(lonlat: Vector2, cell_index: int) -> float:
-	var base := EnvField.sst(lonlat.y, lonlat.x, EnvField.current_month_frac())
+	var mf := EnvField.current_month_frac()
+	if EnvField.sst_is_land(lonlat.y, lonlat.x, mf):
+		return Const.LAND_SST
+	var base := EnvField.sst(lonlat.y, lonlat.x, mf)
+	if is_nan(base):
+		return Const.LAND_SST
 	return clampf(base + GameSettings.mean_sst - field.cooling_drop_at(cell_index), -10.0, Const.SST_READ_CAP)
 
 

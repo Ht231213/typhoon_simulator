@@ -757,7 +757,15 @@ func _ensure_sst_field_texture() -> void:
 		var lat := float(EnvFieldClass.LAT_CENTER0) - float(row)
 		for col in nlon:
 			var lon := float(EnvFieldClass.LON_CENTER0) + float(col)
-			var s := clampf(EnvFieldClass.sst(lat, lon, mf) + GameSettings.mean_sst, -10.0, Const.SST_READ_CAP)
+			# 2026-12-21 紧急修：sst code==0 = 陆地/无数据 → 不上温度色（透明，露出底图陆地）
+			if EnvFieldClass.sst_is_land(lat, lon, mf):
+				img.set_pixel(col, row, Color(0.0, 0.0, 0.0, 0.0))
+				continue
+			var env_val: float = EnvFieldClass.sst(lat, lon, mf)
+			if is_nan(env_val):
+				img.set_pixel(col, row, Color(0.0, 0.0, 0.0, 0.0))
+				continue
+			var s := clampf(env_val + GameSettings.mean_sst, -10.0, Const.SST_READ_CAP)
 			var c: Color = Const.sst_color(s)
 			img.set_pixel(col, row, Color(c.r, c.g, c.b, 1.0))
 	_sst_field_tex = ImageTexture.create_from_image(img)
@@ -783,48 +791,8 @@ func _ensure_shear_texture() -> void:
 	_shear_tex_key = key
 
 
-func _env_month_label() -> String:
-	if GameSettings.pause_timeline:
-		return "固定 %d 月" % clampi(GameSettings.season_fixed_month, 1, 12)
-	return "%d 月（按日插值）" % SimClock.month
-
-
-func _draw_legend_bg(x: float, y: float, w: float, h: float) -> void:
-	draw_rect(Rect2(x, y, w, h), Color(0.05, 0.07, 0.12, 0.84))
-	draw_rect(Rect2(x, y, w, h), Color(0.55, 0.65, 0.82, 0.8), false, 1.5)
-
-
-func _draw_sst_legend(x: float, y: float) -> void:
-	var w := 360.0
-	_draw_legend_bg(x, y, w, 92.0)
-	var font := ThemeDB.fallback_font
-	draw_string(font, Vector2(x + 12, y + 24), "海温 (°C) · 1° 环境场 + 偏移", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1, 0.96))
-	var bar_w := 236.0
-	for i in range(48):
-		var t := float(i) / 47.0
-		var c: Color = Const.sst_color(lerpf(2.0, 31.0, t))
-		draw_rect(Rect2(x + 12 + t * bar_w, y + 34, bar_w / 48.0 + 1.0, 12.0), c)
-	draw_string(font, Vector2(x + 12, y + 62), "2          16          31", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.85, 0.88, 0.92))
-	draw_string(font, Vector2(x + 252, y + 48), "偏移 %+.1f℃" % GameSettings.mean_sst, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.9, 0.9, 0.95))
-	draw_string(font, Vector2(x + 12, y + 80), "青蓝色块 = 冷水坑降温（旧 192 格）；月采样：%s" % _env_month_label(), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.8, 0.86, 0.92))
-
-
-func _draw_shear_legend(x: float, y: float) -> void:
-	var w := 360.0
-	_draw_legend_bg(x, y, w, 92.0)
-	var font := ThemeDB.fallback_font
-	draw_string(font, Vector2(x + 12, y + 24), "风切变强度 (kt) · 12 月气候态", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1, 0.96))
-	var bar_w := 236.0
-	for i in range(48):
-		var t := float(i) / 47.0
-		var c: Color = shear_color(t * 80.0)
-		draw_rect(Rect2(x + 12 + t * bar_w, y + 34, bar_w / 48.0 + 1.0, 12.0), c)
-	draw_string(font, Vector2(x + 12, y + 62), "0         20         40         60         80", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.85, 0.88, 0.92))
-	draw_string(font, Vector2(x + 252, y + 48), "月采样：%s" % _env_month_label(), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.9, 0.9, 0.95))
-	draw_string(font, Vector2(x + 12, y + 80), "越深越强（0→80 kt）；F3+W 关闭", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.8, 0.86, 0.92))
-
-
 ## 1.3.1：有色块叠层开着时每 0.25s 触发重绘（月分数按日变化 / 冷水坑/偏移变化）。
+## 图例已搬到屏幕坐标 UI：scripts/EnvLegend.gd（由 GameRoot 实例化，不随地图缩放/平移）。
 func _process(delta: float) -> void:
 	if show_field or show_wind_shear:
 		_overlay_redraw_acc += delta
@@ -872,10 +840,15 @@ func _draw() -> void:
 			_ensure_sst_field_texture()
 			if _sst_field_tex != null:
 				draw_texture_rect(_sst_field_tex, Rect2(0.0, 0.0, Const.MAP_W, Const.MAP_H), false, Color(1, 1, 1, 0.47))
-			# 旧 192 格冷水坑：只叠「降温量」——越冷越蓝（不影响 1° 海温底色）
+			# 旧 192 格冷水坑：只叠「降温量」——越冷越蓝（不影响 1° 海温底色）；陆地格不叠
+			var mf_sst: float = EnvFieldClass.current_month_frac()
 			for i in Const.CELL_COUNT:
 				var drop := cooling_drop_at(i + 1)
 				if drop > 0.05:
+					var ctr := Const.cell_center_world(i + 1)
+					var cll := Const.lonlat_from_uv(Const.uv_from_world(ctr))
+					if EnvFieldClass.sst_is_land(cll.y, cll.x, mf_sst):
+						continue
 					var a: float = clampf(0.06 + drop * 0.06, 0.06, 0.42)
 					draw_rect(Const.cell_rect_world(i + 1), Color(0.35, 0.85, 1.0, a))
 
@@ -885,10 +858,4 @@ func _draw() -> void:
 		if _shear_tex != null:
 			draw_texture_rect(_shear_tex, Rect2(0.0, 0.0, Const.MAP_W, Const.MAP_H), false, Color(1, 1, 1, 0.42))
 
-	# ⑥ 图例（世界坐标，随地图缩放）
-	var ly := 16.0
-	if show_field and not show_pressure:
-		_draw_sst_legend(16.0, ly)
-		ly += 100.0
-	if show_wind_shear:
-		_draw_shear_legend(16.0, ly)
+	# 图例由 scripts/EnvLegend.gd（CanvasLayer 屏幕坐标 UI）画，不在这里（世界坐标会随地图缩放）

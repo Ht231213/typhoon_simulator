@@ -36,6 +36,9 @@ const AR1_PHI := 0.9
 const AR1_SIGMA := 4.0
 
 static var _months: Dictionary = {}            # var_name → Array[PackedFloat32Array]（12）
+## 2026-12-21：SST 的陆地/无数据掩膜 —— sst 每月每格 code==0 即陆地/无数据（1=land，0=ocean）。
+## 陆地判定按「1° 格」判断（格心 code==0 → 该格 range 全算陆地）；不能用双线性混出来的 0℃。
+static var _land_masks: Dictionary = {}       # "sst" → Array[PackedByteArray]（12）
 static var _noise := PackedFloat32Array()       # 8000 格 AR(1) 当前值（kt）
 static var _noise_day_key := -99999999
 static var _noise_rng := RandomNumberGenerator.new()
@@ -85,11 +88,14 @@ static func _ensure_loaded(var_name: String) -> Array:
 	var vmin: float = float(spec.get("vmin", 0.0))
 	var vmax: float = float(spec.get("vmax", 1.0))
 	var template: String = str(spec.get("file", ""))
+	var masks: Array = []                       # sst: 每月一份 PackedByteArray（1=陆地/无数据）
 	for m in range(1, 13):
 		var rel := template % m
 		var img: Image = _load_month_image(BASE_DIR + rel)
 		var arr := PackedFloat32Array()
 		arr.resize(NCELLS)
+		var mask := PackedByteArray()
+		mask.resize(NCELLS)
 		if img == null:
 			push_warning("[EnvField] 读不到环境场图：%s（按 0 处理）" % (BASE_DIR + rel))
 		else:
@@ -98,9 +104,16 @@ static func _ensure_loaded(var_name: String) -> Array:
 			for r in range(mini(img.get_height(), NLAT)):
 				for c in range(mini(img.get_width(), NLON)):
 					var code: float = roundf(img.get_pixel(c, r).r * 255.0)
+					# sst 的 code==0 = 陆地/无数据 → 掩膜标记；数值本身仍填 0（双线性时按掩膜忽略）
+					if var_name == "sst" and code <= 0.0:
+						mask[r * NLON + c] = 1
 					arr[r * NLON + c] = code / 255.0 * (vmax - vmin) + vmin
 		out.append(arr)
+		if var_name == "sst":
+			masks.append(mask)
 	_months[var_name] = out
+	if var_name == "sst":
+		_land_masks[var_name] = masks
 	return out
 
 
@@ -137,24 +150,109 @@ static func _bilinear(arr: PackedFloat32Array, x: float, y: float) -> float:
 	return lerpf(lerpf(v00, v10, fx), lerpf(v01, v11, fx), fy)
 
 
+## ============================ SST 陆地 / 无数据（2026-12-21 紧急修） ============================
+## sst 的 code==0 是陆地/无数据 → 绝不能当 0℃ 参与双线性/显示。
+## 陆地判定按「1° 格」：格心 code==0 → 该格整个范围（lon∈[90+col,91+col)、lat∈(69−row,70−row]）算陆地。
+static func _cell_index_from_latlon(lat: float, lon: float) -> int:
+	var col := clampi(int(floor(lon - 90.0)), 0, NLON - 1)
+	var row := clampi(int(floor(70.0 - lat)), 0, NLAT - 1)
+	return row * NLON + col
+
+
+static func _sst_land_mask_for(month_frac: float) -> PackedByteArray:
+	_ensure_loaded("sst")
+	var masks: Array = _land_masks.get("sst", [])
+	if masks.is_empty():
+		return PackedByteArray()
+	var mi := int(floor(fposmod(month_frac, 12.0))) % 12
+	return masks[mi]
+
+
+## 该点所在的 1° SST 格是否「陆地 / 无数据」（格心 code==0）。
+static func sst_is_land(lat: float, lon: float, month_frac: float) -> bool:
+	var mask := _sst_land_mask_for(month_frac)
+	if mask.size() < NCELLS:
+		return false
+	return mask[_cell_index_from_latlon(lat, lon)] != 0
+
+
+## SST 专用双线性：忽略陆地/无数据角点并重新归一化权重
+## （不然 0℃ 的陆地把近岸海温拉低）。四角全陆地 → NAN。
+static func _bilinear_sst(arr: PackedFloat32Array, mask: PackedByteArray, x: float, y: float) -> float:
+	if arr.size() < NCELLS or mask.size() < NCELLS:
+		return NAN
+	var xc := clampf(x, 0.0, float(NLON - 1))
+	var yc := clampf(y, 0.0, float(NLAT - 1))
+	var x0 := int(floor(xc))
+	var y0 := int(floor(yc))
+	var x1 := mini(x0 + 1, NLON - 1)
+	var y1 := mini(y0 + 1, NLAT - 1)
+	var fx := xc - float(x0)
+	var fy := yc - float(y0)
+	var w00 := (1.0 - fx) * (1.0 - fy)
+	var w10 := fx * (1.0 - fy)
+	var w01 := (1.0 - fx) * fy
+	var w11 := fx * fy
+	var acc := 0.0
+	var sumw := 0.0
+	var i00 := y0 * NLON + x0
+	var i10 := y0 * NLON + x1
+	var i01 := y1 * NLON + x0
+	var i11 := y1 * NLON + x1
+	if mask[i00] == 0:
+		acc += arr[i00] * w00
+		sumw += w00
+	if mask[i10] == 0:
+		acc += arr[i10] * w10
+		sumw += w10
+	if mask[i01] == 0:
+		acc += arr[i01] * w01
+		sumw += w01
+	if mask[i11] == 0:
+		acc += arr[i11] * w11
+		sumw += w11
+	if sumw <= 0.000001:
+		return NAN
+	return acc / sumw
+
+
 ## 通用采样：空间双线性 + 月间线性（12→1 wrap）。lat 纬度（北正），lon 经度（0–360 制）。
+## ⚠ 1.3.1：sst 遇到陆地/无数据 → 返回 NAN（调用方必须先用 sst_is_land() 判陆地；
+##   或像 TyphoonSim 一样陆地直接用 Const.LAND_SST）。shear 无此问题。
 static func sample(var_name: String, lat: float, lon: float, month_frac: float) -> float:
 	var months := _ensure_loaded(var_name)
 	if months.is_empty():
 		return 0.0
 	var x := (lon - LON_CENTER0)        # dlon = 1.0°
 	var y := (LAT_CENTER0 - lat)        # dlat = −1.0°
-	if months.size() < 12:
-		return _bilinear(months[0], x, y)
 	var m := fposmod(month_frac, 12.0)
 	var m0 := int(floor(m))
 	if m0 >= 12:
 		m0 = 0
 	var m1 := (m0 + 1) % 12
-	var t := m - float(int(floor(m)))
-	var a := _bilinear(months[m0], x, y)
-	var b := _bilinear(months[m1], x, y)
-	return lerpf(a, b, t)
+	var t := m - float(m0)
+	if months.size() < 12:
+		m0 = 0
+		m1 = 0
+		t = 0.0
+	if var_name == "sst":
+		if sst_is_land(lat, lon, month_frac):
+			return NAN
+		var masks: Array = _land_masks.get("sst", [])
+		if masks.size() < 12:
+			return NAN
+		var a := _bilinear_sst(months[m0], masks[m0], x, y)
+		var b := _bilinear_sst(months[m1], masks[m1], x, y)
+		if is_nan(a) and is_nan(b):
+			return NAN
+		if is_nan(a):
+			return b
+		if is_nan(b):
+			return a
+		return lerpf(a, b, t)
+	var a2 := _bilinear(months[m0], x, y)
+	var b2 := _bilinear(months[m1], x, y)
+	return lerpf(a2, b2, t)
 
 
 static func sst(lat: float, lon: float, month_frac: float) -> float:
@@ -201,6 +299,7 @@ static func shear_noise(lat: float, lon: float) -> float:
 ## 测试/自检用：丢弃已加载的月场与 AR(1) 状态。
 static func reset_cache() -> void:
 	_months.clear()
+	_land_masks.clear()
 	_noise = PackedFloat32Array()
 	_noise_day_key = -99999999
 	_noise_rng_ready = false

@@ -9,6 +9,7 @@ extends Control
 
 const GRID_OVERLAY_PATH := "MapLayer/GridOverlay"
 const EnvFieldClass := preload("res://scripts/EnvField.gd")
+const EnvLegendClass := preload("res://scripts/EnvLegend.gd")
 
 @onready var map_area: PanelContainer = %MapArea
 @onready var map_layer: Node2D = %MapLayer
@@ -33,6 +34,8 @@ var debug_panel: Node = null
 var cell_probe: Node = null
 ## F3+Q 快捷键一览窗口（_ready 时实例化）
 var shortcut_window: CanvasLayer = null
+## 屏幕坐标固定图例（F3+T 海温 / F3+W 风切变；不随地图缩放平移）
+var env_legend: CanvasLayer = null
 ## F3 前缀键状态：按 F3 后 2 秒内等 C/T/Q/W；超时或按别的键取消（2026-12-21 用户要求）
 const F3_PREFIX_TIMEOUT_MSEC := 2000
 var _f3_prefix_active := false
@@ -110,6 +113,11 @@ func _ready() -> void:
 	# F3+Q 快捷键一览窗口（2026-12-21 用户要求；风格同现有弹窗）
 	shortcut_window = load("res://ShortcutWindow.tscn").instantiate()
 	add_child(shortcut_window)
+
+	# 环境场图例：固定屏幕坐标 UI（不随地图缩放/平移）—— 2026-12-21 用户要求
+	env_legend = EnvLegendClass.new()
+	add_child(env_legend)
+	env_legend.setup(map_area, field)
 
 	# 地图容器不吃鼠标事件，点击交给 PathEditor 处理
 	# （MapLayer 是 Node2D，没有 mouse_filter 属性；能用的是它下面的 PathLayer，已在场景里设为 IGNORE）

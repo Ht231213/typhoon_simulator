@@ -1,13 +1,14 @@
 extends CanvasLayer
-## 海区探针：跟随鼠标显示所指海区的全部调试信息。由 F3+T 键（海温查看模式）一并开关。
+## 海温探针（2026-12-21 用户要求：不再按 192 格区块读）。
+## 跟随鼠标显示**鼠标所在点**（连续，不取整格）的海温读数，由 F3+T 键（海温查看模式）一并开关。
 ##
-## 显示内容（用户要求）：
-##   · 行列号 + 海区编号
-##   · 该处经纬度
-##   · 观测海温 / 季节变化幅度 / 两者相加的实际运算海温
-##   · **是否进入冷水坑状态**（即是否被台风搅起的深层冷水降过温），
-##     以及当前降温因子、停留计数、距阈值还差多少
-##   · 陆地 / 山区 标记
+## 读数：
+##   · 经纬度（鼠标位置）
+##   · 海温 = 1° EnvField.sst(lat, lon, current_month_frac()) 双线性 + mean_sst 偏移
+##           − 鼠标所在 192 格的冷水坑降温量（只借用 OceanField 的 drop 数值；冷水坑机制本身不改）
+##   · 海温偏移 / 冷水坑降温量（0 也显示）
+##   · 地形：pixel 级 is_land_at_world / is_mountain_at_world（和物理一致）
+## 不再显示：行/列/海区编号、整格掩膜、192 格基准海温等区块读数。
 ##
 ## ⚠ 浮窗的 mouse_filter 必须是 IGNORE —— 它贴在鼠标底下，
 ##   要是吃掉鼠标事件，就没法在地图上点路径点了。
@@ -20,7 +21,8 @@ var sim: Node = null
 var _panel: PanelContainer
 var _label: Label
 var _hint: Label
-var _last_idx := -1
+var _last_world := Vector2(-1e9, -1e9)
+var _last_inside := false
 
 
 func setup(p_map_layer: Node2D, p_field: OceanField, p_sim: Node) -> void:
@@ -52,6 +54,7 @@ func _build_ui() -> void:
 	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hint.add_theme_font_size_override("font_size", 16)
 	_hint.add_theme_color_override("font_color", Color(0.65, 0.9, 1.0))
+	_hint.text = "海温探针"
 	box.add_child(_hint)
 
 	_label = Label.new()
@@ -103,15 +106,19 @@ func _update() -> void:
 		and world.x < Const.MAP_W and world.y < Const.MAP_H
 
 	if inside:
-		var idx := Const.cell_index_from_world(world)
-		if idx != _last_idx:
-			_last_idx = idx
-			_label.text = _describe(world, idx)
+		# 连续读数：鼠标每移动一点（不是只有换 192 格时）就重算
+		if not _last_inside or world.distance_squared_to(_last_world) > 0.000001:
+			_last_world = world
+			_last_inside = true
+			_label.text = _describe(world)
 			# 文字变了要重新量一遍尺寸，否则浮窗大小不跟着变
 			_panel.reset_size()
 	else:
-		_last_idx = -1
-		_label.text = "鼠标不在图幅内"
+		if _last_inside or _label.text != "鼠标不在图幅内":
+			_last_world = Vector2(-1e9, -1e9)
+			_last_inside = false
+			_label.text = "鼠标不在图幅内"
+			_panel.reset_size()
 
 	# 跟随鼠标；靠近右/下边缘时翻到另一侧，别跑出窗口
 	var vp := get_viewport().get_visible_rect().size
@@ -125,64 +132,37 @@ func _update() -> void:
 	_panel.position = pos
 
 
-## 把一个海区的全部信息拼成多行文本
-func _describe(world: Vector2, idx: int) -> String:
-	var i := idx - 1
-	var row := i / Const.COLS + 1
-	var col := i % Const.COLS + 1
+## 鼠标所在点（连续）的海温读数。world 为地图世界坐标（非整格中心）。
+func _describe(world: Vector2) -> String:
+	var ll := Const.lonlat_from_uv(Const.uv_from_world(world))
 
-	var base: float = field.sst_base[i]
-	var cur: float = field.sst[i]
-	var drop: float = base - cur
-	var dwell: int = int(field.dwell_ticks[i])
-	var factor: float = field.cooling_rates[i]
-
-	_hint.text = "海区探针 %d 号" % idx
+	# 冷水坑降温量仍用鼠标所在 192 格的 drop（机制本身不动；只作为扣减量显示）
+	var cell := Const.cell_index_from_world(world)
+	var drop: float = field.cooling_drop_at(cell)
+	var offset: float = GameSettings.mean_sst
+	var mf: float = EnvField.current_month_frac()
+	var is_land: bool = EnvField.sst_is_land(ll.y, ll.x, mf)
+	var env_sst := 0.0
+	if not is_land:
+		env_sst = EnvField.sst(ll.y, ll.x, mf)
+		if is_nan(env_sst):
+			is_land = true        # 1° 海格但四角全是陆地 → 视为无海温数据
 
 	var L := PackedStringArray()
-	L.append("行 %d   列 %d   编号 #%d" % [row, col, idx])
-
-	var ll := Const.lonlat_from_uv(Const.uv_from_world(world))
-	L.append("经纬   %.2f°E  %.2f°N" % [ll.x, ll.y])
-
-	# 1.3.1：风暴 SST = 1° 环境场（月间插值/固定季节） + mean_sst 偏移 − 冷水坑降温
-	var env_sst: float = EnvField.sst(ll.y, ll.x, EnvField.current_month_frac())
-	var used_sst: float = clampf(env_sst + GameSettings.mean_sst - maxf(0.0, drop), -10.0, Const.SST_READ_CAP)
-	L.append("观测海温（192格基准） %.2f ℃" % base)
-	L.append("环境场 SST（1°场·当月） %.2f ℃" % env_sst)
-	L.append("海温偏移（mean_sst） %+.2f ℃" % GameSettings.mean_sst)
-	L.append("★ 实际运算 %.2f ℃（− 冷水坑 %.2f）" % [used_sst, maxf(0.0, drop)])
-
-	# ---- 冷水坑状态（用户重点要的）----
-	if drop > 0.001:
-		L.append("")
-		L.append("● 冷水坑：**是**（已被台风降 %.2f ℃）" % drop)
-		L.append("   当前海温 %.2f ℃（观测 %.2f）" % [cur, base])
-		if factor > 0.0:
-			L.append("   正在降温中，降温因子 %.2f" % factor)
-		else:
-			L.append("   台风已离开，回升中")
-		var kt := _active_wind()
-		if kt > 0.0:
-			var need: int = field.dwell_required_ticks(kt)
-			L.append("   停留计数 %d tick（当前 %d kt 的阈值 %d）" % [dwell, int(roundf(kt)), need])
-		else:
-			L.append("   停留计数 %d tick" % dwell)
+	L.append("经度 %.2f°%s   纬度 %.2f°%s" % [
+		absf(ll.x), ("E" if ll.x >= 0.0 else "W"),
+		absf(ll.y), ("N" if ll.y >= 0.0 else "S")])
+	if is_land:
+		# 2026-12-21 紧急修：sst 的 code==0 是陆地/无数据，不是 0℃
+		L.append("海温：陆地（无海温数据）")
+		L.append("陆地海温按 LAND_SST = %.1f ℃" % Const.LAND_SST)
 	else:
-		L.append("")
-		L.append("冷水坑：否（还没被台风降温过）")
-		if dwell > 0:
-			var kt2 := _active_wind()
-			if kt2 > 0.0:
-				L.append("   停留计数 %d tick（阈值 %d，够了才开始降温）" % [
-					dwell, field.dwell_required_ticks(kt2)])
-			else:
-				L.append("   停留计数 %d tick" % dwell)
+		var used_sst: float = clampf(env_sst + offset - drop, -10.0, Const.SST_READ_CAP)
+		L.append("海温 %.2f ℃（1° 环境场 + 偏移 − 冷水坑）" % used_sst)
+		L.append("海温偏移 %+.2f ℃ · 冷水坑 %s" % [
+			offset, ("−%.2f ℃" % drop) if drop > 0.005 else "0.00 ℃"])
 
-	# ---- 地形标记 ----
-	# ⚠ 用**像素级**判定，和物理一致。整格掩膜（land_mask/mountain_mask）
-	#   只用于绘制和 F5 调试视图，两者不一定相同（例：台湾所在格过半是海，
-	#   整格判「海洋」，但站在台北那一点上物理判「陆地」）。
+	# ---- 地形标记（像素级判定，和物理一致；不用整格掩膜）----
 	var tags := PackedStringArray()
 	if field.is_land_at_world(world):
 		tags.append("陆地")
@@ -190,24 +170,6 @@ func _describe(world: Vector2, idx: int) -> String:
 		tags.append("山区（1000m 以上）")
 	if tags.is_empty():
 		tags.append("开阔海面")
-	L.append("")
-	L.append("地形（物理判定）：" + "、".join(tags))
-
-	var cell_tags := PackedStringArray()
-	if field.land_mask[i] == 1:
-		cell_tags.append("陆地")
-	if field.mountain_mask[i] == 1:
-		cell_tags.append("山区")
-	if cell_tags.is_empty():
-		cell_tags.append("海洋")
-	L.append("整格掩膜：%s" % "、".join(cell_tags))
+	L.append("地形：" + "、".join(tags))
 
 	return "\n".join(L)
-
-
-func _active_wind() -> float:
-	if sim == null:
-		return 0.0
-	# ⑤A-1 多台风：用"选中的那场"（focus_storm）
-	var s = sim.focus_storm()
-	return s.wind_kt if s != null else 0.0
