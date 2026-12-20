@@ -387,7 +387,7 @@ func _pair_geometry(a: Storm, b: Storm) -> Dictionary:
 	# 每颗台风的藤原影响半径 R_f(kt) = 600 + R34(kt)；圈相交即 d < R_fa+R_fb
 	var rf_a := 600.0 + r34a
 	var rf_b := 600.0 + r34b
-	var d_int := clampf(rf_a + rf_b, 1400.0, 1900.0)
+	var d_int := maxf(rf_a + rf_b, 1400.0)
 	# 第二阶段（强度）：约 100px 起步；C2 以下随平均 kt 降低而收缩（极弱≈30px）
 	var avg_kt := (a.wind_kt + b.wind_kt) * 0.5
 	var kt_t := clampf(avg_kt / GameConfig.f("fujiwhara", "strength_full_kt", Const.STRENGTH_RANGE_FULL_KT), 0.0, 1.0)

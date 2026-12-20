@@ -639,7 +639,7 @@ static func r34_km_from_kt(kt: float) -> float:
 		r = 130.0 + 2.176 * (kt - 35.0)     # 35→130, 103→278
 	else:
 		r = 278.0 - 0.65 * (kt - 103.0)     # 103→278, 175→231
-	return clampf(r, 90.0, 400.0)
+	return maxf(r, 90.0)
 
 ## RMW（Willoughby 2006；研究员 §4.2）：仅展示/将来用
 static func rmw_km_from_kt(kt: float, lat: float) -> float:

@@ -91,6 +91,10 @@ var _name_out_time := 0.1
 var _name_out_ease := 1.0
 var _name_delay := 0.0
 var _frozen := false
+## 2026-12-20：暂停时视频也要停。_frozen = 模拟「暂停」按钮（TyphoonSim.toggle_pause → set_frozen）；
+## _videos_paused_external = ESC 全暂停（PauseLayer → set_videos_paused / NOTIFICATION_PAUSED）。
+## 两者取 OR 应用：恢复其中一个时，另一个仍然暂停；全部解除才恢复播放。
+var _videos_paused_external := false
 
 
 func play_spawn_scale() -> void:
@@ -261,20 +265,24 @@ func _ready() -> void:
 ## 2026-11-22 用户报「ESC 暂停了图标动画还在播」就是这里。
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PAUSED:
-		_set_videos_paused(true)
+		set_videos_paused(true)
 	elif what == NOTIFICATION_UNPAUSED:
-		_set_videos_paused(false)
+		set_videos_paused(false)
 
 
-## 对外：ESC 暂停菜单直接调用（不依赖 NOTIFICATION，双保险）
+## 对外：ESC 暂停菜单直接调用（不依赖 NOTIFICATION，双保险）。
+## 2026-12-20：同时要顾及「暂停」按钮的 _frozen —— 两者取 OR 应用。
 func set_videos_paused(p: bool) -> void:
-	_set_videos_paused(p)
+	_videos_paused_external = p
+	_apply_video_paused()
 
 
-func _set_videos_paused(p: bool) -> void:
+## 把「_frozen（模拟暂停）or _videos_paused_external（ESC 全暂停）」应用到所有视频播放器。
+func _apply_video_paused() -> void:
+	var want := _frozen or _videos_paused_external
 	for v in [_icon_video, _icon_video_prev, _landfall_video, _fx_eri, _fx_note_ts]:
 		if v != null and is_instance_valid(v):
-			v.paused = p
+			v.paused = want
 
 
 func _make_video(node_name: String) -> VideoStreamPlayer:
@@ -1047,6 +1055,9 @@ func set_frozen(p: bool) -> void:
 	if not p:
 		_prev_live_position = live_position
 		_render_position = live_position
+	# 2026-12-20 用户报：点「暂停」按钮时 _process return 了，但 VideoStreamPlayer 播放由引擎
+	# 内部时钟驱动 → 视频还在播。这里同步暂停/恢复（ESC 的 external 标记仍生效）。
+	_apply_video_paused()
 
 
 func _process(delta: float) -> void:
