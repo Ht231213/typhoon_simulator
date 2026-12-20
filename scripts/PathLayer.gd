@@ -1327,8 +1327,8 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 	var disc_r := 25
 	if GameSettings.show_storm_names:
 		var fnt := ThemeDB.fallback_font
-		# 单台：按当前强度实时取色；多台：按历史峰值取色
-		var color_kt := storm_peak_kt if Game.multi_mode else live_intensity
+		# 2026-12-20 用户：名字外圈颜色只升不降 → 永远按巅峰风速取色（单台/多台统一）
+		var color_kt := storm_peak_kt
 		var border_col := Color(0.25, 0.25, 0.25) if not storm_named \
 			else _name_color("bottom", color_kt)
 		var border_col_d := Color(border_col, border_col.a * da)

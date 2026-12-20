@@ -165,9 +165,16 @@ func _ready() -> void:
 		GameSettings.season_fixed_month = clampi(month, 1, 12)
 
 
-func seasonal_sst_amplitude() -> float:
-	var m := month
+## 2026-12-20 用户：「固定季节」也要同时固定**按月份的强度增强项** → 统一的「季节月份」。
+## 固定时 = GameSettings.season_fixed_month；未固定 = 真实 month。
+## ⚠ 仅供季节物理用；BestTrack 的 birth_month 等记录仍用真实 SimClock.month（别改）。
+func season_month() -> int:
 	if GameSettings.pause_timeline:
-		m = clampi(GameSettings.season_fixed_month, 1, 12)
+		return clampi(GameSettings.season_fixed_month, 1, 12)
+	return month
+
+
+func seasonal_sst_amplitude() -> float:
+	var m := season_month()
 	return sin(deg_to_rad((m - 5) * 30.0)) * GameSettings.seasonal_amplitude \
 		+ (GameSettings.mean_sst - 30.0)

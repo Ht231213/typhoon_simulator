@@ -810,8 +810,9 @@ func _wind_delta_rate(storm: Storm) -> float:
 	#    ⚠ 月份-8.4 ≤ 0 时 ln 无定义；Scratch 的 ln 对非正数返回 0，
 	#      于是 e^0 = 1、这一项取 1/12 ≈ 0.083。必须照这个语义，
 	#      不能把参数夹到小的正数（那样 e 会爆成几百）。
+	#    2026-12-20 用户：固定季节时这条按月份的强度增强项也要固定 → 用 SimClock.season_month()
 	var season := 0.0
-	var month_arg := float(SimClock.month) - 8.4
+	var month_arg := float(SimClock.season_month()) - 8.4
 	if month_arg > 0.0:
 		season = pow(2.718281828, -1.2 * log(month_arg)) / 12.0
 	else:
