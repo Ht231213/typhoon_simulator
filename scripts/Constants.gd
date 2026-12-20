@@ -1144,7 +1144,7 @@ static func form_to_category(form: int) -> int:
 ##   C1..C5 = 1..5
 ##   EX = 已变性温带气旋（-4）
 ## 档内进度（用户 2026-11-07）：在当前档位的风速区间里 0~1。
-## 参考界面「等级进度」图；只给 advanced/adv_extend 的视频图标做亮度渐变用。
+## 参考界面「等级进度」图；给方案包（扩展档位格式）的视频图标做亮度渐变用。
 ## x / ST / EX / >=170 kt 都返回 0（无档位或交给 effect）。
 static func tier_progress(kt: float) -> float:
 	const TIERS: Array = [

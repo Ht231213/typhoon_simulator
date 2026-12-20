@@ -68,7 +68,7 @@ static func load_meta(pack: String) -> Dictionary:
 		return _meta_cache[pack]
 	var root := pack_root(pack)
 	var meta := {
-		"name": pack, "version": PACK_VERSION, "icon_type": "advanced",
+		"name": pack, "version": PACK_VERSION,
 		"title": pack, "intro": "", "image": "", "intro_right": "",
 	}
 	if pack == "" or root == "":
@@ -77,9 +77,6 @@ static func load_meta(pack: String) -> Dictionary:
 	if typeof(raw) != TYPE_DICTIONARY:
 		return meta
 	var rd: Dictionary = raw
-	meta["icon_type"] = str(rd.get("icon_type", "advanced")).strip_edges().to_lower()
-	if meta["icon_type"] == "":
-		meta["icon_type"] = "advanced"
 	var p: Variant = rd.get("pack", {})
 	if typeof(p) == TYPE_DICTIONARY:
 		var pd: Dictionary = p
@@ -270,7 +267,7 @@ static func clear_cache() -> void:
 ## 解析 ID → 绝对/res 路径；**找不到返回 ""**。
 ## ⚠ 这是「资源到底在不在」的唯一判定入口：has()/video()/image()/audio() 都必须用它。
 ## 2026-12-06 修复：以前失败也返回 PACK_ROOT_RES（"res://resources"），导致
-##   has() 恒为 true → adv_extend 包在 155~300 kt 会选中**根本不存在的**扩展图标 ID
+##   has() 恒为 true → 资源包在 155~300 kt 会选中**根本不存在的**扩展图标 ID
 ##   （如 mainicon.icon.north.c5_170），effect_for() 查不到该 ID → 170+ kt 的
 ##   hue_shift=-50 蓝白色相特效整条链路断掉（current_icon_id 回不到 c5）。
 static func _resolve_id(pack: String, id: String) -> String:
@@ -364,10 +361,6 @@ static func first_id(pack: String) -> String:
 	for k in id_index(pack).keys():
 		return str(k)
 	return ""
-
-
-static func type_of(pack: String) -> String:
-	return str(load_meta(pack).get("icon_type", "advanced"))
 
 
 static func icon_size(pack: String) -> float:

@@ -109,8 +109,6 @@ func _apply_spawn_scale() -> void:
 		if v != null:
 			v.pivot_offset = v.size * 0.5
 			v.scale = Vector2(_spawn_scale, _spawn_scale)
-	if _single_sprite != null:
-		_single_sprite.scale = Vector2(_spawn_scale, _spawn_scale)
 	_redraw_icon()
 
 
@@ -152,9 +150,7 @@ var _icon_video_id := ""
 var _video_fade := 0.0
 ## 当前图标是否走「程序化渲染」兜底（决定 _draw() 画不画那个圆）
 var _procedural_icon := false
-## type=single 方案用的单张图片（png/jpg）
-var _single_sprite: Sprite2D = null
-## 内置方案模式：0 = 用方案包；1 = Default（1.1.1 两圈+小点）；2 = Advanced default（彩色盘+文字）
+## 内置方案模式：0 = 用方案包（一律按扩展档位图标格式加载）；1 = Default（1.1.1 两圈+小点）
 var _builtin_mode := 1
 var _icon_tier := ""                  ## 当前档位/事件 ID 的短名（调试/测试用）
 ## 当前图标是否用了「玩家自定义扩展档位」（用了就不再做 170+ 渲染变色）
@@ -234,13 +230,6 @@ func _ready() -> void:
 	_text_layer.z_index = 25
 	add_child(_text_layer)
 	add_child(_icon_layer)
-	# type=single（单一图标）用：一张 png/jpg，不旋转不变色
-	_single_sprite = Sprite2D.new()
-	_single_sprite.name = "StormIconSingle"
-	_single_sprite.z_as_relative = false
-	_single_sprite.z_index = 2
-	_single_sprite.visible = false
-	add_child(_single_sprite)
 	# 2026-11-22 层级修正（用户要求：路径线最下面，登陆特效在路径线上面、图标下面）：
 	#   路径线 = 本层 _draw（z=0）→ 登陆特效 z=1 → 台风图标 z=2 → ERI/note_ts z=20。
 	#   ⚠ 去掉之前的 show_behind_parent：它会把特效画到本层 _draw 之前（即路径线下面）。
@@ -578,11 +567,11 @@ func _hemi() -> String:
 
 func _base_icon_kind() -> String:
 		var kt := live_intensity
-		if IconPacksLoader.type_of(icon_pack) == "adv_extend":
-			for band in EXT_BANDS:
-				if kt >= float(band[1]) and IconPacksLoader.has(icon_pack, "mainicon.icon." + _hemi() + "." + str(band[0])):
-					_icon_uses_extension = true
-					return str(band[0])
+		# 2026-12-20 用户：所有方案包一律按扩展档位格式（有扩展档就用）
+		for band in EXT_BANDS:
+			if kt >= float(band[1]) and IconPacksLoader.has(icon_pack, "mainicon.icon." + _hemi() + "." + str(band[0])):
+				_icon_uses_extension = true
+				return str(band[0])
 		_icon_uses_extension = false
 		if kt >= 137.0:
 			return "c5"
@@ -647,24 +636,16 @@ func _update_icon() -> void:
 	if not live_visible:
 		return
 	_apply_pack_icon_size()
-	# 内置方案（不读 zip、不走 type）：Default / Advanced default
+	# 内置方案 Default（程序化图标）；其余一律按方案包（扩展档位格式）加载
 	_builtin_mode = _detect_builtin()
 	if _builtin_mode > 0:
 		_stop_icon_videos()
 		_procedural_icon = true
 		_icon_fade = 1.0
 		_icon_fading = false
-		if _single_sprite != null:
-			_single_sprite.visible = false
 		_redraw_icon()
 		return
 
-	# type=single：整局只用一张图（type=single 支持 png/ogv，不旋转不变色）
-	if IconPacksLoader.type_of(icon_pack) == "single":
-		_show_single_icon()
-		return
-	if _single_sprite != null:
-		_single_sprite.visible = false
 	# 档内 +/- 变体：计算基础图标、变体图标与权重（连续交叉淡化，不再 0.5 硬切）
 	var target_id := current_icon_id()
 	var id := target_id
@@ -736,58 +717,10 @@ func _update_icon() -> void:
 	_redraw_icon()
 
 
-## type=single：一张图所有强度通用（找 generic，找不到就用第一条）
-func _show_single_icon() -> void:
-	_stop_icon_videos()
-	# type=single 只认 single.typhoon（一个点，可有简单动效；不分等级、不旋转、不变色）
-	var id := "single.typhoon"
-	if not IconPacksLoader.has(icon_pack, id):
-		id = ""
-	var tex: Texture2D = IconPacksLoader.image(icon_pack, id) if id != "" else null
-	if tex == null and id != "":
-		# 也可能是 ogv：当普通视频一直播
-		var stream: VideoStream = IconPacksLoader.video(icon_pack, id)
-		if stream != null:
-			if _icon_video.stream != stream:
-				_icon_video.stream = stream
-				_icon_video.play()
-			var d0 := icon_diameter_for(icon_diameter, live_intensity)
-			_icon_video.size = Vector2(d0, d0)
-			_place_icon_at(live_position)
-			_icon_video.visible = true
-			_icon_video_id = id
-			_procedural_icon = false
-			if _single_sprite != null:
-				_single_sprite.visible = false
-			_apply_channel_tint()
-			_apply_video_alpha()
-			_redraw_icon()
-			return
-	if tex == null:
-		_procedural_icon = true
-		if _single_sprite != null:
-			_single_sprite.visible = false
-		_redraw_icon()
-		return
-	_procedural_icon = false
-	if _single_sprite != null:
-		_single_sprite.texture = tex
-		var d := icon_diameter_for(icon_diameter, live_intensity)
-		var side := float(tex.get_width())
-		var k := d / side if side > 0.0 else 1.0
-		_single_sprite.position = _render_position
-		_single_sprite.scale = Vector2(k, k)
-		_single_sprite.visible = true
-	_icon_video_id = id
-	_redraw_icon()
-
-
-## 当前是不是内置方案：1 = Default，2 = Advanced default，0 = 用方案包
+## 当前是不是内置方案：1 = Default（程序化图标），0 = 用方案包
 func _detect_builtin() -> int:
 	if icon_pack == GameSettings.DEFAULT_PACK:
 		return 1
-	if icon_pack == "Advanced default":
-		return 2
 	return 0
 
 
@@ -1007,13 +940,9 @@ func dissolve_alpha() -> float:
 	return _dissolve
 
 
-## 档内颜色渐变（只对 advanced/adv_extend 的视频图标；single/内置不生效）
+## 档内颜色渐变（2026-12-20：所有方案包一律走同一套公式）
 func _update_tier_bright_target() -> void:
 	# Beta.5 档内染色（用户 2026-11-08 选择回退到这版）
-	var tn := IconPacksLoader.type_of(icon_pack)
-	if tn != "advanced" and tn != "adv_extend":
-		_tier_hue_target = 0.0
-		return
 	_tier_hue_target = Const.tier_hue_shift(live_intensity)
 
 
@@ -1093,8 +1022,6 @@ func _process(delta: float) -> void:
 		_name_old_text = ""
 	if _icon_anchor != null and _icon_video != null and _icon_video.visible:
 		_icon_anchor.position = _render_position - _icon_video.size * 0.5
-	if _single_sprite != null and _single_sprite.visible:
-		_single_sprite.position = _render_position
 	if live_visible:
 		_redraw_icon()            # 只有图标层要跟着插值位置重绘（路径线不用）
 	# 视频尺寸纠正：VideoStream 没有宽高 API，只能等第一帧纹理出来再读。
@@ -1204,8 +1131,7 @@ func _process(delta: float) -> void:
 # ------------------------- 登陆特效 -------------------------
 
 func spawn_landfall_effect(world_pos: Vector2, kt: float) -> void:
-	# type=single 的登陆特效固定用 single.landfall
-	var id := "single.landfall" if IconPacksLoader.type_of(icon_pack) == "single" else _landfall_id(kt)
+	var id := _landfall_id(kt)
 	var stream: VideoStream = IconPacksLoader.video(icon_pack, id) if id != "" else null
 	if stream != null and _landfall_video != null:
 		_landfall_video.stream = stream
@@ -1378,6 +1304,23 @@ func draw_icon_layer(ci: CanvasItem) -> void:
 		_draw_procedural_icon_on(ci, c)
 
 
+## 2026-12-20 用户：名称文字描边对齐参考图 →「白色内描边很粗；外侧彩色描边很细」。
+## 三层（先外后内）：彩色细描边 → 白色粗描边 → 白填充；宽度按字号等比缩放
+## （基准 fs=20：彩色 8px、白 6px → 露出的彩色外环约 2px）。旧名称/登陆文字同款。
+const TEXT_STROKE_COLOR_PX := 8.0
+const TEXT_STROKE_WHITE_PX := 6.0
+
+
+func _draw_stroked_text(ci: CanvasItem, fnt: Font, pos: Vector2, text: String, fs: int,
+		col_outer: Color, col_fill: Color) -> void:
+	var k := float(fs) / 20.0
+	var w_outer := maxi(2, int(roundf(TEXT_STROKE_COLOR_PX * k)))
+	var w_white := maxi(1, int(roundf(TEXT_STROKE_WHITE_PX * k)))
+	ci.draw_string_outline(fnt, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, w_outer, col_outer)
+	ci.draw_string_outline(fnt, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, w_white, col_fill)
+	ci.draw_string(fnt, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col_fill)
+
+
 ## 名称/登陆文字层（z=25）：跟随地图缩放，位于图标右上角并部分重叠
 func draw_overlay_text(ci: CanvasItem) -> void:
 	if not live_visible:
@@ -1401,10 +1344,8 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 			var ooff := Vector2(12.0, 8.0) * _name_out_ease
 			var op := _render_position + Vector2(disc_r + 6.0, -6.0) + ooff
 			var oa := clampf(1.0 - _name_out_ease, 0.0, 1.0)
-			ci.draw_string_outline(fnt, op, _name_old_text, HORIZONTAL_ALIGNMENT_LEFT,
-				-1, ofs, 3, Color(border_col, oa * da))
-			ci.draw_string(fnt, op, _name_old_text, HORIZONTAL_ALIGNMENT_LEFT, -1, ofs,
-				Color(1, 1, 1, 0.95 * oa * da))
+			_draw_stroked_text(ci, fnt, op, _name_old_text, ofs,
+				Color(border_col, oa * da), Color(1, 1, 1, 0.95 * oa * da))
 		# 新名称：1.4→1.0 从右下归位
 		if storm_display_name != "":
 			var ns := 1.4 + (1.0 - 1.4) * _name_intro_ease
@@ -1412,10 +1353,8 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 			var noff := Vector2(40.0, (Const.MAP_H + 80.0) - _render_position.y) * (1.0 - _name_intro_ease)
 			var nw := fnt.get_string_size(storm_display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 			var np := _render_position + Vector2(disc_r, -3.0) + noff
-			ci.draw_string_outline(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
-				-1, fs, 3, border_col_d)
-			ci.draw_string(fnt, np, storm_display_name, HORIZONTAL_ALIGNMENT_LEFT,
-				-1, fs, Color(1, 1, 1, 0.95 * da))
+			_draw_stroked_text(ci, fnt, np, storm_display_name, fs,
+				border_col_d, Color(1, 1, 1, 0.95 * da))
 	for tx in (landfall_texts if GameSettings.show_landfall_info else []):
 		# 每条独立动画（2026-12-07 用户要求多实例）：
 		#   · 0~INTRO：从屏幕最下方移入登陆点下方 20px，同时字号 2.0x → 1.0x
@@ -1437,10 +1376,9 @@ func draw_overlay_text(ci: CanvasItem) -> void:
 		var p3 := bottom_p.lerp(target_p, ie)
 		var fade3 := minf(1.0, age / 0.12) \
 			* clampf((ttl - age) / LANDFALL_TEXT_FADE, 0.0, 1.0)
-		# 外圈 = 下段色（暗），按**登陆时等级**取色
-		ci.draw_string_outline(fnt3, p3, label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3, 4,
-			Color(_name_color("bottom", kt2), fade3 * 0.9 * da))
-		ci.draw_string(fnt3, p3, label3, HORIZONTAL_ALIGNMENT_LEFT, -1, fs3,
+		# 2026-12-20：登陆文字也改同款三层描边（彩色细外环 + 粗白内描边 + 填充）
+		_draw_stroked_text(ci, fnt3, p3, label3, fs3,
+			Color(_name_color("bottom", kt2), fade3 * 0.9 * da),
 			Color(_name_color("top", kt2), fade3 * da))
 
 
@@ -1455,9 +1393,8 @@ func _name_color(kind: String, kt: float) -> Color:
 
 
 ## 程序化图标：
-##   mode 1（Default）= 1.1.1 观感：**12 px 小点**（draw_circle 半径 6），无圆盘无文字
-##   mode 2（Advanced default）= 彩色大圆盘 + 白环 + 等级文字（连续变色）
-##   mode 0 = 方案包查不到该 ID 时的兜底（用 Advanced 那套）
+##   mode 1（Default 内置方案）= 1.1.1 观感：**12 px 小点**（draw_circle 半径 6），无圆盘无文字
+##   mode 0 = 方案包查不到该 ID 时的兜底：彩色大圆盘 + 白环 + 等级文字（连续变色）
 func _draw_procedural_icon_on(ci: CanvasItem, c: Color) -> void:
 	# 2026-12-06：消散渐隐（1=正常，0=透明）
 	var fa := _icon_fade * _dissolve
@@ -1466,7 +1403,7 @@ func _draw_procedural_icon_on(ci: CanvasItem, c: Color) -> void:
 		ci.draw_circle(_render_position, 6.0, Color(c, fa))
 		return
 	var d := icon_diameter_for(icon_diameter, live_intensity)
-	# 用户 2026-11-06：Advanced default 的圆盘缩小（0.5→0.41 直径），别盖住最内层风圈
+	# 圆盘按 0.41 直径比例缩小，别盖住最内层风圈
 	var r := d * 0.27
 	ci.draw_circle(_render_position, r, Color(c, 0.85 * fa))
 	ci.draw_arc(_render_position, r, 0.0, TAU, 48, Color(1, 1, 1, 0.9 * fa), 2.0, true)

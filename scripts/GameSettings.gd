@@ -53,9 +53,8 @@ const BUS_SFX := "SFX"
 ##   方案包放在 `<游戏目录>/assets/icons/<方案名>.zip`，**不打包进 pck**；
 ##   游戏启动时扫这个目录，`IconPacks` 负责读 index.json / 解压缓存。
 ##   下拉的选项 = 内置 Default（程序化渲染）+ 扫描到的 zip/文件夹方案。
-## 内置方案（用户 2026-11-06）：两个都是代码内建、不读 zip、不走 type。
-##   Default          = 1.1.1 观感：风圈 + 12 px 小点（无彩色大圆盘、无文字）
-##   Advanced default = 当前这套：彩色大圆盘 + 等级文字 + 连续变色
+## 内置方案（用户 2026-11-06）：代码内建、不读方案包。
+##   Default = 1.1.1 观感：风圈 + 12 px 小点（无彩色大圆盘、无文字）
 const BUILTIN_PACKS: Array[String] = ["Default"]
 ## 默认选中的内置方案（用户建议 Default，1.1.1 最朴素观感）
 const DEFAULT_PACK := "Default"

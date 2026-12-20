@@ -263,7 +263,7 @@ func _build_preset_page() -> void:
 	tier_variants_check.custom_minimum_size = Vector2(200, 44)
 	tier_variants_check.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	tier_variants_check.add_theme_font_size_override("font_size", 19)
-	tier_variants_check.tooltip_text = "使用素材里的 +/- 变体图标（只在 advanced / adv_extend 方案可用）"
+	tier_variants_check.tooltip_text = "使用素材里的 +/- 变体图标（方案包里有扩展档位变体时可用）"
 	tier_variants_check.toggled.connect(_on_tier_variants_toggled)
 	page.add_child(tier_variants_check)
 
@@ -647,7 +647,7 @@ func _on_sfx_changed(value: float) -> void:
 	_refresh_volume_labels()
 
 
-## 当前方案是否支持 +/− 变体（内置方案 / single 不显示勾选框）
+## 当前方案是否支持 +/− 变体（内置 Default 方案不显示勾选框）
 func _tier_variants_available() -> bool:
 	# 只在作者于 index.json 声明 tier_variants=true、且包里真有变体 ID 时显示
 	return ResourcePacksClass.has_tier_variants(GameSettings.icon_pack)
