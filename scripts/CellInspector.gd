@@ -76,24 +76,36 @@ func _make_style() -> StyleBoxFlat:
 	return sb
 
 
+## 用户想开关的状态（F3+T）。实际 `visible` = _want_visible and not get_tree().paused ——
+## ESC 暂停菜单（CanvasLayer layer=10）在探针 layer=15 下面，靠 visible 隐藏，别挡暂停菜单。
+var _want_visible := false
+
+
+func _apply_visibility() -> void:
+	visible = _want_visible and not get_tree().paused
+
+
 func open() -> void:
-	visible = true
-	set_process(true)
-	_update()
+	_want_visible = true
+	_apply_visibility()
+	if visible:
+		_update()
 
 
 func close() -> void:
-	visible = false
+	_want_visible = false
+	_apply_visibility()
 
 
 func toggle() -> void:
-	if visible:
+	if _want_visible:
 		close()
 	else:
 		open()
 
 
 func _process(_delta: float) -> void:
+	_apply_visibility()            # ESC 暂停 → 隐藏；恢复 → 按 _want_visible 原状态回来
 	if visible:
 		_update()
 

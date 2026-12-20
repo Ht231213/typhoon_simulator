@@ -152,7 +152,9 @@ func _process(_delta: float) -> void:
 	_reposition()
 	var show_sst: bool = field.show_field and not field.show_pressure
 	var show_shear: bool = field.show_wind_shear
-	_anchor.visible = show_sst or show_shear
+	# 2026-12-21 用户：ESC 暂停菜单（PauseLayer layer=10）在 EnvLegend layer=12 下面 →
+	# 暂停菜单显示时隐藏图例（F3+T / F3+W 的开关状态 field.show_* 不动，恢复后自动回来）。
+	_anchor.visible = (show_sst or show_shear) and not get_tree().paused
 	_sst_panel.visible = show_sst
 	_shear_panel.visible = show_shear
 	if show_sst:
