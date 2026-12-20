@@ -493,17 +493,12 @@ func _save() -> void:
 	cfg.set_value("video", "disable_smooth_track", disable_smooth_track)
 	# 迁移标记（用户 2026-11-10）：写过一次之后不再强制关「等级扩展图标」
 	cfg.set_value("video", "tier_variants_migrated_v120", true)
-	cfg.set_value("sim", "pause_timeline", pause_timeline)
-	cfg.set_value("sim", "season_fixed_month", season_fixed_month)
-	cfg.set_value("sim", "show_tracks", show_tracks)
+	# 2026-12-20 用户：**模拟标签页的所有设置不存 cfg**（每次重启恢复默认）→ 不写
+	# pause_timeline / season_fixed_month / show_tracks / show_storm_names / show_landfall_info /
+	# mean_sst / seasonal_amplitude / record_disturbances。
+	# 其它页的 pack_options / pack_fonts / best_track_* / wind_unit_index 照常存。
 	cfg.set_value("sim", "pack_options", JSON.stringify(pack_option_states))
 	cfg.set_value("sim", "pack_fonts", JSON.stringify(pack_fonts))
-	cfg.set_value("sim", "show_storm_names", show_storm_names)
-	cfg.set_value("sim", "show_landfall_info", show_landfall_info)
-	# 模拟设置
-	cfg.set_value("sim", "mean_sst", mean_sst)
-	cfg.set_value("sim", "seasonal_amplitude", seasonal_amplitude)
-	cfg.set_value("sim", "record_disturbances", record_disturbances)
 	cfg.set_value("sim", "best_track_enabled", best_track_enabled)
 	cfg.set_value("sim", "best_track_dir", best_track_dir)
 	cfg.set_value("sim", "best_track_format", best_track_format)
@@ -553,21 +548,14 @@ func _load() -> void:
 	# 之后玩家自己勾开的会正常保存（_save 会写标记），不会被反复关掉。
 	if not bool(cfg.get_value("video", "tier_variants_migrated_v120", false)):
 		tier_variants = false
-	pause_timeline = bool(cfg.get_value("sim", "pause_timeline", pause_timeline))
-	# 2026-12-20：固定季节月份；缺省 0 = 没设过（SimClock._ready 会在已勾选时补当前月）
-	season_fixed_month = clampi(int(cfg.get_value("sim", "season_fixed_month", season_fixed_month)), 0, 12)
-	show_tracks = bool(cfg.get_value("sim", "show_tracks", show_tracks))
+	# 2026-12-20 用户：**模拟标签页的 8 个设置不读 cfg**（暂停/固定季节、显示路径/名称/登陆、
+	# 平均海温、季节增幅、记录扰动）→ 每次启动都用 var 的初始默认值：
+	# pause_timeline=false、season_fixed_month=0、show_tracks/show_storm_names/show_landfall_info=true、
+	# mean_sst=30.0、seasonal_amplitude=1.5、record_disturbances=false。
 	var po: Variant = JSON.parse_string(str(cfg.get_value("sim", "pack_options", "{}")))
 	pack_option_states = po if typeof(po) == TYPE_DICTIONARY else {}
 	var pf: Variant = JSON.parse_string(str(cfg.get_value("sim", "pack_fonts", "{}")))
 	pack_fonts = pf if typeof(pf) == TYPE_DICTIONARY else {}
-	show_storm_names = bool(cfg.get_value("sim", "show_storm_names", show_storm_names))
-	show_landfall_info = bool(cfg.get_value("sim", "show_landfall_info", show_landfall_info))
-	# 模拟设置（夹到界面允许的范围，防止手改配置文件搞出离谱值）
-	mean_sst = clampf(float(cfg.get_value("sim", "mean_sst", mean_sst)), 20.0, 100.0)
-	seasonal_amplitude = clampf(
-		float(cfg.get_value("sim", "seasonal_amplitude", seasonal_amplitude)), 0.0, 4.0)
-	record_disturbances = bool(cfg.get_value("sim", "record_disturbances", record_disturbances))
 	best_track_enabled = bool(cfg.get_value("sim", "best_track_enabled", best_track_enabled))
 	best_track_dir = str(cfg.get_value("sim", "best_track_dir", best_track_dir))
 	# 白名单校验：手改坏的 settings.cfg 不能直接把任意字符串塞进 writer 字典

@@ -175,8 +175,13 @@ func _build_sections() -> void:
 	var sep_mid2: Control = content.get_node("SepMid2")
 	var mean_row: Control = content.get_node("MeanSstRow")
 	var amp_row: Control = content.get_node("SeasonalAmpRow")
+	# 2026-12-20 用户：「模拟模式 / 风季模式」两行其实没用，不要显示。
+	# （_ready 里的 %ModeOption / %SeasonCheck 查找在 reparent 后失效 → 这里用局部引用直接隐藏，
+	#   并且不再把它们放进 group_box → 不会重新出现在模拟页里）
+	mode_row.visible = false
+	season_check.visible = false
 	var opt_box := SettingsStyleClass.group_box("模拟选项",
-		[mode_row, season_check, record_disturbances_check, show_tracks_check, names_row])
+		[record_disturbances_check, show_tracks_check, names_row])
 	var env_box := SettingsStyleClass.group_box("环境参数（影响强度）",
 		[mean_row, amp_row, season_fixed_row])
 	sep_mid2.queue_free()
