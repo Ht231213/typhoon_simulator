@@ -31,6 +31,24 @@ var show_grid_lines := false             # 是否画格子线（调试用）
 ## ⚠ 默认**关**（用户要求：一进游戏不要被海温色块糊住地图）。
 var show_field := false
 
+# ============================ 1.3.1 1° 环境场叠层 ============================
+## F3+W：全图风切变强度叠层（EnvField.shear 当前月采样，0~80 kt）。
+var show_wind_shear := false
+const EnvFieldClass := preload("res://scripts/EnvField.gd")
+## 风切变色: 0 kt 浅紫白 → 20 淡紫 → 40 紫 → 60 深紫 → 80 紫黑（与 SST 的蓝→红不冲突）
+const SHEAR_STOPS: Array = [
+	[0.0, Color(0.96, 0.91, 1.0)],
+	[20.0, Color(0.76, 0.62, 1.0)],
+	[40.0, Color(0.55, 0.36, 0.94)],
+	[60.0, Color(0.28, 0.13, 0.55)],
+	[80.0, Color(0.07, 0.03, 0.16)],
+]
+var _sst_field_tex: ImageTexture = null
+var _sst_field_key := ""
+var _shear_tex: ImageTexture = null
+var _shear_tex_key := ""
+var _overlay_redraw_acc := 0.0
+
 # ============================ 调试可视化 ============================
 # 用来人工比对「掩膜到底贴不贴地图」。快捷键 F4 / F5。
 #
@@ -710,10 +728,115 @@ func set_pressure_at(index: int, value: float) -> void:
 		pressure[index - 1] = value
 
 
+# ------------------------- 1.3.1 环境场叠层（SST 1° + 风切变） -------------------------
+
+static func shear_color(kt: float) -> Color:
+	var v := clampf(kt, 0.0, 80.0)
+	for i in range(1, SHEAR_STOPS.size()):
+		var hi: float = float(SHEAR_STOPS[i][0])
+		if v <= hi:
+			var lo: float = float(SHEAR_STOPS[i - 1][0])
+			var t: float = clampf((v - lo) / maxf(0.001, hi - lo), 0.0, 1.0)
+			var c0: Color = SHEAR_STOPS[i - 1][1]
+			var c1: Color = SHEAR_STOPS[i][1]
+			return c0.lerp(c1, t)
+	return SHEAR_STOPS[SHEAR_STOPS.size() - 1][1]
+
+
+## F3+T 海温查看：色块 = 1° EnvField.sst + mean_sst（风暴 SST 的基础部分）；
+## 冷水坑降温量（192 格）在画完色块后用青蓝色半透明矩形叠在对应格上。
+func _ensure_sst_field_texture() -> void:
+	var mf: float = EnvFieldClass.current_month_frac()
+	var key := "%.5f|%.3f" % [mf, GameSettings.mean_sst]
+	if _sst_field_tex != null and key == _sst_field_key:
+		return
+	var nlon: int = EnvFieldClass.NLON
+	var nlat: int = EnvFieldClass.NLAT
+	var img := Image.create(nlon, nlat, false, Image.FORMAT_RGBA8)
+	for row in nlat:
+		var lat := float(EnvFieldClass.LAT_CENTER0) - float(row)
+		for col in nlon:
+			var lon := float(EnvFieldClass.LON_CENTER0) + float(col)
+			var s := clampf(EnvFieldClass.sst(lat, lon, mf) + GameSettings.mean_sst, -10.0, Const.SST_READ_CAP)
+			var c: Color = Const.sst_color(s)
+			img.set_pixel(col, row, Color(c.r, c.g, c.b, 1.0))
+	_sst_field_tex = ImageTexture.create_from_image(img)
+	_sst_field_key = key
+
+
+## F3+W 风切变：色块 = EnvField.shear(lat,lon,current_month_frac())（1° 当前月，月间线性）
+func _ensure_shear_texture() -> void:
+	var mf: float = EnvFieldClass.current_month_frac()
+	var key := "%.5f" % mf
+	if _shear_tex != null and key == _shear_tex_key:
+		return
+	var nlon: int = EnvFieldClass.NLON
+	var nlat: int = EnvFieldClass.NLAT
+	var img := Image.create(nlon, nlat, false, Image.FORMAT_RGBA8)
+	for row in nlat:
+		var lat := float(EnvFieldClass.LAT_CENTER0) - float(row)
+		for col in nlon:
+			var lon := float(EnvFieldClass.LON_CENTER0) + float(col)
+			var c: Color = shear_color(EnvFieldClass.shear(lat, lon, mf))
+			img.set_pixel(col, row, Color(c.r, c.g, c.b, 1.0))
+	_shear_tex = ImageTexture.create_from_image(img)
+	_shear_tex_key = key
+
+
+func _env_month_label() -> String:
+	if GameSettings.pause_timeline:
+		return "固定 %d 月" % clampi(GameSettings.season_fixed_month, 1, 12)
+	return "%d 月（按日插值）" % SimClock.month
+
+
+func _draw_legend_bg(x: float, y: float, w: float, h: float) -> void:
+	draw_rect(Rect2(x, y, w, h), Color(0.05, 0.07, 0.12, 0.84))
+	draw_rect(Rect2(x, y, w, h), Color(0.55, 0.65, 0.82, 0.8), false, 1.5)
+
+
+func _draw_sst_legend(x: float, y: float) -> void:
+	var w := 360.0
+	_draw_legend_bg(x, y, w, 92.0)
+	var font := ThemeDB.fallback_font
+	draw_string(font, Vector2(x + 12, y + 24), "海温 (°C) · 1° 环境场 + 偏移", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1, 0.96))
+	var bar_w := 236.0
+	for i in range(48):
+		var t := float(i) / 47.0
+		var c: Color = Const.sst_color(lerpf(2.0, 31.0, t))
+		draw_rect(Rect2(x + 12 + t * bar_w, y + 34, bar_w / 48.0 + 1.0, 12.0), c)
+	draw_string(font, Vector2(x + 12, y + 62), "2          16          31", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.85, 0.88, 0.92))
+	draw_string(font, Vector2(x + 252, y + 48), "偏移 %+.1f℃" % GameSettings.mean_sst, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.9, 0.9, 0.95))
+	draw_string(font, Vector2(x + 12, y + 80), "青蓝色块 = 冷水坑降温（旧 192 格）；月采样：%s" % _env_month_label(), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.8, 0.86, 0.92))
+
+
+func _draw_shear_legend(x: float, y: float) -> void:
+	var w := 360.0
+	_draw_legend_bg(x, y, w, 92.0)
+	var font := ThemeDB.fallback_font
+	draw_string(font, Vector2(x + 12, y + 24), "风切变强度 (kt) · 12 月气候态", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1, 0.96))
+	var bar_w := 236.0
+	for i in range(48):
+		var t := float(i) / 47.0
+		var c: Color = shear_color(t * 80.0)
+		draw_rect(Rect2(x + 12 + t * bar_w, y + 34, bar_w / 48.0 + 1.0, 12.0), c)
+	draw_string(font, Vector2(x + 12, y + 62), "0         20         40         60         80", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.85, 0.88, 0.92))
+	draw_string(font, Vector2(x + 252, y + 48), "月采样：%s" % _env_month_label(), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.9, 0.9, 0.95))
+	draw_string(font, Vector2(x + 12, y + 80), "越深越强（0→80 kt）；F3+W 关闭", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.8, 0.86, 0.92))
+
+
+## 1.3.1：有色块叠层开着时每 0.25s 触发重绘（月分数按日变化 / 冷水坑/偏移变化）。
+func _process(delta: float) -> void:
+	if show_field or show_wind_shear:
+		_overlay_redraw_acc += delta
+		if _overlay_redraw_acc >= 0.25:
+			_overlay_redraw_acc = 0.0
+			queue_redraw()
+
+
 # ------------------------- 绘制 -------------------------
 
 func _draw() -> void:
-	# ① 调试用的掩膜可视化。独立于海温层——按 F2 关掉海温后照样能看。
+	# ① 调试用的掩膜可视化。独立于海温层——按 F3+T 关掉海温后照样能看。
 	if mask_view_mode > 0:
 		var ov := _mask_view_texture(mask_view_mode)
 		if ov != null:
@@ -731,30 +854,41 @@ func _draw() -> void:
 				draw_rect(lr, Color(1.0, 0.7, 0.2, 0.85), false, 1.5)
 
 	# ③ 全部 192 格的白色边框（F5 第 2 态；2026-11-22 合并原 G 键）。
-	#   ⚠ 独立于海温层：**不需要**打开 F2 也能画（只画格子线，不画海温色块）。
+	#   ⚠ 独立于海温层：**不需要**打开 F3+T 也能画（只画格子线，不画海温色块）。
 	if show_grid_lines:
 		for i in Const.CELL_COUNT:
 			draw_rect(Const.cell_rect_world(i + 1), Color(1.0, 1.0, 1.0, 0.28), false, 1.0)
 
-	# ④ 海温 / 气压色块：F2 键关闭时整层不画，只留 WPAC.png 底图
-	if not show_field:
-		return
-
-	for i in Const.CELL_COUNT:
-		var idx := i + 1
-		var rect := Const.cell_rect_world(idx)
-
+	# ④ 海温 / 气压色块（1.3.1：海温改画 1° EnvField.sst + mean_sst 的当前场；
+	#    旧的 192 格冷水坑降温量单独叠成青蓝色块；气压模式仍走原来 192 格）
+	if show_field:
 		if show_pressure:
-			# 气压场覆盖全部 192 格（含陆地）——陆地也有地面气压
-			var t: float = clampf((pressure[i] - 940.0) / 73.0, 0.0, 1.0)
-			draw_rect(rect, Color(0.10, 0.28, 0.85, 0.05 + 0.5 * (1.0 - t)))
+			for i in Const.CELL_COUNT:
+				var rect := Const.cell_rect_world(i + 1)
+				# 气压场覆盖全部 192 格（含陆地）——陆地也有地面气压
+				var t: float = clampf((pressure[i] - 940.0) / 73.0, 0.0, 1.0)
+				draw_rect(rect, Color(0.10, 0.28, 0.85, 0.05 + 0.5 * (1.0 - t)))
 		else:
-			# 海温场同样覆盖**全部 192 格，包括陆地格**（用户 2026-10-17 要求
-			# 「按 F2 显示所有格的温度」）。
-			#
-			# ⚠ 以前陆地格画的是暗色块、好让地图的陆地纹理透出来 —— 但那样
-			#   看不见陆地格的海温值，而仿真**是**拿陆地格的海温算强度的
-			#   （「陆地减弱太慢」的根因就是中国内陆格的海温写着 27~30℃）。
-			#   所以这里必须一视同仁画出颜色。想认陆地就按 F5（陆地格高亮）。
-			var c := Const.sst_color(sst[i])
-			draw_rect(rect, Color(c.r, c.g, c.b, 0.42))
+			_ensure_sst_field_texture()
+			if _sst_field_tex != null:
+				draw_texture_rect(_sst_field_tex, Rect2(0.0, 0.0, Const.MAP_W, Const.MAP_H), false, Color(1, 1, 1, 0.47))
+			# 旧 192 格冷水坑：只叠「降温量」——越冷越蓝（不影响 1° 海温底色）
+			for i in Const.CELL_COUNT:
+				var drop := cooling_drop_at(i + 1)
+				if drop > 0.05:
+					var a: float = clampf(0.06 + drop * 0.06, 0.06, 0.42)
+					draw_rect(Const.cell_rect_world(i + 1), Color(0.35, 0.85, 1.0, a))
+
+	# ⑤ F3+W：全图风切变强度（1° EnvField.shear 当前月采样）
+	if show_wind_shear:
+		_ensure_shear_texture()
+		if _shear_tex != null:
+			draw_texture_rect(_shear_tex, Rect2(0.0, 0.0, Const.MAP_W, Const.MAP_H), false, Color(1, 1, 1, 0.42))
+
+	# ⑥ 图例（世界坐标，随地图缩放）
+	var ly := 16.0
+	if show_field and not show_pressure:
+		_draw_sst_legend(16.0, ly)
+		ly += 100.0
+	if show_wind_shear:
+		_draw_shear_legend(16.0, ly)

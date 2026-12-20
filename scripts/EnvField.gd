@@ -2,7 +2,9 @@ extends RefCounted
 ## 1.3.1（2026-12-21）：1° 环境场（SST + 垂直风切变）12 个月，月间线性插值。
 ##
 ## 数据：`res://assets/env/manifest.json` + 12 帧 PNG/变量（100×80，row0=最北，col0=最西）。
-##   · `Image.load_from_file()` 直接读文件（**不走 import 贴图**）；
+##   · 1.3.1 打包修复：优先用 `load("res://...png")` 读**已导入的 Texture2D** → `get_image()`
+##     （导出 pck 里只有 imported .ctex，没有原 PNG；直接用 Image.load_from_file 会读不到）；
+##     若资源不可用再回落 `Image.load_from_file()` 读原图。两条路最终都得到 100×80 的 Image；
 ##   · 灰度码 → 物理值：value = code/255 × (vmax−vmin) + vmin；
 ##   · 月合成为**月间线性**：month_frac = (month−1) + (day−1)/days_in_month(month, year)，12→1 wrap；
 ##   · 固定季节（GameSettings.pause_timeline）：直接取 season_fixed_month 那一月、不插值；
@@ -42,6 +44,35 @@ static var _noise_rng_ready := false
 
 # ============================ 月场加载 ============================
 
+## 数据是否齐全（12 个月份 PNG 都在）。F3+W 等显示开关用它判断能否开图。
+static func has_variable(var_name: String) -> bool:
+	if not VARS.has(var_name):
+		return false
+	var template: String = str((VARS[var_name] as Dictionary).get("file", ""))
+	if template == "":
+		return false
+	for m in range(1, 13):
+		var p := BASE_DIR + (template % m)
+		# 编辑器里原 PNG 存在（FileAccess 为真）；导出包里只有 imported .ctex（ResourceLoader 为真）
+		if not (ResourceLoader.exists(p) or FileAccess.file_exists(p)):
+			return false
+	return true
+
+
+## 读一个月份的图：优先已导入的 Texture2D（导出包只有 .ctex），不行再读原始 PNG。
+static func _load_month_image(res_path: String) -> Image:
+	if ResourceLoader.exists(res_path):
+		var tex_res: Resource = load(res_path)
+		if tex_res is Texture2D:
+			var tex_img: Image = (tex_res as Texture2D).get_image()
+			if tex_img != null:
+				if tex_img.is_compressed():
+					tex_img.decompress()
+				return tex_img
+	var abs_path := ProjectSettings.globalize_path(res_path)
+	return Image.load_from_file(abs_path)
+
+
 static func _ensure_loaded(var_name: String) -> Array:
 	if _months.has(var_name):
 		return _months[var_name]
@@ -56,12 +87,11 @@ static func _ensure_loaded(var_name: String) -> Array:
 	var template: String = str(spec.get("file", ""))
 	for m in range(1, 13):
 		var rel := template % m
-		var abs_path := ProjectSettings.globalize_path(BASE_DIR + rel)
-		var img: Image = Image.load_from_file(abs_path)
+		var img: Image = _load_month_image(BASE_DIR + rel)
 		var arr := PackedFloat32Array()
 		arr.resize(NCELLS)
 		if img == null:
-			push_warning("[EnvField] 读不到环境场图：%s（按 0 处理）" % abs_path)
+			push_warning("[EnvField] 读不到环境场图：%s（按 0 处理）" % (BASE_DIR + rel))
 		else:
 			if img.get_width() != NLON or img.get_height() != NLAT:
 				push_warning("[EnvField] %s 尺寸 %dx%d ≠ 100x80" % [rel, img.get_width(), img.get_height()])

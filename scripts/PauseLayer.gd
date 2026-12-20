@@ -61,6 +61,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	var dbg := _game_node("DebugPanel")
 	if dbg != null and dbg is CanvasLayer and (dbg as CanvasLayer).visible:
 		return
+	# F3+Q 快捷键窗口开着时，ESC 交给它自己关（别同时弹暂停菜单）—— 2026-12-21
+	var sw := _game_node("ShortcutWindow")
+	if sw != null and sw is CanvasLayer and (sw as CanvasLayer).visible:
+		return
 	if root.visible:
 		resume()
 	else:

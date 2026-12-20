@@ -8,6 +8,7 @@ extends Control
 ##   ④ 风季结束时弹结果面板，并把成绩写进存档
 
 const GRID_OVERLAY_PATH := "MapLayer/GridOverlay"
+const EnvFieldClass := preload("res://scripts/EnvField.gd")
 
 @onready var map_area: PanelContainer = %MapArea
 @onready var map_layer: Node2D = %MapLayer
@@ -28,8 +29,14 @@ var _flash_rect: ColorRect = null
 
 ## 调试面板（F6）。运行到 _ready 时才会被实例化出来。
 var debug_panel: Node = null
-## 海区探针：跟随鼠标显示所指海区的信息。由 F2 键（海温查看模式）一并开关。
+## 海区探针：跟随鼠标显示所指海区的信息。由 F3+T 键（海温查看模式）一并开关。
 var cell_probe: Node = null
+## F3+Q 快捷键一览窗口（_ready 时实例化）
+var shortcut_window: CanvasLayer = null
+## F3 前缀键状态：按 F3 后 2 秒内等 C/T/Q/W；超时或按别的键取消（2026-12-21 用户要求）
+const F3_PREFIX_TIMEOUT_MSEC := 2000
+var _f3_prefix_active := false
+var _f3_prefix_deadline_msec := 0
 
 ## 地图缩放档位（2026-11-22 用户要求）：1x = 适应窗口看全图；≥2x 跟随选中台风
 const ZOOM_LEVELS: Array[float] = [1.0, 2.0, 4.0, 8.0]
@@ -95,10 +102,14 @@ func _ready() -> void:
 	add_child(debug_panel)
 	debug_panel.setup(sim, field)
 
-	# 海区探针：跟随鼠标显示所指海区的信息（由 F2 键海温查看模式一并开关）
+	# 海区探针：跟随鼠标显示所指海区的信息（由 F3+T 键海温查看模式一并开关）
 	cell_probe = load("res://CellInspector.tscn").instantiate()
 	add_child(cell_probe)
 	cell_probe.setup(map_layer, field, sim)
+
+	# F3+Q 快捷键一览窗口（2026-12-21 用户要求；风格同现有弹窗）
+	shortcut_window = load("res://ShortcutWindow.tscn").instantiate()
+	add_child(shortcut_window)
 
 	# 地图容器不吃鼠标事件，点击交给 PathEditor 处理
 	# （MapLayer 是 Node2D，没有 mouse_filter 属性；能用的是它下面的 PathLayer，已在场景里设为 IGNORE）
@@ -156,6 +167,47 @@ func _has_text_focus() -> bool:
 	var f := get_viewport().gui_get_focus_owner()
 	return f is LineEdit or f is TextEdit or f is SpinBox or f is OptionButton
 
+
+## F3 前缀超时：到点自动取消（_process 每帧检查；暂停中也在走，因为本函数在 early return 之前）
+func _tick_f3_prefix() -> void:
+	if _f3_prefix_active and Time.get_ticks_msec() > _f3_prefix_deadline_msec:
+		_f3_prefix_active = false
+		sidebar._on_notice("F3 组合已超时（2 秒），已取消")
+
+
+## 原 F2「海温查看」——2026-12-21 改到 F3+T。色块 = 1° EnvField.sst + 偏移（+ 冷水坑）；探针随开。
+func _toggle_sst_view() -> void:
+	var sst_view_on: bool = not field.show_field
+	field.show_field = sst_view_on
+	if cell_probe != null:
+		if sst_view_on:
+			cell_probe.open()
+		else:
+			cell_probe.close()
+	field.queue_redraw()
+	sidebar._on_notice("海温查看：%s（1° 环境场色块 + 探针）" % ("开" if sst_view_on else "关"))
+
+
+## F3+W：全图风切变强度叠层（1° EnvField.shear 当前月采样；再按一次关）
+func _toggle_wind_shear_view() -> void:
+	if not field.show_wind_shear:
+		if not EnvFieldClass.has_variable("shear"):
+			sidebar._on_notice("风切变数据缺失：assets/env/shear/*.png")
+			return
+		field.show_wind_shear = true
+	else:
+		field.show_wind_shear = false
+	field.queue_redraw()
+	sidebar._on_notice("风切变强度显示：%s（F3+W %s）" % [
+		"开" if field.show_wind_shear else "关",
+		"关闭" if field.show_wind_shear else "开启"])
+
+
+func _open_shortcut_window() -> void:
+	if shortcut_window != null:
+		shortcut_window.open()
+
+
 func _input(event: InputEvent) -> void:
 	if _handle_wheel_zoom(event):
 		return
@@ -163,6 +215,9 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# F3+Q 快捷键窗口开着时：按键交给窗口自己（ESC 只关窗口；不要把 F3 前缀等带进来）
+	if shortcut_window != null and shortcut_window.visible:
+		return
 	# 路径撤销 / 重做：Ctrl+Z / Ctrl+Y（仅手动模式、投放环节、无输入框焦点、日期弹窗未开、非 ESC 暂停）
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key := event as InputEventKey
@@ -180,6 +235,35 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 	if not (event is InputEventKey) or not event.pressed or event.echo:
 		return
+	# 2026-12-21：F3 变前缀键 —— 按 F3 后 2 秒内再按 C/T/Q/W；
+	#   超时或按别的键 → 取消前缀（别的键不吞，继续走它原本的功能）。
+	if not _has_text_focus() and _f3_prefix_active:
+		var pk := (event as InputEventKey).keycode
+		if Time.get_ticks_msec() > _f3_prefix_deadline_msec:
+			_f3_prefix_active = false
+			sidebar._on_notice("F3 组合已超时（2 秒），已取消")
+		else:
+			_f3_prefix_active = false
+			if pk == KEY_C:
+				print(sim.debug_text())
+				sidebar._on_notice("已输出调试信息到控制台（F3+C）")
+				get_viewport().set_input_as_handled()
+				return
+			elif pk == KEY_T:
+				_toggle_sst_view()
+				get_viewport().set_input_as_handled()
+				return
+			elif pk == KEY_Q:
+				_open_shortcut_window()
+				get_viewport().set_input_as_handled()
+				return
+			elif pk == KEY_W:
+				_toggle_wind_shear_view()
+				get_viewport().set_input_as_handled()
+				return
+			else:
+				sidebar._on_notice("F3 组合已取消（按了 %s）" % OS.get_keycode_string(pk))
+				# 不 return：让这个键继续按原功能处理（例如 F4 / R / +/-）
 	# ① 键盘 +/− 缩放跳档（2026-12-06 用户要求）：和侧栏 ＋/− 按钮**完全同一逻辑**
 	#   （跳到「当前目标」的下一个/上一个整数档）。标题画面没有本场景，自然不生效；
 	#   游戏内任意界面（含 ESC 暂停菜单 / 结果面板）都能用，输入框有焦点时不抢键。
@@ -199,21 +283,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_on_zoom_step(-1)
 			get_viewport().set_input_as_handled()
 			return
+	# 输入框有焦点时不抢 F 键 / R 等快捷键（+/- 缩放上面已单独守卫）
+	if _has_text_focus():
+		return
 	match (event as InputEventKey).keycode:
-		KEY_F2:
-			# 海温查看模式（2026-11-22 由 T 键改为 F2）：**色块 + 鼠标探针，一开全给**。
-			#   色块 = 192 格的海温/气压颜色叠层，一眼看分布
-			#   探针 = 鼠标指哪看哪，显示该格的具体数值和冷水坑/地形等状态
-			var sst_view_on: bool = not field.show_field
-			field.show_field = sst_view_on
-			if cell_probe != null:
-				if sst_view_on:
-					cell_probe.open()
-				else:
-					cell_probe.close()
-			field.queue_redraw()
-			sidebar._on_notice("海温查看：%s（色块 + 探针）" % ("开" if sst_view_on else "关"))
-			get_viewport().set_input_as_handled()
 		KEY_R:
 			# 重新采样陆地掩膜。⚠ 掩膜信息是 12 行 ASCII 图，
 			# 绝对不能塞进侧边栏的提示标签（会把整个侧栏挤出窗口），只打到控制台。
@@ -222,9 +295,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			sidebar._on_notice("已重新采样陆地掩膜（详细结果见控制台日志）")
 			get_viewport().set_input_as_handled()
 		KEY_F3:
-			# 调试模式：把所有关键数值打到控制台，同时在侧边栏给一句短提示
-			print(sim.debug_text())
-			sidebar._on_notice("已输出调试信息到控制台（F3）")
+			# 2026-12-21 用户：F3 改成前缀键，2 秒内再按 C/T/Q/W（超时/其它键取消）
+			_f3_prefix_active = true
+			_f3_prefix_deadline_msec = Time.get_ticks_msec() + F3_PREFIX_TIMEOUT_MSEC
+			sidebar._on_notice("F3 已按下：2 秒内按 C（调试文本）/ T（海温查看）/ Q（快捷键）/ W（风切变）")
 			get_viewport().set_input_as_handled()
 		KEY_F4:
 			# 调试：循环切换掩膜可视化，用来人工比对掩膜到底贴不贴地图
@@ -612,6 +686,7 @@ func follow_suspended() -> bool:
 
 ## 每帧：刷新按钮/勾选框；缩放按指数插值逼近目标；跟随/手动位置都走同一个 goal
 func _process(delta: float) -> void:
+	_tick_f3_prefix()
 	if get_tree().paused:
 		return
 	_refresh_zoom_buttons()

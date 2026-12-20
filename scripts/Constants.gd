@@ -50,7 +50,7 @@ var EXPORT_FILL_USA_AGENCY := false
 var EXPORT_BEST_TRACK_DIR := ""
 ## 调试作弊面板（F6）是否允许打开。默认 false；开发期想让 F6 可用，
 ## 在 exe 同目录放一个 simulation.cfg 覆盖（[debug] allow_debug_cheats=true）。
-## ⚠ 只限制「作弊」面板；其它显示类调试（G / R / F3 / F4 / F5 / F2 海温）不受影响。
+## ⚠ 只限制「作弊」面板；其它显示类调试（F3+T 海温 / F3+W 风切变 / F4 / F5 / R / F7 等）不受影响。
 var ALLOW_DEBUG_CHEATS := false
 
 
