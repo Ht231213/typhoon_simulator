@@ -7,10 +7,11 @@ signal closed
 
 ## [键, 说明] —— 与 GameRoot._unhandled_input / 其它按键处保持一致
 const ROWS: Array = [
-	["F3 → C", "把模拟调试信息输出到控制台（原 F3）"],
-	["F3 → T", "海温查看：1° 环境场色块 + 鼠标探针（原 F2）"],
-	["F3 → Q", "打开 / 关闭本「快捷键」窗口"],
-	["F3 → W", "全图风切变强度叠层（1° 场，再按一次关闭）"],
+	["F3", "探针：海温 / 风切变悬浮窗 开 / 关（单按）"],
+	["F3 + C", "把模拟调试信息输出到控制台"],
+	["F3 + T", "海温色块查看：1° 环境场 + 偏移 − 冷水坑（不开关探针）"],
+	["F3 + Q", "打开 / 关闭本「快捷键」窗口"],
+	["F3 + W", "全图风切变强度叠层（1° 场，再按一次关闭）"],
 	["F4", "循环切换掩膜可视化（陆地 / 山区 / 水深）"],
 	["F5", "循环：陆地格子 → 全部格子 → 关"],
 	["F6", "调试作弊面板（需 config 允许 allow_debug_cheats）"],
@@ -62,28 +63,28 @@ func _build() -> void:
 	sb.border_color = COLORS_BORDER
 	sb.set_border_width_all(2)
 	sb.set_corner_radius_all(8)
-	sb.content_margin_left = 26
-	sb.content_margin_right = 26
-	sb.content_margin_top = 20
-	sb.content_margin_bottom = 20
+	sb.content_margin_left = 24
+	sb.content_margin_right = 24
+	sb.content_margin_top = 12
+	sb.content_margin_bottom = 12
 	panel.add_theme_stylebox_override("panel", sb)
 	center.add_child(panel)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
+	vbox.add_theme_constant_override("separation", 6)
 	panel.add_child(vbox)
 
 	var title := Label.new()
 	title.text = "快捷键"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 30)
+	title.add_theme_font_size_override("font_size", 26)
 	title.add_theme_color_override("font_color", Color(1, 1, 1, 1))
 	vbox.add_child(title)
 
 	var hint := Label.new()
-	hint.text = "F3 是前缀键：按下后 2 秒内再按 C / T / Q / W；超时或按别的键取消。"
+	hint.text = "F3 单按 = 探针；F3 + C/T/Q/W = 同时按住（无等待时间）。F3+T 只切海温色块。"
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.add_theme_font_size_override("font_size", 15)
+	hint.add_theme_font_size_override("font_size", 14)
 	hint.add_theme_color_override("font_color", Color(0.66, 0.74, 0.85, 1))
 	vbox.add_child(hint)
 
@@ -91,20 +92,20 @@ func _build() -> void:
 
 	var grid := GridContainer.new()
 	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 22)
-	grid.add_theme_constant_override("v_separation", 6)
+	grid.add_theme_constant_override("h_separation", 20)
+	grid.add_theme_constant_override("v_separation", 3)
 	vbox.add_child(grid)
 	for row in ROWS:
 		var key_lbl := Label.new()
 		key_lbl.text = str(row[0])
-		key_lbl.custom_minimum_size = Vector2(150, 0)
-		key_lbl.add_theme_font_size_override("font_size", 18)
+		key_lbl.custom_minimum_size = Vector2(144, 0)
+		key_lbl.add_theme_font_size_override("font_size", 16)
 		key_lbl.add_theme_color_override("font_color", Color(0.55, 0.78, 1.0, 1))
 		grid.add_child(key_lbl)
 		var desc_lbl := Label.new()
 		desc_lbl.text = str(row[1])
 		desc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		desc_lbl.add_theme_font_size_override("font_size", 18)
+		desc_lbl.add_theme_font_size_override("font_size", 16)
 		desc_lbl.add_theme_color_override("font_color", Color(0.94, 0.95, 0.97, 1))
 		grid.add_child(desc_lbl)
 
@@ -113,9 +114,9 @@ func _build() -> void:
 	var confirm := Button.new()
 	confirm.name = "ConfirmButton"
 	confirm.text = "确认"
-	confirm.custom_minimum_size = Vector2(170, 46)
+	confirm.custom_minimum_size = Vector2(160, 40)
 	confirm.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	confirm.add_theme_font_size_override("font_size", 20)
+	confirm.add_theme_font_size_override("font_size", 19)
 	confirm.pressed.connect(close)
 	vbox.add_child(confirm)
 

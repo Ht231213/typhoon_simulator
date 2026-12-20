@@ -1,6 +1,6 @@
 extends CanvasLayer
-## 海温探针（2026-12-21 用户要求：不再按 192 格区块读）。
-## 跟随鼠标显示**鼠标所在点**（连续，不取整格）的海温读数，由 F3+T 键（海温查看模式）一并开关。
+## 探针（原「海温探针」，2026-12-21 第二轮改名；不再按 192 格区块读）。
+## 跟随鼠标显示**鼠标所在点**（连续，不取整格）的海温/风切变读数，**单按 F3** 开关（原 F3+T）。
 ##
 ## 读数：
 ##   · 经纬度（鼠标位置）
@@ -54,7 +54,7 @@ func _build_ui() -> void:
 	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hint.add_theme_font_size_override("font_size", 16)
 	_hint.add_theme_color_override("font_color", Color(0.65, 0.9, 1.0))
-	_hint.text = "海温探针"
+	_hint.text = "探针"
 	box.add_child(_hint)
 
 	_label = Label.new()
@@ -76,7 +76,7 @@ func _make_style() -> StyleBoxFlat:
 	return sb
 
 
-## 用户想开关的状态（F3+T）。实际 `visible` = _want_visible and not get_tree().paused ——
+## 用户想开关的状态（单按 F3）。实际 `visible` = _want_visible and not get_tree().paused ——
 ## ESC 暂停菜单（CanvasLayer layer=10）在探针 layer=15 下面，靠 visible 隐藏，别挡暂停菜单。
 var _want_visible := false
 

@@ -2038,10 +2038,10 @@ func _show_cooldown() -> bool:
 	return season_mode
 
 
-## F3 调试模式的输出：把所有关键数值摊开，方便定位「日期不动」这类问题。
+## F3+C 调试模式的输出：把所有关键数值摊开，方便定位「日期不动」这类问题。
 func debug_text() -> String:
 	var out := PackedStringArray()
-	out.append("===== 调试 (F3) =====")
+	out.append("===== 调试 (F3+C) =====")
 	out.append("日历：%s   年内第 %.0f 天   running=%s" % [
 		SimClock.date_text(), SimClock.sim_days(), SimClock.running])
 	out.append("速度：%.1f 秒/天（%s）   日累加器=%.3f" % [

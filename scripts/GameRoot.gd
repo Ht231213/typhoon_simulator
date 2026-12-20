@@ -30,16 +30,17 @@ var _flash_rect: ColorRect = null
 
 ## 调试面板（F6）。运行到 _ready 时才会被实例化出来。
 var debug_panel: Node = null
-## 海区探针：跟随鼠标显示所指海区的信息。由 F3+T 键（海温查看模式）一并开关。
+## 探针：跟随鼠标显示鼠标所在点的海温/风切变。**单按 F3** 开关（2026-12-21 第二轮）。
 var cell_probe: Node = null
 ## F3+Q 快捷键一览窗口（_ready 时实例化）
 var shortcut_window: CanvasLayer = null
 ## 屏幕坐标固定图例（F3+T 海温 / F3+W 风切变；不随地图缩放平移）
 var env_legend: CanvasLayer = null
-## F3 前缀键状态：按 F3 后 2 秒内等 C/T/Q/W；超时或按别的键取消（2026-12-21 用户要求）
-const F3_PREFIX_TIMEOUT_MSEC := 2000
-var _f3_prefix_active := false
-var _f3_prefix_deadline_msec := 0
+## F3 不再有「2 秒前缀」：单按 = 探针；F3+C/T/Q/W 用「同时按住」判断（Input.is_key_pressed(KEY_F3)）。
+## 精细做法：F3 按下先只记 pending，keyup 时若这一按期间没触发过组合键才 toggle 探针；
+## 这样 F3+T 只切海温色块，不会顺带把探针也开了。
+var _f3_down_pending := false
+var _f3_chord_used := false
 
 ## 地图缩放档位（2026-11-22 用户要求）：1x = 适应窗口看全图；≥2x 跟随选中台风
 const ZOOM_LEVELS: Array[float] = [1.0, 2.0, 4.0, 8.0]
@@ -105,7 +106,7 @@ func _ready() -> void:
 	add_child(debug_panel)
 	debug_panel.setup(sim, field)
 
-	# 海区探针：跟随鼠标显示所指海区的信息（由 F3+T 键海温查看模式一并开关）
+	# 探针：跟随鼠标显示鼠标所在点的信息（单按 F3 开关；2026-12-21 第二轮）
 	cell_probe = load("res://CellInspector.tscn").instantiate()
 	add_child(cell_probe)
 	cell_probe.setup(map_layer, field, sim)
@@ -176,24 +177,21 @@ func _has_text_focus() -> bool:
 	return f is LineEdit or f is TextEdit or f is SpinBox or f is OptionButton
 
 
-## F3 前缀超时：到点自动取消（_process 每帧检查；暂停中也在走，因为本函数在 early return 之前）
-func _tick_f3_prefix() -> void:
-	if _f3_prefix_active and Time.get_ticks_msec() > _f3_prefix_deadline_msec:
-		_f3_prefix_active = false
-		sidebar._on_notice("F3 组合已超时（2 秒），已取消")
+## 单按 F3：开关「探针」（海温探针已改名，2026-12-21）。
+func _toggle_probe() -> void:
+	if cell_probe == null:
+		return
+	cell_probe.toggle()
+	sidebar._on_notice("探针：%s" % ("开" if cell_probe._want_visible else "关"))
 
 
-## 原 F2「海温查看」——2026-12-21 改到 F3+T。色块 = 1° EnvField.sst + 偏移（+ 冷水坑）；探针随开。
+## F3+T：海温色块（1° EnvField.sst + 偏移 + 冷水坑）。
+## 2026-12-21 第二轮：不再顺带开关探针（探针改单按 F3）。
 func _toggle_sst_view() -> void:
 	var sst_view_on: bool = not field.show_field
 	field.show_field = sst_view_on
-	if cell_probe != null:
-		if sst_view_on:
-			cell_probe.open()
-		else:
-			cell_probe.close()
 	field.queue_redraw()
-	sidebar._on_notice("海温查看：%s（1° 环境场色块 + 探针）" % ("开" if sst_view_on else "关"))
+	sidebar._on_notice("海温色块：%s（1° 环境场 + 偏移 − 冷水坑）" % ("开" if sst_view_on else "关"))
 
 
 ## F3+W：全图风切变强度叠层（1° EnvField.shear 当前月采样；再按一次关）
@@ -223,12 +221,36 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	# F3+Q 快捷键窗口开着时：按键交给窗口自己（ESC 只关窗口；不要把 F3 前缀等带进来）
+	# F3+Q 快捷键窗口开着时：按键交给窗口自己（ESC 只关窗口）
 	if shortcut_window != null and shortcut_window.visible:
 		return
+	if not (event is InputEventKey):
+		return
+	var fkey := event as InputEventKey
+
+	# 2026-12-21 第二轮：单按 F3 = 探针；F3+C/T/Q/W = 同时按住判断（Input.is_key_pressed(KEY_F3)）。
+	# 精细做法：F3 按下先只记 pending，等 F3 松开时若这一按期间没触发过组合键才 toggle 探针
+	# → F3+T 只切海温色块，不会顺带把探针也打开。
+	if fkey.keycode == KEY_F3:
+		if fkey.echo:
+			return
+		if not fkey.pressed:
+			if _f3_down_pending and not _f3_chord_used and not _has_text_focus():
+				_toggle_probe()
+			_f3_down_pending = false
+			_f3_chord_used = false
+			get_viewport().set_input_as_handled()
+			return
+		if _has_text_focus():
+			return
+		_f3_down_pending = true
+		_f3_chord_used = false
+		get_viewport().set_input_as_handled()
+		return
+
 	# 路径撤销 / 重做：Ctrl+Z / Ctrl+Y（仅手动模式、投放环节、无输入框焦点、日期弹窗未开、非 ESC 暂停）
-	if event is InputEventKey and event.pressed and not event.echo:
-		var key := event as InputEventKey
+	if fkey.pressed and not fkey.echo:
+		var key := fkey
 		if key.ctrl_pressed and not key.alt_pressed and not key.shift_pressed \
 				and not Game.auto_mode and path_editor.in_placement \
 				and not get_tree().paused and not sidebar.date_dialog.visible \
@@ -241,37 +263,35 @@ func _unhandled_input(event: InputEvent) -> void:
 				path_editor.redo()
 				get_viewport().set_input_as_handled()
 				return
-	if not (event is InputEventKey) or not event.pressed or event.echo:
+	if not fkey.pressed or fkey.echo:
 		return
-	# 2026-12-21：F3 变前缀键 —— 按 F3 后 2 秒内再按 C/T/Q/W；
-	#   超时或按别的键 → 取消前缀（别的键不吞，继续走它原本的功能）。
-	if not _has_text_focus() and _f3_prefix_active:
-		var pk := (event as InputEventKey).keycode
-		if Time.get_ticks_msec() > _f3_prefix_deadline_msec:
-			_f3_prefix_active = false
-			sidebar._on_notice("F3 组合已超时（2 秒），已取消")
-		else:
-			_f3_prefix_active = false
-			if pk == KEY_C:
-				print(sim.debug_text())
-				sidebar._on_notice("已输出调试信息到控制台（F3+C）")
-				get_viewport().set_input_as_handled()
-				return
-			elif pk == KEY_T:
-				_toggle_sst_view()
-				get_viewport().set_input_as_handled()
-				return
-			elif pk == KEY_Q:
-				_open_shortcut_window()
-				get_viewport().set_input_as_handled()
-				return
-			elif pk == KEY_W:
-				_toggle_wind_shear_view()
-				get_viewport().set_input_as_handled()
-				return
-			else:
-				sidebar._on_notice("F3 组合已取消（按了 %s）" % OS.get_keycode_string(pk))
-				# 不 return：让这个键继续按原功能处理（例如 F4 / R / +/-）
+
+	# 2026-12-21 第二轮：组合键 = 按 C/T/Q/W 时 F3 正按着（同时按住即可，没有 2 秒限制）。
+	# 没按 F3 时这些键照常走自己的行为（不触发组合）。
+	if not _has_text_focus() and Input.is_key_pressed(KEY_F3):
+		var pk := fkey.keycode
+		if pk == KEY_C:
+			_f3_chord_used = true
+			print(sim.debug_text())
+			sidebar._on_notice("已输出调试信息到控制台（F3+C）")
+			get_viewport().set_input_as_handled()
+			return
+		elif pk == KEY_T:
+			_f3_chord_used = true
+			_toggle_sst_view()
+			get_viewport().set_input_as_handled()
+			return
+		elif pk == KEY_Q:
+			_f3_chord_used = true
+			_open_shortcut_window()
+			get_viewport().set_input_as_handled()
+			return
+		elif pk == KEY_W:
+			_f3_chord_used = true
+			_toggle_wind_shear_view()
+			get_viewport().set_input_as_handled()
+			return
+
 	# ① 键盘 +/− 缩放跳档（2026-12-06 用户要求）：和侧栏 ＋/− 按钮**完全同一逻辑**
 	#   （跳到「当前目标」的下一个/上一个整数档）。标题画面没有本场景，自然不生效；
 	#   游戏内任意界面（含 ESC 暂停菜单 / 结果面板）都能用，输入框有焦点时不抢键。
@@ -301,12 +321,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			field.build_land_mask(map_sprite.texture)
 			print(field.land_mask_info())
 			sidebar._on_notice("已重新采样陆地掩膜（详细结果见控制台日志）")
-			get_viewport().set_input_as_handled()
-		KEY_F3:
-			# 2026-12-21 用户：F3 改成前缀键，2 秒内再按 C/T/Q/W（超时/其它键取消）
-			_f3_prefix_active = true
-			_f3_prefix_deadline_msec = Time.get_ticks_msec() + F3_PREFIX_TIMEOUT_MSEC
-			sidebar._on_notice("F3 已按下：2 秒内按 C（调试文本）/ T（海温查看）/ Q（快捷键）/ W（风切变）")
 			get_viewport().set_input_as_handled()
 		KEY_F4:
 			# 调试：循环切换掩膜可视化，用来人工比对掩膜到底贴不贴地图
@@ -694,7 +708,6 @@ func follow_suspended() -> bool:
 
 ## 每帧：刷新按钮/勾选框；缩放按指数插值逼近目标；跟随/手动位置都走同一个 goal
 func _process(delta: float) -> void:
-	_tick_f3_prefix()
 	if get_tree().paused:
 		return
 	_refresh_zoom_buttons()
