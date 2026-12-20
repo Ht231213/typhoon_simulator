@@ -269,6 +269,7 @@ func set_icon_pack(name: String) -> void:
 
 
 func _ready() -> void:
+	IconPacksLoader.ensure_pack_dir()
 	ensure_default_file()
 	_ensure_buses()
 	_route_music_players()

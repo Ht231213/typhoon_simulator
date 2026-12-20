@@ -31,6 +31,16 @@ static func pack_dir() -> String:
 	return PACK_ROOT_RES
 
 
+## 首次启动（导出版）：确保 exe 同目录的 resources 文件夹存在 —— 用户把资源包解压到这里。
+## 编辑器里 res://resources 本来就有，不用建。
+static func ensure_pack_dir() -> void:
+	if OS.has_feature("editor"):
+		return
+	var ext := OS.get_executable_path().get_base_dir().path_join("resources")
+	if not DirAccess.dir_exists_absolute(ext):
+		DirAccess.make_dir_recursive_absolute(ext)
+
+
 static func pack_root(pack: String) -> String:
 	if pack_dir() == "":
 		return PACK_ROOT_RES
