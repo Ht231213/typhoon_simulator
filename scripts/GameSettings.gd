@@ -121,8 +121,9 @@ var wind_unit_index := 0
 ## ⚠ 用户 2026-11-10：**默认关闭**（之前是默认开）。方案包是否「有这个能力」看
 ##   index.json 的 `tier_variants: true`（决定勾选框是否显示），默认值本身由这里决定。
 var tier_variants := false
-## 暂停时间轴（2026-11-08）：日期/月份不推进、季节海温冻结；台风照常运行。
-## ⚠ 放在「环境参数」里算作弊项：冻结季节变化会改变难度。
+## 2026-12-20 语义：「暂停时间轴」实际只暂停季节（冻结 seasonal_sst_amplitude 的季节值）；
+## 日历照常推进、最佳路径记录照常。键名 pause_timeline 保留（避免 settings 迁移）。
+## 放在「环境参数」里算作弊项：冻结季节变化会改变难度。
 var pause_timeline := false
 ## 是否在游戏里显示台风路径折线（当前 + 历史）。1.3 ④ 新增，默认开。
 ## 只影响画面显示；**导出图片始终包含全部路径**（导出和显示是两回事，用户 2026-11-22 定）。
@@ -163,6 +164,9 @@ func set_pause_timeline(enabled: bool) -> void:
 	if enabled == pause_timeline:
 		return
 	pause_timeline = enabled
+	# 2026-12-20 用户：「暂停时间轴」= 只暂停季节（冻结 seasonal_sst_amplitude 的季节项），
+	# 日历照常推进、记录照常（键名 pause_timeline 不变，避免 settings 迁移）。
+	SimClock.set_season_paused(enabled)
 	_save()
 	changed.emit()
 
@@ -470,8 +474,6 @@ func _save() -> void:
 	# 模拟设置
 	cfg.set_value("sim", "mean_sst", mean_sst)
 	cfg.set_value("sim", "seasonal_amplitude", seasonal_amplitude)
-	# 迁移标记（2026-12-06 P3）：写过一次之后不再把旧默认 1.5 强改成新默认 0.8
-	cfg.set_value("sim", "seasonal_amp_migrated_v13", true)
 	cfg.set_value("sim", "record_disturbances", record_disturbances)
 	cfg.set_value("sim", "best_track_enabled", best_track_enabled)
 	cfg.set_value("sim", "best_track_dir", best_track_dir)
@@ -534,12 +536,6 @@ func _load() -> void:
 	mean_sst = clampf(float(cfg.get_value("sim", "mean_sst", mean_sst)), 20.0, 100.0)
 	seasonal_amplitude = clampf(
 		float(cfg.get_value("sim", "seasonal_amplitude", seasonal_amplitude)), 0.0, 4.0)
-	# 2026-12-06 研究员 P3：SST 季节振幅默认 1.5 → 0.8℃（现实暖池 0.5~1.0℃，
-	# 不降振幅的话 SST 仍会主导季节相位）。老 settings.cfg 里存着旧默认 1.5 →
-	# **一次性迁移**到新默认；之后玩家自己在设置里调的值正常沿存（_save 会写迁移标记）。
-	if not bool(cfg.get_value("sim", "seasonal_amp_migrated_v13", false)) \
-			and is_equal_approx(seasonal_amplitude, 1.5):
-		seasonal_amplitude = Const.SEASONAL_AMPLITUDE
 	record_disturbances = bool(cfg.get_value("sim", "record_disturbances", record_disturbances))
 	best_track_enabled = bool(cfg.get_value("sim", "best_track_enabled", best_track_enabled))
 	best_track_dir = str(cfg.get_value("sim", "best_track_dir", best_track_dir))

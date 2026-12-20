@@ -124,10 +124,10 @@ const SettingsStyleClass := preload("res://scripts/SettingsStyle.gd")
 func _build_sections() -> void:
 	# 2026-11-22：两个分组改用**1.2.0 的蓝色框**（和设置其它分组统一样式），标题替代原「── xx ──」小标题。
 	pause_timeline_check = CheckBox.new()
-	pause_timeline_check.text = "暂停时间轴"
+	pause_timeline_check.text = "暂停季节"
 	pause_timeline_check.custom_minimum_size = Vector2(200, pause_timeline_check.custom_minimum_size.y)
 	pause_timeline_check.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	pause_timeline_check.tooltip_text = "日期与季节海温冻结在当前值；台风照常移动、增强/减弱（暂停期间不记最佳路径样本）"
+	pause_timeline_check.tooltip_text = "只冻结季节海温增幅；日期照常推进、记录照常"
 	pause_timeline_check.toggled.connect(_on_pause_timeline_toggled)
 	# 「显示台风路径」（1.3 ④）：模拟选项（非作弊项），只影响画面，不影响导出。
 	show_tracks_check = CheckBox.new()

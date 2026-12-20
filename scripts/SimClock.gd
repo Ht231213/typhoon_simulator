@@ -32,7 +32,7 @@ var running := false
 ## 第几年（1 起步）。非风季模式跨年时 +1，reset() 回 1。
 ## 侧栏「模拟状态」的「本年完成 N 场」用它区分年度（2026-11-22 新增）。
 var year := 1
-## 本局已运行的总模拟日（从开局累计，跨年不清零；暂停时间轴时不涨）。
+## 本局已运行的总模拟日（从开局累计，跨年不清零；「暂停季节」也不停日历）。
 ## 侧栏「运行时长」用它；reset() 回 0。
 var total_days := 0
 
@@ -67,12 +67,8 @@ func _physics_process(delta: float) -> void:
 	if not running:
 		return
 
-	# 暂停时间轴（2026-11-08）：日历不推进，但仍广播 clock_ticked 让 UI 刷新。
-	# 台风移动/增强用的是 days_from_seconds()（物理时间），不受这里影响。
-	if GameSettings.pause_timeline:
-		clock_ticked.emit()
-		return
-
+	# 2026-12-20 用户：「暂停时间轴」实际只想暂停季节 → **日历照常推进**（不再早退）。
+	# 季节冻结见 seasonal_sst_amplitude() / set_season_paused()。
 	_day_accumulator += delta
 	var spd := seconds_per_day()
 	var guard := 0
@@ -108,10 +104,12 @@ func _advance_day() -> void:
 ## 开局 / 重开：重置日历并开始走表
 func begin() -> void:
 	reset()
+	# 2026-12-20：若设置里「暂停季节」已开（settings 里 pause_timeline=true），开局就冻结季节值
+	set_season_paused(GameSettings.pause_timeline)
 	running = true
 
 
-## 暂停时间轴：只停表，**不重置日期**
+## 暂停模拟（sim.paused）用的停表：只停表，**不重置日期**
 ## （之前这里误用了会 reset 的 start()，导致每次「继续」都跳回 1月1日）
 func pause() -> void:
 	running = false
@@ -161,20 +159,25 @@ func is_idle_speed() -> bool:
 ##   （GameSettings.seasonal_amplitude / mean_sst，出厂默认值来自 Const）。
 ##   每次现取，所以改设置后立刻生效，不用重启。
 ##
-## ⚠ 用户 2026-11-10 报 bug：暂停时间轴后手动改日期，海温不跟着变。
-##   根因是旧实现把第一次算出的值缓存成 `_frozen_amp`，暂停期间日期改了也不重算。
-##   现在**不缓存**：暂停时间轴本来就不推进日历 → 按当前 month 算出的值天然就是常量；
-##   手动改日期 / 改平均海温 / 改季节增幅都会立刻按新值重算。
+## 2026-12-20 用户：「暂停时间轴」实际只是想暂停季节 → 只冻结本函数的季节海温值，
+## 日历/日期照常推进（SimClock._physics_process 不再早退），记录（BestTrack）照常采样。
+## 2026-11-10 的旧结论（不缓存、按当前 month 现算）只在未暂停季节时适用；
+## 暂停季节时返回 set_season_paused(true) 那一刻记下的 _season_paused_amp。
+var _season_paused := false
+var _season_paused_amp := 0.0
+
+
+## 冻结/恢复季节海温增幅：p=true 时把当前 seasonal_sst_amplitude() 的值记下来，
+## 之后不管月份怎么走都返回这个冻结值；p=false 恢复按月份实时计算。
+func set_season_paused(p: bool) -> void:
+	if p:
+		_season_paused_amp = sin(deg_to_rad((month - 5) * 30.0)) * GameSettings.seasonal_amplitude \
+			+ (GameSettings.mean_sst - 30.0)
+	_season_paused = p
+
+
 func seasonal_sst_amplitude() -> float:
+	if _season_paused:
+		return _season_paused_amp
 	return sin(deg_to_rad((month - 5) * 30.0)) * GameSettings.seasonal_amplitude \
 		+ (GameSettings.mean_sst - 30.0)
-
-
-## 季节强度适配度 F_season(月)，0~1，**峰值 10 月**（研究员 P3 方案，2026-12-06）。
-## 现实依据：1949-2024 巅峰达台风+ 占比 10 月最高（74%），9 月次之，11 月回落；
-##   夏 32.4 m/s → 秋 36.6 m/s。11 月的印象来自破纪录个体。
-## 用途：`TyphoonSim._wind_delta_rate` 的正增长乘子 `0.3 + 0.7·F`；
-##   旧的 Scratch 季节项（e^(−1.2·ln(月−8.4))/12 − rand）已删除（相位错，把峰值钉在 9 月）。
-func seasonal_favorability() -> float:
-	var m := clampi(month, 1, 12)
-	return Const.SEASON_FAVORABILITY[m - 1]

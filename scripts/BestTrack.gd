@@ -184,10 +184,7 @@ func sample(storm) -> void:
 		return
 	var d: Dictionary = _active[idx]
 	var seg := int(storm.segment)
-	# 暂停时间轴期间不记样本（否则时间戳会重复）；恢复后从当前段继续
-	if GameSettings.pause_timeline:
-		d["last_segment"] = seg
-		return
+	# 2026-12-20 用户：「暂停时间轴」只暂停季节 → 记录照常，不再跳过采样
 	if seg == int(d["last_segment"]):
 		return
 	d["last_segment"] = seg
