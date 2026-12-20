@@ -283,6 +283,8 @@ func _make_video(node_name: String) -> VideoStreamPlayer:
 	p.z_index = 1
 	p.expand = true
 	p.visible = false
+	# 2026-12-20：视频节点显式 LINEAR 过滤（不再靠继承项目默认；放大时消除最近邻像素块）
+	p.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	var m := ShaderMaterial.new()
 	m.shader = VIDEO_SHADER
 	p.material = m

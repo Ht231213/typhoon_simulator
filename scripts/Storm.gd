@@ -312,21 +312,46 @@ func tick_live() -> void:
 	_record_peak()
 
 
+## 2026-12-20 用户选 B：极端风速（≥接点）改用 Atkinson–Holliday (1977) 经验式延续。
+##   AH: Vmax(kt) = 6.7 (P_env − Pc)^0.644  →  Pc = P_env − (Vmax/6.7)^(1/0.644)
+## 接点 kt0 = 三段式计算到旧下限 871 的 kt：1013 − 0.0042·kt0² = 871 → kt0 = sqrt(142/0.0042)（≈183.87，公式解出）。
+## 接点处用「871 − [(V/6.7)^1.5528 − (kt0/6.7)^1.5528]」保证 C0 连续（kt0 处 = 871，不跳变）；
+## < kt0 仍走原三段式（不改正常行为）；上限仍 1010；下限不再夹 871（算术上不会到 0）。
+const PRESSURE_AH_FLOOR := 871.0
+const PRESSURE_AH_COEFF := 6.7
+const PRESSURE_AH_EXP := 0.644
+
+
+## AH 延续的接点风速（kt）：由三段式 1013 − 0.0042·kt² = 871 解出（别写死）。
+static func ah_join_wind_kt() -> float:
+	return sqrt((1013.0 - PRESSURE_AH_FLOOR) / 0.0042)
+
+
 ## 原「计算海区与气压」。
-## 严格照参考：三段式，且下限是「小于 0 才归零」，不是夹到某个最小值。
+## 严格照参考：三段式（< 接点），且下限是「小于 0 才归零」，不是夹到某个最小值。
+## 极端段（≥ 接点）：Atkinson–Holliday 反解延续（见上）。
 func _update_pressure() -> void:
-	var kt_sq := wind_kt * wind_kt
+	var kt0 := ah_join_wind_kt()
 	var p := 0.0
-	if wind_kt < 65.0:
-		p = 1013.0 - 0.006 * kt_sq
-	elif wind_kt < 120.0:
-		p = 1013.0 - 0.005 * kt_sq
+	if wind_kt < kt0:
+		var kt_sq := wind_kt * wind_kt
+		if wind_kt < 65.0:
+			p = 1013.0 - 0.006 * kt_sq
+		elif wind_kt < 120.0:
+			p = 1013.0 - 0.005 * kt_sq
+		else:
+			p = 1013.0 - 0.0042 * kt_sq
+		p = roundf(p)
+		# 用户 2026-11-06：气压公式保持参考三段式（风速本身也不合理，就不单独改了）；
+		# 仅保留边界防 0/负数。
+		p = clampf(p, PRESSURE_AH_FLOOR, 1010.0)
 	else:
-		p = 1013.0 - 0.0042 * kt_sq
-	p = roundf(p)
-	# 用户 2026-11-06：气压公式保持参考三段式（风速本身也不合理，就不单独改了）；
-	# 仅保留边界防 0/负数。
-	p = clampf(p, 871.0, 1010.0)
+		# Atkinson–Holliday 反解，接点处归一到 871：P = 871 − [(V/6.7)^e − (kt0/6.7)^e], e = 1/0.644
+		var e := 1.0 / PRESSURE_AH_EXP
+		var term := pow(wind_kt / PRESSURE_AH_COEFF, e) - pow(kt0 / PRESSURE_AH_COEFF, e)
+		p = roundf(PRESSURE_AH_FLOOR - term)
+		# 只夹上限；下限去掉（算术上不会到 0）
+		p = minf(p, 1010.0)
 	central_pressure = p
 
 

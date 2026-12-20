@@ -101,8 +101,28 @@ float apply_channel(float v, float constant, int n, vec2 pts[CURVE_MAX], float w
 	return active ? mix(v, target, w) : v;
 }
 
+// 2026-12-20 用户报「图标放大时有格子」：Theora 源像素里的抖动/量化噪声在 8x 放大 +
+// 通道曲线提亮后被放大成规则细网格。这里在**预乘 RGBA** 上做 3×3 二项式轻平滑
+// （半 texel 偏移，半径 ≈ 1 个源像素）：压掉细网格，又基本不糊轮廓（1x 时源像素 < 屏幕 1px）。
+// ⚠ TEXTURE 只能在 fragment() 里用，所以采样内联在 fragment 开头。
+// 2026-12-20 用户补充线索：调色（反预乘放大 8bit 量化误差 + 通道曲线压台阶）后出现**色阶断层 banding**。
+// 输出前加 ±0.5/255 的有序抖动（Interleaved Gradient Noise）→ 把台阶打散成细噪点，肉眼融合成平滑渐变。
+float dither_ign(vec2 p) {
+	return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
 void fragment() {
-	vec4 c = texture(TEXTURE, UV);
+	vec2 _o = 0.5 / vec2(textureSize(TEXTURE, 0));
+	vec4 c = texture(TEXTURE, UV) * 4.0;
+	c += texture(TEXTURE, UV + vec2(_o.x, 0.0)) * 2.0;
+	c += texture(TEXTURE, UV - vec2(_o.x, 0.0)) * 2.0;
+	c += texture(TEXTURE, UV + vec2(0.0, _o.y)) * 2.0;
+	c += texture(TEXTURE, UV - vec2(0.0, _o.y)) * 2.0;
+	c += texture(TEXTURE, UV + _o) * 1.0;
+	c += texture(TEXTURE, UV - _o) * 1.0;
+	c += texture(TEXTURE, UV + vec2(_o.x, -_o.y)) * 1.0;
+	c += texture(TEXTURE, UV + vec2(-_o.x, _o.y)) * 1.0;
+	c /= 16.0;
 	float a = max(c.r, max(c.g, c.b));
 	vec3 rgb = c.rgb / max(a, 0.004);
 	// 档内颜色渐变（先做，保持原 1.2.0 的档内调色行为）
@@ -131,6 +151,10 @@ void fragment() {
 	rgb.r = apply_channel(rgb.r, r_curve, r_curve_n, r_curve_pts, r_mix, r_lut_on, r_lut_v);
 	rgb.g = apply_channel(rgb.g, g_curve, g_curve_n, g_curve_pts, g_mix, g_lut_on, g_lut_v);
 	rgb.b = apply_channel(rgb.b, b_curve, b_curve_n, b_curve_pts, b_mix, b_lut_on, b_lut_v);
+	// 抖动：±0.5/255（在预乘之前加，透明处乘 alpha 后自然衰减）。G 曲线把 0~64 拉到 0~255 时
+	// 源 8bit 的 1 级台阶被放大成 ~4 级 → 这里用 IGN 噪点把台阶边界打散。
+	float _dn = dither_ign(FRAGCOORD.xy) - 0.5;
+	rgb = clamp(rgb + vec3(_dn / 255.0), 0.0, 1.0);
 	float out_a = a * fade * COLOR.a;   // COLOR 此时是 modulate
 	COLOR = vec4(rgb * out_a, out_a);
 }

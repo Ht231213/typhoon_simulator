@@ -612,14 +612,18 @@ func follow_suspended() -> bool:
 
 ## 每帧：刷新按钮/勾选框；缩放按指数插值逼近目标；跟随/手动位置都走同一个 goal
 func _process(delta: float) -> void:
-	if get_tree().paused or sim.paused:
+	if get_tree().paused:
 		return
 	_refresh_zoom_buttons()
 	_refresh_follow_checkbox()
 	# 2026-12-06：目标台风停住且没有其他台风可跟 → **跳过跟随目标重算**（防抖）。
 	# 注意只跳过 goal 重算；下面的缩放/平滑照常跑，所以挂起期间滚轮/＋− 缩放仍然可用。
-	if not _update_follow_suspension():
-		_apply_view(false)
+	# 2026-12-20 用户修：sim.paused（模拟暂停）时**不再整段 return** → 否则缩放 lerp 也停掉、
+	# 缩放操作没反应。暂停时跳过「每帧重算跟随 goal」（防抖），但下面缩放平滑照常跑；
+	# 用户点＋−/滚轮时 _set_zoom_target() 已先 _apply_view(false) 算好新 goal（暂停时也可用）。
+	if not sim.paused:
+		if not _update_follow_suspension():
+			_apply_view(false)
 	if not _view_goal_valid:
 		return
 	var t := 1.0 - exp(-delta / ZOOM_SMOOTH_TAU)

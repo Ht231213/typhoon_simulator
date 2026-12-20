@@ -861,13 +861,13 @@ func _refresh_applied_card() -> void:
 	card.custom_minimum_size = Vector2(0, 112)
 	var bg := Color(0.12, 0.14, 0.18, 0.92)
 	var border := Color(0.28, 0.32, 0.38, 0.7)
-	if _data_selection_active and pack == _data_selected_pack:
-		if bool(_pack_version_status(pack).get("ok", true)):
-			bg = Color(0.10, 0.28, 0.55, 0.95)
-			border = Color(0.35, 0.65, 1.0, 0.95)
-		else:
-			bg = Color(0.38, 0.30, 0.05, 0.95)
-			border = Color(1.0, 0.82, 0.20, 0.95)
+	# 2026-12-20 用户要求：版本不匹配的包**不管是否选中都常亮黄色**；正常包选中才蓝
+	if not bool(_pack_version_status(pack).get("ok", true)):
+		bg = Color(0.38, 0.30, 0.05, 0.95)
+		border = Color(1.0, 0.82, 0.20, 0.95)
+	elif _data_selection_active and pack == _data_selected_pack:
+		bg = Color(0.10, 0.28, 0.55, 0.95)
+		border = Color(0.35, 0.65, 1.0, 0.95)
 	card.add_theme_stylebox_override("normal", _card_style(bg, border))
 	card.add_theme_stylebox_override("hover", _card_style(bg.lightened(0.22), border.lightened(0.25)))
 	card.add_theme_stylebox_override("pressed", _card_style(bg.darkened(0.10), border))
@@ -914,12 +914,13 @@ func _refresh_applied_card() -> void:
 
 
 func _pack_version_status(pack: String) -> Dictionary:
+	var need := ResourcePacksClass.PACK_VERSION
 	var meta := ResourcePacksClass.load_meta(pack)
-	var v := int(meta.get("version", 8))
-	if v > 8:
-		return {"ok": false, "text": "版本过高（需要 8，当前 %d）" % v}
-	if v < 8:
-		return {"ok": false, "text": "版本过低（需要 8，当前 %d）" % v}
+	var v := int(meta.get("version", need))
+	if v > need:
+		return {"ok": false, "text": "版本过高（需要 %d，当前 %d）" % [need, v]}
+	if v < need:
+		return {"ok": false, "text": "版本过低（需要 %d，当前 %d）" % [need, v]}
 	return {"ok": true, "text": ""}
 
 
@@ -945,13 +946,13 @@ func _refresh_card_styles() -> void:
 		var pack := str(b.get_meta("pack", ""))
 		var bg := Color(0.12, 0.14, 0.18, 0.92)
 		var border := Color(0.28, 0.32, 0.38, 0.7)
-		if _data_selection_active and pack == _data_selected_pack:
-			if bool(_pack_version_status(pack).get("ok", true)):
-				bg = Color(0.10, 0.28, 0.55, 0.95)
-				border = Color(0.35, 0.65, 1.0, 0.95)
-			else:
-				bg = Color(0.38, 0.30, 0.05, 0.95)
-				border = Color(1.0, 0.82, 0.20, 0.95)
+		# 版本不匹配 → 一律黄色（不管是否选中；选中时也仍黄，不再蓝）
+		if not bool(_pack_version_status(pack).get("ok", true)):
+			bg = Color(0.38, 0.30, 0.05, 0.95)
+			border = Color(1.0, 0.82, 0.20, 0.95)
+		elif _data_selection_active and pack == _data_selected_pack:
+			bg = Color(0.10, 0.28, 0.55, 0.95)
+			border = Color(0.35, 0.65, 1.0, 0.95)
 		var normal := _card_style(bg, border)
 		var hover := _card_style(bg.lightened(0.22), border.lightened(0.25))
 		var pressed := _card_style(bg.darkened(0.10), border)
