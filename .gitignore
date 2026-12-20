@@ -55,3 +55,6 @@ resources/**/*.import
 # 版权受限素材：不进源码仓库（只在本地测试用）
 resources/SMCY1.3/music/
 resources/SMCY1.3/front/*创中黑*
+
+# 内部测试版资源包（含版权受限的音乐等）—— 不进公开仓库
+resources/SMCY1.3-内部版本/
