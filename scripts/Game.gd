@@ -68,6 +68,10 @@ class StormRecord extends RefCounted:
 	var ace := 0.0
 	var start_day := 0.0
 	var end_day := 0.0
+	## 1.3.1-beta.2：累计存活天数（Storm.elapsed_days），不随改日期跳变。
+	var duration_days := 0.0
+	## 每场结束时生成的路径小图（相对 saves/ 的路径，如 "path_img/123_01.png"）；旧存档没有该字段。
+	var path_image := ""
 	## 本局是否出现过副热带子状态（列表显示 ST 用）
 	var reached_st := false
 
@@ -80,6 +84,8 @@ class StormRecord extends RefCounted:
 			"ace": snappedf(ace, 0.01),
 			"start_day": snappedf(start_day, 0.01),
 			"end_day": snappedf(end_day, 0.01),
+			"duration_days": snappedf(duration_days, 0.01),
+			"path_image": path_image,
 			"reached_st": reached_st,
 		}
 

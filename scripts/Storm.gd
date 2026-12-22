@@ -107,6 +107,9 @@ var storm_name := ""
 var name_committed := false
 var start_sim_day := 0.0
 var end_sim_day := 0.0
+## 累计存活天数（每 tick 按 sim_delta 累加；改日期 SimClock.sim_days 跳变也不受影响）。
+## 1.3.1-beta.2：持续时间用这个，而不是 end_sim_day − start_sim_day。
+var elapsed_days := 0.0
 
 
 ## 显示用编号：
@@ -572,6 +575,7 @@ func to_record() -> Game.StormRecord:
 	rec.ace = ace
 	rec.start_day = start_sim_day
 	rec.end_day = end_sim_day
+	rec.duration_days = elapsed_days
 	rec.reached_st = reached_st
 	return rec
 

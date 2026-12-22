@@ -130,7 +130,7 @@ func _collect_rows(vis: Array) -> Array:
 			"peak": "%d kt" % int(roundf(r.peak_wind_kt)),
 			"pressure": "%d hPa" % int(roundf(r.min_pressure)),
 			"ace": "%.2f" % r.ace,
-			"duration": AceTableClass.duration_text(r.start_day, r.end_day),
+			"duration": AceTableClass.duration_days_text(r.duration_days),
 			"mode": _mode_text(),
 			"end": AceTableClass.end_day_text(r.end_day),
 			"_ace": r.ace,

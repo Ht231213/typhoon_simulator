@@ -26,6 +26,18 @@ const COLUMNS_ARCHIVE: Array[Dictionary] = [
 	{"key": "end", "title": "结束日期", "width": 140, "align": 0},
 ]
 
+## 1.3.1-beta.2：ACE 存档二级（详情）左侧 1/2 宽度的紧凑 8 列（总宽约 560px）
+const COLUMNS_ARCHIVE_DETAIL: Array[Dictionary] = [
+	{"key": "number", "title": "编号", "width": 62, "align": 0},
+	{"key": "name", "title": "名称", "width": 82, "align": 0},
+	{"key": "cat", "title": "等级", "width": 42, "align": 1},
+	{"key": "peak", "title": "风速", "width": 64, "align": 2},
+	{"key": "pressure", "title": "气压", "width": 70, "align": 2},
+	{"key": "ace", "title": "ACE", "width": 52, "align": 2},
+	{"key": "duration", "title": "持续", "width": 58, "align": 2},
+	{"key": "end", "title": "结束", "width": 60, "align": 0},
+]
+
 ## ResultsPanel（本局，不分标签页）保留「模式」列 → 9 列（总宽压到 1204 px 以内）
 const COLUMNS_RESULTS: Array[Dictionary] = [
 	{"key": "number", "title": "编号", "width": 100, "align": 0},
@@ -81,6 +93,14 @@ const HEADER_BG := Color(0.42, 0.62, 1.0, 0.16)
 const HEADER_BORDER := Color(0.45, 0.72, 1.0, 0.55)
 ## 隔行底色（很淡的白，深色主题下能看出行边界）
 const ROW_ALT_BG := Color(1.0, 1.0, 1.0, 0.035)
+## 选中行底色（ACE 存档二级：单击某行显示它的路径图时高亮）
+const ROW_SELECTED_BG := Color(0.30, 0.52, 0.82, 0.42)
+
+
+## 给一行重新上底色（ACE 存档二级选中高亮用）。alt = 该行默认隔行底色。
+static func highlight_row(panel: PanelContainer, selected: bool, alt: bool) -> void:
+	var bg := ROW_SELECTED_BG if selected else (ROW_ALT_BG if alt else Color(1, 1, 1, 0))
+	panel.add_theme_stylebox_override("panel", _make_style(bg, false))
 
 
 ## 在 parent 下建表头。返回表头 PanelContainer（测试里用来看列 x 坐标）。
@@ -135,9 +155,14 @@ static func end_day_text(end_day: float, year: int = 1) -> String:
 	return "%d月%d日" % [md.x, md.y]
 
 
-## 持续天数（结束日 − 开始日）
+## 持续天数（结束日 − 开始日）——旧存档兼容用
 static func duration_text(start_day: float, end_day: float) -> String:
 	return "%.1f 天" % maxf(0.0, end_day - start_day)
+
+
+## 1.3.1-beta.2：累计存活天数 → "x.x 天"（新存档 duration_days / 当前局 StormRecord）
+static func duration_days_text(days: float) -> String:
+	return "%.1f 天" % maxf(0.0, days)
 
 
 ## 巅峰等级短名（ST 优先，否则按峰值风速分级）

@@ -3,6 +3,8 @@ extends Node2D
 const ResourcePacksClass := preload("res://scripts/ResourcePacks.gd")
 ## 1.3.1：1° 环境场（SST + 风切变 12 月场，月间线性插值）静态工具模块
 const EnvField := preload("res://scripts/EnvField.gd")
+## 1.3.1-beta.2：每场台风结束生成低清路径小图（saves/path_img/*.png）
+const StormPathImageClass := preload("res://scripts/StormPathImage.gd")
 ## 模拟引擎：驱动台风沿路径移动、增强、登陆、消散。
 ##
 ## 时间结构沿用原 Scratch 工程的「连续积分 + 离散计日」：
@@ -97,10 +99,8 @@ const DISSOLVE_FADE_SECONDS := 0.8
 
 
 var _rng := RandomNumberGenerator.new()
-## 风季起点（模拟日）。用已过去的天数判断是否满 12 个月，
-## 而不是用月份差值——月份在跨年回绕时会漏掉一次。
-## 风季起点（年内第几天）。用已过去的天数判断是否满 12 个月。
-var _season_start_day := 0.0
+## 风季起点（累计天数，SimClock.total_days；改日期不影响累计量）。
+var _season_start_total_day := 0
 
 ## 最佳路径数据集记录器（1.1.0）。格式参照 CMA，见 scripts/BestTrack.gd
 var best_track := BestTrackRecorder.new()
@@ -125,7 +125,7 @@ func _ready() -> void:
 	# 风季模式下让时钟停在 12 月最后一天 不回绕，结算时才不会漏掉跨年那一拍
 	SimClock.clamp_at_year_end = season_mode
 	SimClock.begin()
-	_season_start_day = SimClock.sim_days()
+	_season_start_total_day = SimClock.total_days
 	# 通知 UI 取一次初始状态（否则首帧按钮显隐和文字都不对）
 	state_changed.emit()
 	if auto_mode:
@@ -189,6 +189,9 @@ func _env_sst_at(lonlat: Vector2, cell_index: int) -> float:
 func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void:
 	if storm == null:
 		return
+	# 1.3.1-beta.2：持续时间用累计量（每 tick 按 sim_delta 天累加），
+	# 不再用 end_sim_day−start_sim_day —— 玩家中途改 SimClock 日期不会让 duration 跳变。
+	storm.elapsed_days += sim_delta
 	var view := _view_of(storm)
 	# ① 多台「半自动路径」：先推进漂移速度/偏移（B 模型；单台模式为空操作，drift 恒 0）
 	if Game.multi_mode:
@@ -1068,13 +1071,14 @@ func _on_day_advanced() -> void:
 
 # ============================ 投放 ============================
 
-## 下一场台风允许投放的模拟日。上场结束后随机冷却 5–15 天。
+## 下一场台风允许投放的「累计天数」（SimClock.total_days；改日期不会跳变）。
+## 名字保留 next_deploy_day 兼容旧探针，但语义已是累计天数。上场结束后随机冷却 5–15 天。
 var next_deploy_day := 0.0
 
 
-## 还要等多少模拟日才能投放下一个台风（0 表示现在就可以）
+## 还要等多少天才能投放下一个台风（0 表示现在就可以）
 func days_until_deploy() -> float:
-	return maxf(0.0, next_deploy_day - SimClock.sim_days())
+	return maxf(0.0, next_deploy_day - float(SimClock.total_days))
 
 
 func on_deploy_cooldown() -> bool:
@@ -1087,10 +1091,10 @@ func on_deploy_cooldown() -> bool:
 ## 天数不变：风季 5~15 天；非风季自动 2~6 天；其余模式不设冷却。
 func _schedule_deploy_cooldown() -> void:
 	if season_mode:
-		next_deploy_day = SimClock.sim_days() + _rng.randf_range(
+		next_deploy_day = float(SimClock.total_days) + _rng.randf_range(
 			Const.DEPLOY_COOLDOWN_MIN, Const.DEPLOY_COOLDOWN_MAX)
 	elif auto_mode:
-		next_deploy_day = SimClock.sim_days() + _rng.randf_range(
+		next_deploy_day = float(SimClock.total_days) + _rng.randf_range(
 			Const.AUTO_DEPLOY_GAP_MIN, Const.AUTO_DEPLOY_GAP_MAX)
 
 
@@ -1579,6 +1583,11 @@ func _finish_storm(storm: Storm) -> void:
 	_dissolving.erase(storm)             # 正常/作弊结束都清掉渐隐状态
 	storm.end_sim_day = SimClock.sim_days()
 	var rec := storm.to_record()
+	# 1.3.1-beta.2：每场台风结束 → 生成一张只含它路径的低清小图（saves/path_img/<…>.png），
+	# 记录里的 path_image 指向它；旧存档没有这个字段 → 详情页显示占位。
+	var view: PathLayer = storm_views.get(storm, null)
+	if view != null and is_instance_valid(view) and view.points.size() >= 2:
+		rec.path_image = _save_storm_path_image(view)
 	Game.add_record(rec)                 # ② 累加 total_ace + ③ 存入列表（add_record 内部做）
 	Game.storm_total += 1                # ① 台风总计数
 	_year_finished += 1                  # 本年度完成场数（侧栏用）
@@ -1587,7 +1596,6 @@ func _finish_storm(storm: Storm) -> void:
 	Game.persist_session_progress()
 	best_track.flush_finished_now(Const.EXPORT_BEST_TRACK_DIR)
 	# 1.3 ④：本局路径**一定保留** —— 把这场的视图轨迹收进主层历史归档，再释放视图
-	var view: PathLayer = storm_views.get(storm, null)
 	if view != null and is_instance_valid(view):
 		path.absorb_view(view, _track_meta(storm, rec))
 	storm_views.erase(storm)
@@ -1604,6 +1612,18 @@ func _finish_storm(storm: Storm) -> void:
 		_schedule_deploy_cooldown()
 	storm_finished.emit(rec)
 	state_changed.emit()
+
+
+## 1.3.1-beta.2：保存这一场台风的路径小图 → 返回相对 saves/ 的路径（失败返回 ""）。
+func _save_storm_path_image(view: PathLayer) -> String:
+	var idx: int = Game.records.size() + 1
+	var rel := "path_img/%d_%02d.png" % [Game._session_saved_at, idx]
+	var abs_path: String = Game.save_path_absolute().get_base_dir().path_join(rel)
+	var ok: bool = StormPathImageClass.save_png(view.points, view.intensities, view.phases, abs_path)
+	if not ok:
+		push_warning("[path image] 保存失败：%s" % abs_path)
+		return ""
+	return rel
 
 
 ## 自动模式：冷却一过就自动投放下一场（由每日结算驱动，不占用游戏运行期）
@@ -1775,9 +1795,9 @@ func _end_season() -> void:
 	season_finished.emit()
 
 
-## 本季已经过去多少天
+## 本季已经过去多少天（用 SimClock.total_days 累计量；改日期不影响）
 func _elapsed_season_days() -> float:
-	return SimClock.sim_days() - _season_start_day
+	return float(SimClock.total_days - _season_start_total_day)
 
 
 func season_progress_text() -> String:
@@ -2060,7 +2080,7 @@ func debug_text() -> String:
 	out.append("胚胎游标=%d  风暴游标=%d  名称游标=%d  台风总计数=%d" % [
 		Game.depression_cursor, Game.storm_cursor, Game.name_cursor, Game.storm_total])
 	out.append("本局场次=%d  本局总ACE=%.2f" % [Game.records.size(), Game.total_ace])
-	out.append("冷却：剩余 %.1f 天（下个可投日=%.1f）  显示冷却=%s" % [
+	out.append("冷却：剩余 %.1f 天（可投累计日=%.1f）  显示冷却=%s" % [
 		days_until_deploy(), next_deploy_day, _show_cooldown()])
 	out.append("活跃台风=%d / 上限 %d   选中=%s" % [
 		storms.size(), Game.max_active_storms(),

@@ -61,22 +61,93 @@ theme_override_font_sizes/font_size = 17
 text = "…"
 horizontal_alignment = 1
 
-[node name="TableHeaderHost" type="VBoxContainer" parent="Margin/Box/Rows"]
+[node name="SortRow" type="HBoxContainer" parent="Margin/Box/Rows"]
+layout_mode = 2
+theme_override_constants/separation = 8
+alignment = 2
+
+[node name="SortLabel" type="Label" parent="Margin/Box/Rows/SortRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+text = "排序："
+
+[node name="SortOption" type="OptionButton" parent="Margin/Box/Rows/SortRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(230, 34)
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+
+[node name="ContentRow" type="HBoxContainer" parent="Margin/Box/Rows"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 10
+
+[node name="LeftBox" type="VBoxContainer" parent="Margin/Box/Rows/ContentRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_override_constants/separation = 0
+
+[node name="TableHeaderHost" type="VBoxContainer" parent="Margin/Box/Rows/ContentRow/LeftBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 0
 
-[node name="TableScroll" type="ScrollContainer" parent="Margin/Box/Rows"]
+[node name="TableScroll" type="ScrollContainer" parent="Margin/Box/Rows/ContentRow/LeftBox"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
 horizontal_scroll_mode = 0
 
-[node name="RowsBox" type="VBoxContainer" parent="Margin/Box/Rows/TableScroll"]
+[node name="RowsBox" type="VBoxContainer" parent="Margin/Box/Rows/ContentRow/LeftBox/TableScroll"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 0
+
+[node name="PreviewBox" type="VBoxContainer" parent="Margin/Box/Rows/ContentRow"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_override_constants/separation = 6
+
+[node name="PreviewTitle" type="Label" parent="Margin/Box/Rows/ContentRow/PreviewBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "台风路径图"
+horizontal_alignment = 1
+
+[node name="PreviewImage" type="TextureRect" parent="Margin/Box/Rows/ContentRow/PreviewBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="PreviewPlaceholder" type="Label" parent="Margin/Box/Rows/ContentRow/PreviewBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_colors/font_color = Color(0.62, 0.65, 0.70, 1)
+theme_override_font_sizes/font_size = 18
+text = "暂无路径图"
+horizontal_alignment = 1
+vertical_alignment = 1
+autowrap_mode = 2
+
+[node name="PreviewCaption" type="Label" parent="Margin/Box/Rows/ContentRow/PreviewBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.82, 0.86, 0.92, 1)
+theme_override_font_sizes/font_size = 15
+text = ""
+horizontal_alignment = 1
+autowrap_mode = 2
 
 [node name="Hint" type="Label" parent="Margin/Box/Rows"]
 unique_name_in_owner = true
