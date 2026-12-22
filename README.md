@@ -1,6 +1,6 @@
 # 台风模拟器 Typhoon Simulator
 
-**版本 1.3.1-beta.1** · Godot 4.7.2 · 由 Scratch / TurboWarp 工程移植重制
+**版本 1.3.1-beta.2** · Godot 4.7.2 · 由 Scratch / TurboWarp 工程移植重制
 
 一个把「西北太平洋台风」做成可玩模拟器的游戏：你自己画台风路径，然后看它在海温、风切变、地形和季节里怎么发展、怎么登陆、怎么消散。
 
