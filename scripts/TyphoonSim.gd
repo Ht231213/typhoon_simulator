@@ -271,7 +271,7 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	field.update_cooling(storm, cell)
 	# 把当前中心气压写进所在格，气压图层才有东西显示。
 	field.set_pressure_at(cell, storm.central_pressure)
-	view.set_live_position(pos, storm.wind_kt, storm.phase as int, storm.sst_here, storm.latitude, storm.subtype_st, storm.northern)
+	view.set_live_position(pos, storm.wind_kt, storm.display_phase() as int, storm.sst_here, storm.latitude, storm.subtype_st, storm.northern)
 	_refresh_view_meta(view, storm)
 	# 类别与巅峰值连续更新（参考就是在每轮循环里调的）
 	storm.tick_live()
@@ -289,7 +289,7 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 		storm.phase = Storm.Phase.EXTRATROPICAL
 		storm.transition_days = 0.0
 		storm.tick_live()
-		view.set_live_position(pos, storm.wind_kt, storm.phase as int, storm.sst_here, storm.latitude, storm.subtype_st, storm.northern)
+		view.set_live_position(pos, storm.wind_kt, storm.display_phase() as int, storm.sst_here, storm.latitude, storm.subtype_st, storm.northern)
 		_refresh_view_meta(view, storm)
 		_on_phase_changed(storm, Storm.Phase.TRANSITIONING)
 	# 合并过渡后的重组期：强度增长受限（B 结局）
@@ -373,14 +373,13 @@ func _step_multi_interactions(dt_h: float) -> void:
 			var cd: float = float(_pair_eject_cd.get(key, 0.0))
 			if cd > 0.0:
 				_pair_eject_cd[key] = maxf(0.0, cd - dt_h)
-			# 捕获：中心距必须**持续减小** >= MERGE_APPROACH_H 小时
-			if d_km < d_cap and d_km < float(cap.get("last_d", 1e20)) - 0.01:
+			# 1.3.1-beta.3 藤原重做（研究 20 号 §3.3）：d<d_cap 圈内**累计** >= MERGE_APPROACH_H 小时
+			# （不再要求中心距连续减小——互旋时距离会周期性变大，旧条件会永远清零 → 贴脸）
+			if d_km < d_cap:
 				cap["hours"] = float(cap.get("hours", 0.0)) + dt_h
-			elif d_km >= d_cap:
-				cap["hours"] = 0.0
-				cap["rolled"] = false
 			else:
 				cap["hours"] = 0.0
+				cap["rolled"] = false
 			cap["last_d"] = d_km
 			_pair_approach[key] = cap
 			if pf_a >= 0.999 and pf_b >= 0.999 and _step_merge(a, b, dt_h, geo):
@@ -401,7 +400,12 @@ func _step_multi_interactions(dt_h: float) -> void:
 			-GameConfig.f("fujiwhara", "suppress_cap_kt_day", Const.SUPPRESS_TOTAL_CAP_KT_PER_DAY))
 
 
-## 单对几何：距离 / R34 / d_int / d_merge / d_cap / g / T / 权重（路径和强度共用）
+## 单对几何：距离 / R34 / d_int / d_moist / d_core / d_cap / g / T / 权重（路径和强度共用）
+## 1.3.1-beta.3 藤原重做（研究 20 号 §3/§4/§5/§6）：
+##   w = wind_kt × (0.85 + 0.15·clamp(r34/250, 0.6, 1.5))      风主 + 尺度小加权（±8%）
+##   d_core = clamp(0.25·(R34a+R34b) + 0.30·max(wind_a,wind_b), 80, 300)   必死范围
+##   d_moist = 0.8·d_int                                       抢水汽（压制）范围
+##   d_cap 保留 0.9·sum（350–650）；d_merge 已退休（仅留 d_merge=d_core 兼容旧外部读取）
 func _pair_geometry(a: Storm, b: Storm) -> Dictionary:
 	var d_px := a.actual_world_position().distance_to(b.actual_world_position())
 	var d_km := d_px * Const.WORLD_PX_TO_KM
@@ -411,23 +415,28 @@ func _pair_geometry(a: Storm, b: Storm) -> Dictionary:
 	var rf_a := 600.0 + r34a
 	var rf_b := 600.0 + r34b
 	var d_int := maxf(rf_a + rf_b, 1400.0)
-	# 第二阶段（强度）：约 100px 起步；C2 以下随平均 kt 降低而收缩（极弱≈30px）
-	var avg_kt := (a.wind_kt + b.wind_kt) * 0.5
-	var kt_t := clampf(avg_kt / GameConfig.f("fujiwhara", "strength_full_kt", Const.STRENGTH_RANGE_FULL_KT), 0.0, 1.0)
-	var d_strength_px := lerpf(GameConfig.f("fujiwhara", "strength_min_px", Const.STRENGTH_RANGE_MIN_PX),
-		GameConfig.f("fujiwhara", "strength_max_px", Const.STRENGTH_RANGE_MAX_PX), kt_t * kt_t)
-	var d_strength := d_strength_px * Const.WORLD_PX_TO_KM
-	var d_merge := clampf(0.5 * (r34a + r34b), Const.MERGE_KM_MIN, Const.MERGE_KM_MAX)
+	# 抢水汽距离：d_moist = 0.8·d_int（不再用旧的 30–100px d_strength 式）
+	var d_moist := 0.8 * d_int
+	# 核心必死范围：R34 用 r34_km_from_kt（不含 r34_scale，按研究取样口径）
+	var r34_core_a := Const.r34_km_from_kt(a.wind_kt)
+	var r34_core_b := Const.r34_km_from_kt(b.wind_kt)
+	var d_core := clampf(
+		GameConfig.f("merge", "core_r34_coef", Const.CORE_R34_COEF) * (r34_core_a + r34_core_b)
+			+ GameConfig.f("merge", "core_wind_coef", Const.CORE_WIND_COEF) * maxf(a.wind_kt, b.wind_kt),
+		GameConfig.f("merge", "core_km_min", Const.CORE_KM_MIN),
+		GameConfig.f("merge", "core_km_max", Const.CORE_KM_MAX))
 	var d_cap := clampf(0.9 * (r34a + r34b), Const.MERGE_CAP_KM_MIN, Const.MERGE_CAP_KM_MAX)
 	var g := clampf(1.0 - d_km / maxf(d_int, 1.0), 0.0, 1.0)
 	var t_raw := clampf((d_int - d_km) / (0.30 * d_int), 0.0, 1.0)
 	var T := smoothstep(0.0, 1.0, t_raw)
-	var wa := clampf((a.wind_kt / 100.0) * (r34a / 250.0), 0.2, 5.0)
-	var wb := clampf((b.wind_kt / 100.0) * (r34b / 250.0), 0.2, 5.0)
+	# 新 w：风主 + 尺度小加权（±8%）；甩飞/幸存者/压制都用它
+	var wa := a.wind_kt * (0.85 + 0.15 * clampf(r34a / 250.0, 0.6, 1.5))
+	var wb := b.wind_kt * (0.85 + 0.15 * clampf(r34b / 250.0, 0.6, 1.5))
 	return {
 		"d_km": d_km, "r34_a": r34a, "r34_b": r34b,
-		"d_int": d_int, "d_strength": d_strength,
-		"d_merge": d_merge, "d_cap": d_cap,
+		"d_int": d_int, "d_moist": d_moist, "d_core": d_core, "d_cap": d_cap,
+		# d_merge 已退休；保留别名 = d_core 仅防旧外部脚本读 key 出错（逻辑只用 d_core）
+		"d_merge": d_core,
 		"r_f_a": rf_a, "r_f_b": rf_b,
 		"g": g, "T": T, "w_a": wa, "w_b": wb,
 		"storm_a": a, "storm_b": b,
@@ -492,7 +501,9 @@ func _step_fujiwhara(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> Vector
 	return accel
 
 
-## 研究员公式：a 受到 b 的强度压制（kt/天，负=削弱）：−6·g²·2w_b/(w_a+w_b)
+## 研究员公式：a 受到 b 的强度压制（kt/天，负=削弱）：
+##   −12 · smoothstep(1 − d/d_moist) · 2w_b/(w_a+w_b)   （1.3.1-beta.3：d_moist=0.8·d_int，−12，w 新式）
+## 只对 d_core < d < d_int 施加；d<d_core 交给核心规则（_core_collision），不再叠加强度压制。
 func _step_intensity_interaction(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> float:
 	if intensity_override.is_valid():
 		return float(intensity_override.call(a, b))
@@ -500,44 +511,84 @@ func _step_intensity_interaction(a: Storm, b: Storm, dt_h: float, geo: Dictionar
 	var other_w: float = float(geo["w_b"]) if a == geo.get("storm_a") else float(geo["w_a"])
 	if self_w + other_w <= 0.0:
 		return 0.0
-	var d_sup: float = float(geo.get("d_strength", geo["d_int"]))
-	# 100px 内平滑增强：d=0 → 满额，d=d_sup → 0（smoothstep，无硬切）
-	var t := clampf(1.0 - float(geo["d_km"]) / maxf(d_sup, 1.0), 0.0, 1.0)
+	var d_km: float = float(geo["d_km"])
+	var d_core: float = float(geo.get("d_core", 0.0))
+	var d_int: float = float(geo["d_int"])
+	if d_km <= d_core or d_km >= d_int:
+		return 0.0
+	var d_moist: float = float(geo.get("d_moist", 0.8 * d_int))
+	# d=d_core → 满额；d=d_moist → 0（smoothstep，无硬切）
+	var t := clampf(1.0 - d_km / maxf(d_moist, 1.0), 0.0, 1.0)
 	var strength_scale := smoothstep(0.0, 1.0, t)
 	return -GameConfig.f("fujiwhara", "suppress_max_kt_day", Const.SUPPRESS_MAX_KT_PER_DAY) * strength_scale \
 		* (2.0 * other_w / (self_w + other_w))
 
 
-## 合并/吞并：捕获（d_cap + 距离持续减小 6h）→ 先 roll 甩飞 → 否则 d_merge 内 12h 合并
+## 1.3.1-beta.3 藤原重做（研究 20 号 §3/§6）：
+##   · d<d_core → 核心必死结算 _core_collision()（不掷旧概率表、不 eject）
+##   · 否则 d<d_cap 且圈内累计 ≥ MERGE_APPROACH_H 时，未 roll 过就 30% 甩飞 w 小者
+##   · 没被甩飞 → 继续互旋/抢水汽，等 d<d_core 再 core；旧 d_merge / 12h / 随机表全部退役
 func _step_merge(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> bool:
 	if merge_override.is_valid():
 		return bool(merge_override.call(a, b, dt_h, geo))
 	if a.merge_state != Storm.MergeState.NONE or b.merge_state != Storm.MergeState.NONE:
 		return false
+	var d_km := float(geo["d_km"])
+	# ★ 必死范围先判：d<d_core 直接核心结算（无随机表、无甩飞），优先于 capture/eject
+	if d_km < float(geo["d_core"]):
+		return _core_collision(a, b, dt_h, geo)
 	var key := _pair_key(a, b)
 	var cap: Dictionary = _pair_approach.get(key, {})
 	var hours := float(cap.get("hours", 0.0))
-	var d_km := float(geo["d_km"])
-	# 未完成捕获（没持续接近 6h）→ 不合并、不甩飞
+	# 未完成捕获（d_cap 圈内累计不足 6h）或不在 d_cap 圈内 → 不甩飞
 	if hours < Const.MERGE_APPROACH_H or d_km >= float(geo["d_cap"]):
 		return false
-	# 捕获后先 roll 甩飞（40%）；冷却期间不再甩
+	# 捕获后先 roll 甩飞（30%）；已 rolled 或冷却期内不再甩
 	if not bool(cap.get("rolled", false)):
 		cap["rolled"] = true
 		_pair_approach[key] = cap
 		var cd: float = float(_pair_eject_cd.get(key, 0.0))
-		if cd <= 0.0 and _rng.randf() < Const.EJECT_PROB:
+		if cd <= 0.0 and _rng.randf() < GameConfig.f("merge", "eject_prob", Const.EJECT_PROB):
 			_eject_pair(a, b, geo, key)
 			return true
-	# 没被甩飞 → 到核心合并距离才进入 12h 合并
-	if d_km >= float(geo["d_merge"]):
+	return false
+
+
+## 核心必死结算（d<d_core；研究 20 号 §3.2）：
+##   · 强弱分明 dom=max(w)/min(w) ≥ 1.25 → 弱者 6h 线性衰到 0，强者不动、无 bonus；
+##   · 势均力敌 dom<1.25 → 双方先各 −15%，再由 w 小者 6h 内衰到 0（幸存者保留 85%）；
+##   · 特例 COLLAPSE：双方<40kt 且 d<0.5·d_core 且环境差 → 双方一起衰到 0；
+##   · 进现有 MERGING 状态（merge_survivor 等）；结束时 vic=0（不再掷 merge_final_delta）。
+func _core_collision(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> bool:
+	if a.merge_state != Storm.MergeState.NONE or b.merge_state != Storm.MergeState.NONE:
 		return false
-	var outcome := _classify_merge(a, b, geo)
 	var wa: float = float(geo["w_a"])
 	var wb: float = float(geo["w_b"])
-	var survivor: Storm = a if wa >= wb else b
+	# 同 w 时按研究建议：wind 大者留 → R34 大者留 → 随机
+	var survivor: Storm = a
+	if is_equal_approx(wa, wb):
+		if not is_equal_approx(a.wind_kt, b.wind_kt):
+			survivor = a if a.wind_kt > b.wind_kt else b
+		elif not is_equal_approx(float(geo["r34_a"]), float(geo["r34_b"])):
+			survivor = a if float(geo["r34_a"]) > float(geo["r34_b"]) else b
+		else:
+			survivor = a if _rng.randf() < 0.5 else b
+	else:
+		survivor = a if wa > wb else b
 	var victim: Storm = b if survivor == a else a
-	a.merge_state = Storm.MergeState.CRASHING if outcome == Storm.MergeOutcome.COLLAPSE else Storm.MergeState.MERGING
+
+	var d_km: float = float(geo["d_km"])
+	var d_core: float = float(geo["d_core"])
+	var collapse: bool = a.wind_kt < Const.MERGE_COLLAPSE_KT and b.wind_kt < Const.MERGE_COLLAPSE_KT \
+		and d_km < d_core * GameConfig.f("merge", "collapse_dist_factor", Const.MERGE_COLLAPSE_DIST_FACTOR) \
+		and (a.sst_here < Const.MERGE_COLLAPSE_SST or b.sst_here < Const.MERGE_COLLAPSE_SST \
+			or a.shear > Const.MERGE_COLLAPSE_SHEAR or b.shear > Const.MERGE_COLLAPSE_SHEAR)
+	var dom_ratio: float = maxf(wa, wb) / maxf(1.0, minf(wa, wb))
+	var hours: float = maxf(0.1, GameConfig.f("merge", "hours", Const.MERGE_HOURS))
+	var even_dip: float = clampf(GameConfig.f("merge", "core_even_dip_fraction", Const.CORE_EVEN_DIP_FRACTION), 0.0, 0.9)
+
+	var outcome: int = Storm.MergeOutcome.COLLAPSE if collapse else Storm.MergeOutcome.WEAKEN_BOTH
+	a.merge_state = Storm.MergeState.CRASHING if collapse else Storm.MergeState.MERGING
 	b.merge_state = a.merge_state
 	a.merge_outcome = outcome
 	b.merge_outcome = outcome
@@ -547,26 +598,28 @@ func _step_merge(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> bool:
 	b.merge_survivor = survivor
 	a.merge_elapsed_h = 0.0
 	b.merge_elapsed_h = 0.0
-	a.merge_initial_wind = a.wind_kt
-	b.merge_initial_wind = b.wind_kt
 	a.merge_decay_per_h = 0.0
 	b.merge_decay_per_h = 0.0
-	match outcome:
-		Storm.MergeOutcome.WEAKEN_BOTH, Storm.MergeOutcome.ENHANCE:
-			# 大小悬殊：小者快速降到 0（正常消散）；幸存者过渡期不额外衰减，
-			# 由 12h 结束时的成熟度概率表统一结算 merge_final_delta
-			var ratio := maxf(float(geo["r34_a"]), float(geo["r34_b"])) \
-				/ maxf(minf(float(geo["r34_a"]), float(geo["r34_b"])), 1.0)
-			var diff := absf(a.wind_kt - b.wind_kt)
-			var even := ratio < Const.MERGE_ABSORB_SIZE_RATIO and diff < Const.MERGE_ABSORB_KT_DIFF
-			if even:
-				a.merge_decay_per_h = Const.MERGE_WEAKEN_BOTH_KT / Const.MERGE_HOURS
-				b.merge_decay_per_h = a.merge_decay_per_h
-			victim.merge_decay_per_h = maxf(victim.merge_decay_per_h,
-				victim.wind_kt / Const.MERGE_HOURS)
-		Storm.MergeOutcome.COLLAPSE:
-			a.merge_decay_per_h = maxf(0.0, a.wind_kt) / Const.MERGE_HOURS
-			b.merge_decay_per_h = maxf(0.0, b.wind_kt) / Const.MERGE_HOURS
+	a.merge_final_delta = 0.0
+	b.merge_final_delta = 0.0
+	# 进合并/溃散状态时清掉漂移速度（防 6h 内继续沿用旧 drift 贴脸）
+	a.drift_vel = Vector2.ZERO
+	b.drift_vel = Vector2.ZERO
+
+	if collapse:
+		a.merge_decay_per_h = maxf(0.0, a.wind_kt) / hours
+		b.merge_decay_per_h = maxf(0.0, b.wind_kt) / hours
+	elif dom_ratio >= GameConfig.f("merge", "core_dominance_ratio", Const.CORE_DOMINANCE_RATIO):
+		# 强弱分明：弱者 6h 内溃散到 0；强者不动、无 bonus
+		victim.merge_decay_per_h = maxf(0.0, victim.wind_kt) / hours
+	else:
+		# 势均力敌：双方先各 −15%，再由 w 小者 6h 内衰到 0（幸存者剩 85%）
+		a.wind_kt = maxf(0.0, a.wind_kt * (1.0 - even_dip))
+		b.wind_kt = maxf(0.0, b.wind_kt * (1.0 - even_dip))
+		victim = b if survivor == a else a
+		victim.merge_decay_per_h = maxf(0.0, victim.wind_kt) / hours
+	a.merge_initial_wind = a.wind_kt
+	b.merge_initial_wind = b.wind_kt
 	return true
 
 
@@ -682,7 +735,8 @@ func _step_merge_transitions(dt_h: float, finished: Array[Storm]) -> void:
 				st.wind_kt = maxf(0.0, st.wind_kt - st.merge_decay_per_h * dt_h)
 		s.merge_elapsed_h += dt_h
 		p.merge_elapsed_h = s.merge_elapsed_h
-		if s.merge_elapsed_h < Const.MERGE_HOURS:
+		var merge_hours: float = maxf(0.1, GameConfig.f("merge", "hours", Const.MERGE_HOURS))
+		if s.merge_elapsed_h < merge_hours:
 			continue
 		var outcome: int = int(s.merge_outcome)
 		var surv: Storm = s.merge_survivor
@@ -690,8 +744,11 @@ func _step_merge_transitions(dt_h: float, finished: Array[Storm]) -> void:
 			surv = s
 		match outcome:
 			Storm.MergeOutcome.ENHANCE, Storm.MergeOutcome.WEAKEN_BOTH:
-				# 幸存者最终强度变化（成熟度概率表）；victim 已在过渡期衰减到 0
+				# 1.3.1-beta.3：核心规则无 bonus（merge_final_delta=0）；6h 结束败者必须为 0
 				surv.wind_kt = maxf(0.0, surv.wind_kt + surv.merge_final_delta)
+				var other_vic: Storm = p if surv == s else s
+				if other_vic != surv:
+					other_vic.wind_kt = 0.0
 			Storm.MergeOutcome.COLLAPSE:
 				s.wind_kt = 0.0
 				p.wind_kt = 0.0
@@ -1304,7 +1361,7 @@ func _start_storm(waypoints: PackedVector2Array) -> void:
 		selected_storm = storm
 	var view := path.create_storm_view()
 	storm_views[storm] = view
-	view.set_live_position(waypoints[0], storm.wind_kt, storm.phase as int,
+	view.set_live_position(waypoints[0], storm.wind_kt, storm.display_phase() as int,
 		storm.sst_here, storm.latitude, storm.subtype_st)
 	view.play_spawn_scale()
 	_sfx_of(storm)          # 初始化本场的音效跟踪状态
@@ -1334,7 +1391,8 @@ func _sfx_of(storm: Storm) -> Dictionary:
 		d = {
 			"prev_category": 999,
 			"prev_kt": float(storm.wind_kt),
-			"prev_phase": 0,
+			"prev_display_phase": int(storm.display_phase()),
+			"disperse_fired": false,
 			"cat_hist": [],
 		}
 		_sfx_state[key] = d
@@ -1345,23 +1403,27 @@ func _check_category_sfx(storm: Storm) -> void:
 	var st := _sfx_of(storm)
 	var cat := int(storm.category)
 	var kt := storm.wind_kt
-	var phase := int(storm.phase)
+	# 1.3.1-beta.3：disperse 一场只播一次，绑定「显示切 EX」那一刻（变性正向进度 ≥50%），
+	#   或普通台风减弱为残余环流（kt 跌破 15）。原「开始变性 0→1 就播」已删除。
+	#   · 已播过 disperse_fired 的台风，之后 kt<15 / 再次切 EX 都不再播；
+	#   · reverting 回热带（显示 <50%）不播（display 从 EX 变 TROPICAL 不触发）。
+	var disp_phase := int(storm.display_phase())
+	var disperse_fired := bool(st.get("disperse_fired", false))
+	if not disperse_fired and disp_phase == int(Storm.Phase.EXTRATROPICAL) \
+			and int(st.get("prev_display_phase", 0)) != int(Storm.Phase.EXTRATROPICAL):
+		st["disperse_fired"] = true
+		disperse_fired = true
+		_play_event_sfx("disperse")
+	if not disperse_fired and float(st["prev_kt"]) >= 15.0 and kt < 15.0:
+		st["disperse_fired"] = true
+		_play_event_sfx("disperse")
+	st["prev_display_phase"] = disp_phase
 	# TS 升级：按风速穿越 34kt 判定（多台模式每场独立）
 	var crossed_ts := float(st["prev_kt"]) < 34.0 and kt >= 34.0 and not bool(st.get("ts_fired", false))
 	if crossed_ts:
 		st["ts_fired"] = true
 		_play_event_sfx("ts")
 		_view_of(storm).play_effect_video("note_ts", storm.actual_world_position())
-	# ⚠ disperse 的判定**每 tick 都要做**（不能放在「档位没变化就 return」之后——
-	#   温带变性时档位可能不变，比如 C1→EX 仍属同一类名档位）
-	# 用户 2026-11-06 补充：两种情况都要播 disperse，并且只播一次（同 tick 由冷却去重）
-	#   ① **开始变性**（phase 0→1 那一刻）——不是变性完成（1→2）
-	#   ② 减弱为残余环流（kt 跌破 15 kt）
-	if int(st["prev_phase"]) == 0 and phase == 1:
-		_play_event_sfx("disperse")
-	if float(st["prev_kt"]) >= 15.0 and kt < 15.0:
-		_play_event_sfx("disperse")
-	st["prev_phase"] = phase
 	# ST 段屏蔽档位音效（避免 CAT -4→-5→-4 误触发强化/减弱）；disperse 已在上面处理
 	if storm.subtype_st or cat == Const.CAT_SUBTROPICAL:
 		st["prev_category"] = cat
@@ -2005,14 +2067,14 @@ func status_lines() -> PackedStringArray:
 			var geo: Dictionary = _pair_geometry(s, other)
 			var d_km: float = float(geo["d_km"])
 			var rf_sum: float = float(geo["r_f_a"]) + float(geo["r_f_b"])
-			var d_str: float = float(geo["d_strength"])
+			var d_moist: float = float(geo["d_moist"])
 			if d_km < nearest_d:
 				nearest_d = d_km
 				nearest_range = rf_sum
 			if d_km <= rf_sum:
 				any = true
-				out.append("藤原：受 %s 影响（距离 %.0f km / 影响半径 %.0f+%.0f km / 强度阈值 %.0f km）" % [
-					other.number_text(), d_km, float(geo["r_f_a"]), float(geo["r_f_b"]), d_str])
+				out.append("藤原：受 %s 影响（距离 %.0f km / 影响半径 %.0f+%.0f km / 抢水汽阈值 %.0f km）" % [
+					other.number_text(), d_km, float(geo["r_f_a"]), float(geo["r_f_b"]), d_moist])
 		if not any:
 			out.append("藤原：无（最近 %.0f km / 影响半径和 %.0f km）" % [nearest_d, nearest_range])
 	out.append("强度：%s" % s.wind_text(wind_unit()))

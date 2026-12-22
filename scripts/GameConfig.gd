@@ -51,6 +51,13 @@ func _defaults() -> Dictionary:
 			"merge_km_max": Const.MERGE_KM_MAX,
 			"cap_km_min": Const.MERGE_CAP_KM_MIN,
 			"cap_km_max": Const.MERGE_CAP_KM_MAX,
+			# 1.3.1-beta.3 藤原重做（研究 20 号 §6）：核心必死范围
+			"core_r34_coef": Const.CORE_R34_COEF,
+			"core_wind_coef": Const.CORE_WIND_COEF,
+			"core_km_min": Const.CORE_KM_MIN,
+			"core_km_max": Const.CORE_KM_MAX,
+			"core_dominance_ratio": Const.CORE_DOMINANCE_RATIO,
+			"core_even_dip_fraction": Const.CORE_EVEN_DIP_FRACTION,
 			"absorb_size_ratio": Const.MERGE_ABSORB_SIZE_RATIO,
 			"absorb_kt_diff": Const.MERGE_ABSORB_KT_DIFF,
 			"weaken_both_kt": Const.MERGE_WEAKEN_BOTH_KT,

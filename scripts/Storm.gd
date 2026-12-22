@@ -48,6 +48,9 @@ var et_burst_days := 0.0
 ## 变性方向（**可逆**，用户 2026-10-30 明确要求）：
 ##   false = 正在「热带 → 温带」；true = 正在「温带 → 热带」（回南、海温回升时）
 var reverting := false
+## 1.3.1-beta.3：进入 reverting 那一刻的正向变性进度 p0（0..1）。
+## display_phase() 用它把回退期间的正向进度从 p0 线性降回 0（<50% 就恢复热带图标）。
+var transition_revert_from := 0.0
 
 ## 兼容旧字段：是否已「完全」变性
 var extratropical: bool:
@@ -90,7 +93,9 @@ func erc_text() -> String:
 func is_non_tropical() -> bool:
 	return phase != Phase.TROPICAL
 
-## 变性进度 0..1（热带=0，完全变性=1）
+## 变性进度 0..1（热带=0，完全变性=1）。
+## 1.3.1-beta.3：reverting 时返回「正向变性进度」——从 revert 开始时的 p0 按剩余回退时间线性降回 0，
+## 这样显示层（display_phase）才能在退回 <50% 时恢复热带图标。
 func transition_progress() -> float:
 	match phase:
 		Phase.TROPICAL:
@@ -98,7 +103,25 @@ func transition_progress() -> float:
 		Phase.EXTRATROPICAL, Phase.SUBTROPICAL:
 			return 1.0
 		_:
+			if reverting:
+				var p0 := clampf(transition_revert_from, 0.0, 1.0)
+				var denom := (1.0 - p0) * Const.EXTRATROPICAL_REVERT_DAYS
+				if denom <= 0.0001:
+					return 0.0
+				return clampf(p0 * transition_days / denom, 0.0, 1.0)
 			return clampf(transition_days / maxf(0.1, transition_target_days), 0.0, 1.0)
+
+
+## 1.3.1-beta.3 显示用相位：内部状态机不变（仍保留 TRANSITIONING 及可逆 reverting），
+## 只把「玩家看到的图标/路径颜色」延后到正向变性进度 ≥50% 才切 EX。
+##   · TROPICAL → TROPICAL；EXTRATROPICAL/SUBTROPICAL → 原样
+##   · TRANSITIONING → progress ≥ 0.5 ? EXTRATROPICAL : TROPICAL
+##   · reverting 时正向进度 <50% → 恢复 TROPICAL 显示
+## ⚠ 文字 category_text() 不变（仍显示「变性中」）；只影响图标/轨迹颜色等视觉。
+func display_phase() -> Phase:
+	if phase == Phase.TRANSITIONING:
+		return Phase.EXTRATROPICAL if transition_progress() >= 0.5 else Phase.TROPICAL
+	return phase
 
 var storm_name := ""
 ## 是否已「正式命名」（消耗掉命名表里的一个名字）。
@@ -409,6 +432,7 @@ func update_transition(days: float) -> void:
 					phase = Phase.TRANSITIONING
 					reverting = false
 					transition_days = 0.0
+					transition_revert_from = 0.0
 					transition_target_days = clampf(Const.EXTRATROPICAL_TRANSITION_DAYS - 0.08 * bnorm, 0.15, Const.EXTRATROPICAL_TRANSITION_DAYS)
 				elif b >= Const.TRANSITION_STRONG_B:
 					phase = Phase.EXTRATROPICAL
@@ -421,16 +445,19 @@ func update_transition(days: float) -> void:
 			if _tt_conditions_met():
 				if not reverting:
 					var progress := clampf(transition_days / fwd, 0.0, 1.0)
+					transition_revert_from = progress
 					reverting = true
 					transition_days = (1.0 - progress) * rev
 				transition_days -= days
 				if transition_days <= 0.0:
 					phase = Phase.TROPICAL
 					transition_days = 0.0
+					transition_revert_from = 0.0
 					reverting = false
 			else:
 				if reverting:
 					var progress2 := 1.0 - clampf(transition_days / rev, 0.0, 1.0)
+					transition_revert_from = 0.0
 					reverting = false
 					transition_days = progress2 * fwd
 				if b >= Const.TRANSITION_B_KEEP or transition_days > 0.0:

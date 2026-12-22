@@ -399,13 +399,13 @@ const TT_SHEAR_MAX := 10.0
 ##   由 `config/simulation.cfg` + `_sync_tick_rate()` 算出，别在这里再声明。）
 
 # ------------------------- B′：MPI 软自限 -------------------------
-## 海温 → 潜在最大强度（kt）。26.5℃ 基准给 110 kt，每升 1℃ 加 20 kt。
+## 海温 → 潜在最大强度（kt）。26.5℃ 基准给 120 kt，每升 1℃ 加 20 kt。
 ## 取 30.0 做地板，避免低海温算出负数。
 ## 用法：ΔKt /= (1 + Kt/MPI)。Kt = MPI 时减半，Kt = 4×MPI 时降到 1/5，
 ## **永不归零**，所以仍然能涨到大数值，只是越来越慢。
-## 2026-12-22 包 E 再标定：100 → 110（同 SST 下 MPI 提高 10 kt）。
+## 2026-12-22 再标定：110 → 120（29.11℃→172.2，预热池 169.8→179.8）。
 static func mpi_for_sst(sst: float) -> float:
-	return maxf(30.0, 110.0 + (sst - 26.5) * 20.0)
+	return maxf(30.0, 120.0 + (sst - 26.5) * 20.0)
 
 # ------------------------- 海温效应（原参考「效应-海温」）-------------------------
 # 参考原文是三段分支（ΔT = 当前海温 − 26.5）：
@@ -561,21 +561,30 @@ const LATERAL_PULL_MIN_KM := 10.0      # 偏差小于 ~10km 不回拉
 ## 偏差超过此值 → UI 显示「预报失效」（仅提示，不改变物理）
 const FORECAST_INVALID_PX := 100.0
 
-## 强度压制（研究员 §3.1/§8.3）：S = -6·g²·2w_j/(w_i+w_j) [kt/天]
-const SUPPRESS_MAX_KT_PER_DAY := 8.0
-const SUPPRESS_TOTAL_CAP_KT_PER_DAY := 10.0
-## 距离衰减：g = clamp(1 - d/d_int, 0, 1)；d_int 见 pair_geometry
+## 强度压制（研究 20 号 §4.2）：−12·smoothstep(1−d/d_moist)·2w_other/(w_self+w_other) [kt/天]
+const SUPPRESS_MAX_KT_PER_DAY := 12.0
+const SUPPRESS_TOTAL_CAP_KT_PER_DAY := 15.0
+## 距离衰减：d_moist = 0.8·d_int；g = smoothstep(1 − d/d_moist)；d_int 见 pair_geometry
 
-## 合并（研究员 §2.5/§3.2/§8.4）
-const MERGE_KM_MIN := 150.0            # d_merge = clamp(0.5(R34a+R34b), 150, 420)
+## 合并/核心必死范围（研究 20 号 §3 / §6）
+## d_core = clamp(CORE_R34_COEF·(R34a+R34b) + CORE_WIND_COEF·max(wind_a,wind_b), 80, 300) km
+const CORE_R34_COEF := 0.25
+const CORE_WIND_COEF := 0.30
+const CORE_KM_MIN := 80.0
+const CORE_KM_MAX := 300.0
+const CORE_DOMINANCE_RATIO := 1.25
+const CORE_EVEN_DIP_FRACTION := 0.15
+## d_merge 已退休（旧 0.5·sum 150–420）；以下两常量仅留作历史/旧外部引用
+const MERGE_KM_MIN := 150.0
 const MERGE_KM_MAX := 420.0
 const MERGE_CAP_KM_MIN := 350.0        # d_cap = clamp(0.9(R34a+R34b), 350, 650)
 const MERGE_CAP_KM_MAX := 650.0
-const MERGE_HOURS := 12.0
-## 捕获阶段：中心距持续减小 >= 此小时数才允许合并/甩飞（2026-11-29 用户批）
+## 从 d_cap 圈内累计 6h 允许甩飞；进入 d_core 后的核心合并/衰亡也在此时间内完成
+const MERGE_HOURS := 6.0
+## 捕获阶段：d<d_cap 圈内**累计** >= 此小时数才允许甩飞/合并（2026-12-22 重做；不再要求距离连续减小）
 const MERGE_APPROACH_H := 6.0
-## 捕获后先 roll 甩飞：40% 甩飞 / 60% 进入合并
-const EJECT_PROB := 0.4
+## 捕获后先 roll 甩飞：30% 甩飞 / 70% 不甩（继续到 d_core 核心结算）
+const EJECT_PROB := 0.30
 ## 被甩者获得的速度（km/h）与给对方的反冲比例
 const EJECT_SPEED_KMH := 25.0
 const EJECT_RECOIL := 0.25
@@ -1043,9 +1052,11 @@ const CAT_NAMED := CAT_TROPICAL_STORM
 static func category_from_wind(kt: float) -> int:
 	var k := roundf(kt)
 	var t := CAT_WEAK
-	if 19.0 < k and k < 31.0:
+	# 1.3.1-beta.3：与 15 档图标系统对齐 —— 扰动 20–24（L）/ 热带低压 25–33（TD）/ 34+ TS
+	# （旧 Scratch 阈值 20–30 L / 31–33 TD 会让 25–30kt 图标已是 TD、文字却是 L）
+	if 19.0 < k and k < 25.0:
 		t = CAT_DISTURBANCE
-	if 30.0 < k:
+	if 25.0 <= k:
 		t = CAT_DEPRESSION
 	if 33.0 < k:
 		t = CAT_TROPICAL_STORM
