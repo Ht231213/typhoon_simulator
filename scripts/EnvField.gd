@@ -31,9 +31,9 @@ const VARS := {
 	"shear": {"vmin": 0.0, "vmax": 80.0, "file": "shear/shear_m%02d.png"},
 }
 
-## AR(1) 天气扰动：x' = 0.9x + N(0, σ)；时间尺度约数天（研究 04 号 §2.3）
-const AR1_PHI := 0.9
-const AR1_SIGMA := 4.0
+## AR(1) 天气扰动：x' = 0.85x + N(0, 3.0)；时间尺度约数天（研究 04 号 §2.3；包 E 再标定）
+const AR1_PHI := 0.85
+const AR1_SIGMA := 3.0
 
 static var _months: Dictionary = {}            # var_name → Array[PackedFloat32Array]（12）
 ## 2026-12-21：SST 的陆地/无数据掩膜 —— sst 每月每格 code==0 即陆地/无数据（1=land，0=ocean）。

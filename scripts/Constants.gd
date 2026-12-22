@@ -399,12 +399,13 @@ const TT_SHEAR_MAX := 10.0
 ##   由 `config/simulation.cfg` + `_sync_tick_rate()` 算出，别在这里再声明。）
 
 # ------------------------- B′：MPI 软自限 -------------------------
-## 海温 → 潜在最大强度（kt）。26.5℃ 基准给 100 kt，每升 1℃ 加 20 kt。
+## 海温 → 潜在最大强度（kt）。26.5℃ 基准给 110 kt，每升 1℃ 加 20 kt。
 ## 取 30.0 做地板，避免低海温算出负数。
 ## 用法：ΔKt /= (1 + Kt/MPI)。Kt = MPI 时减半，Kt = 4×MPI 时降到 1/5，
 ## **永不归零**，所以仍然能涨到大数值，只是越来越慢。
+## 2026-12-22 包 E 再标定：100 → 110（同 SST 下 MPI 提高 10 kt）。
 static func mpi_for_sst(sst: float) -> float:
-	return maxf(30.0, 100.0 + (sst - 26.5) * 20.0)
+	return maxf(30.0, 110.0 + (sst - 26.5) * 20.0)
 
 # ------------------------- 海温效应（原参考「效应-海温」）-------------------------
 # 参考原文是三段分支（ΔT = 当前海温 − 26.5）：
@@ -437,13 +438,13 @@ static func mpi_for_sst(sst: float) -> float:
 #   端点值与规格给的 0.3 / 0.8 完全一致，中间比直线更平缓，仍然单调连续。
 var SST_EFFECT_BASE := 26.5          # 参考的基准海温，ΔT = 海温 − 它
 var SST_EFFECT_RAMP_LOW := 26.5      # 平滑门起点：系数 = 0.3
-var SST_EFFECT_RAMP_HIGH := 30.5     # 平滑门终点：系数 = 0.8
+var SST_EFFECT_RAMP_HIGH := 29.5     # 平滑门终点：系数 = 0.8（包 E：30.5 → 29.5）
 var SST_EFFECT_FACTOR_LOW := 0.3     # 参考中间带（1<ΔT<3.5）的系数
 var SST_EFFECT_FACTOR_HIGH := 0.8    # 参考强支（ΔT>3.5）的系数
 
 
 ## 原参考的「效应-海温」。返回值在 TyphoonSim._wind_delta_rate 里还要再
-## `×2 + 0.5` 才进主体公式，别在这里提前乘。
+## `×2.4 + 0.5`（包 E）才进主体公式，别在这里提前乘。
 func sst_effect(sst: float) -> float:
 	var sst_diff := sst - SST_EFFECT_BASE
 	var t: float = smoothstep(SST_EFFECT_RAMP_LOW, SST_EFFECT_RAMP_HIGH, sst)

@@ -822,7 +822,8 @@ func _wind_delta_rate(storm: Storm) -> float:
 	if storm.phase != Storm.Phase.TROPICAL:
 		delta = (sst_effect * 0.1 + noise) * 0.05
 	else:
-		delta = ((sst_effect * 2.0 + 0.5) + noise) * 0.05
+		# 包 E 再标定（2026-12-22）：body 的海温系数 ×2.0 → ×2.4
+		delta = ((sst_effect * 2.4 + 0.5) + noise) * 0.05
 	delta += _rng.randf_range(-0.01, 0.03)
 	delta += shear_effect
 	# ⑤ 1.3.1：旧 Scratch 季节项（e^(−1.2·ln(month−8.4))/12 − rand）已删除；
