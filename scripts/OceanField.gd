@@ -206,6 +206,14 @@ static func cooling_factor(kt: float) -> float:
 	return 1.8
 
 
+## 1.3.1-beta.3 stage2c：D26 暖水层厚度冷池乘子（研究 23 §3.2）。
+## D26<=0 = 无定义 → fallback 1.0（绝不能当 0 m 给 2 倍）；否则 clamp(100/D26, 0.6, 2.0)。
+static func warm_layer_factor(d26_m: float) -> float:
+	if d26_m <= 0.0:
+		return 1.0
+	return clampf(100.0 / d26_m, 0.6, 2.0)
+
+
 ## 参考的停留阈值：`round((240 * 34) / round(Kt))` 个旧 30Hz tick（保留供旧显示/对照）
 static func dwell_required_ticks(kt: float) -> float:
 	var k := roundf(kt)
@@ -233,6 +241,7 @@ static func dwell_required_days(kt: float) -> float:
 func update_cooling(touches: Dictionary, dt_days: float) -> void:
 	_apply_accum_days += dt_days
 	var apply_now := false
+	var month_frac := EnvFieldClass.current_month_frac()
 	# 1e-12 容差：15 × (1/120 天) 在二进制累加后可能略小于 0.125，否则第 15 子步不应用
 	while _apply_accum_days >= Const.COOLING_APPLY_INTERVAL_DAYS - 1e-12:
 		_apply_accum_days -= Const.COOLING_APPLY_INTERVAL_DAYS
@@ -252,9 +261,14 @@ func update_cooling(touches: Dictionary, dt_days: float) -> void:
 			var threshold := dwell_required_days(kt)
 			var factor := cooling_factor(kt)
 			if threshold < dwell_days[i]:
-				cooling_rates[i] = factor
+				# stage2c：只对没有浅海 cap 的 192 格（shelf_band==0）乘 D26 暖水层因子，
+				# 不缩放恢复/dwell/cooling_factor；shelf_band>0 原有 shelf_cap 路径保持不动。
+				var rate := factor
+				if _cell_shelf_band(i) == 0:
+					rate = factor * warm_layer_factor(EnvFieldClass.d26_cell(i + 1, month_frac))
+				cooling_rates[i] = rate
 				if apply_now and sst[i] > Const.COOLING_SST_FLOOR:
-					sst[i] -= Const.COOLING_STEP * factor
+					sst[i] -= Const.COOLING_STEP * rate
 			continue
 
 		# 不接触：dwell 归零，离开/无风暴/只有非热带风暴都按恢复规律走
@@ -263,6 +277,18 @@ func update_cooling(touches: Dictionary, dt_days: float) -> void:
 			sst[i] = minf(sst_base[i], sst[i] + Const.WARM_RECOVERY_STEP)
 
 	queue_redraw()
+
+
+## 192 格的 shelf_band 缓存（1-based rank 存成 0-based 数组；build_shelf_masks 后首次按需建）。
+var _cell_shelf_bands := PackedInt32Array()
+
+
+func _cell_shelf_band(cell0: int) -> int:
+	if _cell_shelf_bands.size() != Const.CELL_COUNT:
+		_cell_shelf_bands.resize(Const.CELL_COUNT)
+		for i in Const.CELL_COUNT:
+			_cell_shelf_bands[i] = shelf_band_at_world(Const.cell_center_world(i + 1))
+	return _cell_shelf_bands[cell0]
 
 
 ## 当前有多少格被冷水坑改写过（供 UI/调试显示）
@@ -513,6 +539,7 @@ var _shelf_img_alphas: Array[bool] = []
 func build_shelf_masks() -> void:
 	_shelf_imgs.clear()
 	_shelf_img_alphas.clear()
+	_cell_shelf_bands.clear()
 	var ok := 0
 	for i in SHELF_MASK_PATHS.size():
 		if i == 0:

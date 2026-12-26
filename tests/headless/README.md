@@ -10,7 +10,16 @@
 - `test_stage0.gd` / `test_stage0.tscn`：285 checks + stage2a 状态检查，当前 300
 - `test_stage1.gd` / `test_stage1.tscn`：116 checks（种子子流/预设/快照/原子写/诊断）
 - `test_stage2a.gd` / `test_stage2a.tscn`：97 checks（organize r ODE/边界/乘子/开关 A/B、眼径、暖心、ERC 双眼壁文案、side UI）
-合计 `300 + 116 + 97 = 513 checks`。
+- `test_stage2c.gd` / `test_stage2c.tscn`：61 checks（D26 数据/采样/192 格面积平均/wlf/冷水坑 scaling/shelf 排除/0 fallback/CellInspector D26·TCHP）
+合计 `300 + 116 + 97 + 61 = 574 checks`。
+
+### stage2c 覆盖
+
+- `EnvField.has_variable("d26")` / VARS vmin0 vmax200 / `EnvField.d26`（15N135E 月值锁定：Jan109.22、Apr123.33、Jul119.02；月间线性；40N160E 冬季 0）。
+- `EnvField.d26_cell`（192 格月面积平均：125→69.49、150→70.72、175→121.00、192→137.14；16 无定义、117 浅暖层有值）；`OceanField.warm_layer_factor` 全参考点（0→1、40→2、60→1.667、80→1.25、100→1、150→0.667、200→0.6）。
+- 实际 `update_cooling`: 外海有值格 cooling_rates= factor×wlf 且 sst drop=COOLING_STEP×rate；月 D26 变→率变；shelf_band>0 不乘；D26<=0→factor；恢复不乘 wlf；dwell/cooling_factor 未变。
+- CellInspector 文案：暖池有 D26/TCHP≈/阈值文字；1 月 40N160E 显示「无 26℃ 等温线」且不编造 TCHP。
+- stage0 30Hz 全路径基线因 D26 冷池接入重录一次（organize 关：t600 wind 112.958247、t1000 140.524607、sst_sum 3911.911100；旧 112.497927/139.912507/3911.850002）。
 
 ### stage2a 覆盖
 

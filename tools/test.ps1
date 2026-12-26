@@ -15,7 +15,7 @@ if (-not (Test-Path -LiteralPath $Godot)) {
 }
 $logDir = Join-Path (Split-Path -Parent $root) 'temp'
 if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Path $logDir | Out-Null }
-$scenes = @('tests\headless\test_stage0.tscn', 'tests\headless\test_stage1.tscn', 'tests\headless\test_stage2a.tscn')
+$scenes = @('tests\headless\test_stage0.tscn', 'tests\headless\test_stage1.tscn', 'tests\headless\test_stage2a.tscn', 'tests\headless\test_stage2c.tscn')
 $allOk = $true
 foreach ($rel in $scenes) {
     $scene = Join-Path $root $rel

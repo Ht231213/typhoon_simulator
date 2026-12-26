@@ -25,10 +25,11 @@ const BASE_RATE_DAY := {
 ## master_seed="1101"（旧 sim._rng.seed=1101 的单流序列已不再等价，这是可复现性改造的预期变化）。
 const BASE_PATH_CHECKS := {
 	120: {"wind": 49.870847, "lat": 10.631580, "lon": 147.894745, "sst": 29.414243, "shear": 15.280060},
-	600: {"wind": 112.497927, "lat": 13.285713, "lon": 139.285706, "sst": 29.343578, "shear": 22.128381},
-	1000: {"wind": 139.912507, "lat": 17.138885, "lon": 129.888885, "sst": 28.908062, "shear": 13.200158},
+	# stage2c D26 冷池接入后重录（organize 仍关）：主区 D26≈100m→wlf≈1，路径只微调 +0.46/+0.61 kt。
+	600: {"wind": 112.958247, "lat": 13.285713, "lon": 139.285706, "sst": 29.343578, "shear": 22.128381},
+	1000: {"wind": 140.524607, "lat": 17.138885, "lon": 129.888885, "sst": 28.908062, "shear": 13.200158},
 }
-const BASE_SST_SUM := 3911.850002
+const BASE_SST_SUM := 3911.911100
 const BASE_DWELL_TICKS_SUM := 45.0
 
 var _fails: Array[String] = []

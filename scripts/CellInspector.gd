@@ -164,15 +164,25 @@ func _describe(world: Vector2) -> String:
 	L.append("经度 %s   纬度 %.2f°%s" % [
 		Const.lon_text(ll.x, 2),
 		absf(ll.y), ("N" if ll.y >= 0.0 else "S")])
+	var used_sst := NAN
 	if is_land:
 		# 2026-12-21 紧急修：sst 的 code==0 是陆地/无数据，不是 0℃
 		L.append("海温：陆地（无海温数据）")
 		L.append("陆地海温按 LAND_SST = %.1f ℃" % Const.LAND_SST)
 	else:
-		var used_sst: float = clampf(env_sst + offset - drop, -10.0, Const.SST_READ_CAP)
+		used_sst = clampf(env_sst + offset - drop, -10.0, Const.SST_READ_CAP)
 		L.append("海温 %.2f ℃（1° 环境场 + 偏移 − 冷水坑）" % used_sst)
 		L.append("海温偏移 %+.2f ℃ · 冷水坑 %s" % [
 			offset, ("−%.2f ℃" % drop) if drop > 0.005 else "0.00 ℃"])
+
+	# stage2c：1° D26 + TCHP 估算（只作显示，研究 23 §3.5；不改 MPI/增长/r）
+	var d26_m: float = EnvField.d26(ll.y, ll.x, mf)
+	if d26_m <= 0.0:
+		L.append("1° D26：—（%s，无 26℃ 等温线）" % ("陆地" if is_land else "该月无定义"))
+	else:
+		var tchp: float = Const.tchp_estimate_kj(used_sst if not is_land else env_sst, d26_m)
+		L.append("1° D26 %.0f m · TCHP≈%.0f kJ/cm²（%s）" % [
+			d26_m, tchp, Const.tchp_text_label(tchp)])
 
 	# 2026-12-21 追加：风切变大小（探针点、当前时刻；和风暴读的同一套）
 	#   = max(0, EnvField.shear(lat,lon,current_month_frac()) + EnvField.shear_noise(lat,lon))

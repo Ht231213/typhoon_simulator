@@ -127,6 +127,12 @@
 - **暖心（只显示）**：`wind_kt` 分段基值（<34:0.1kt；TS 4K；C1 8K；C2 10K；C3/C4 12K；C5+ 14K）× phase 系数（TROPICAL 1.0 / TRANSITIONING 0.7 / SUBTROPICAL 0.4 / EX 0→显示「冷心」）；Sidebar/DebugPanel 显示。
 - **ERC 文案**：`erc_text()` 改为「双眼壁（外眼墙生成）」「双眼壁（内眼墙崩溃）」「双眼壁（新眼墙接管）」「双眼壁（结构崩溃后勉强恢复）」。
 
+### D26 上半层暖水厚度（1.3.1-beta.3 stage2c）
+
+- **数据**：`assets/env/d26/d26_m01..12.png`（WOA 月气候态，0–200 m，code0=陆地/无 26℃ 等温线）；`EnvField.VARS` 加 `d26`，`EnvField.d26(lat,lon,month_frac)` 双线性+月插值（0=无数据，不当 0 m），`EnvField.d26_cell(cell,month_frac)` 是 192 格面积平均（覆盖 1° 格心、cos(lat) 权重、只有正值参与；全无→0）。
+- **冷水坑 scaling**：`wlf = 1.0 if D26_cell<=0 else clamp(100/D26_cell,0.6,2.0)`；只在 `shelf_band==0` 的外海格：`cooling_rates=factor*wlf`、`sst -= COOLING_STEP*factor*wlf`。shelf_band>0 继续用 shelf_cap、不双重缩放；不改 dwell 阈值、`cooling_factor`、`COOLING_STEP`、恢复规律（恢复不乘 wlf）、MPI、sst_effect、r。
+- **显示**：F3 探针 CellInspector 加「D26 xx m · TCHP≈xx kJ/cm²（薄/不利|过渡|中等|深/有利）」；无定义显示「—（…无 26℃ 等温线）」。TCHP 仅显示估算 `0.41·(SST−26)·D26`；阈值只作文本。
+
 ---
 
 ## 三、资源包（1.3.0）

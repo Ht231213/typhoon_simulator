@@ -129,6 +129,24 @@ static func eye_diameter_km(kt: float, lat: float) -> float:
 	return 2.0 * eye_radius_km(kt, lat) * eye_open_factor(kt)
 
 
+## TCHP 估算（仅显示，研究 23 §3.5）：0.41·(SST−26)·D26 kJ/cm²；D26<=0 或 SST<=26 → 0。
+static func tchp_estimate_kj(sst: float, d26_m: float) -> float:
+	if d26_m <= 0.0 or sst <= 26.0:
+		return 0.0
+	return 0.41 * (sst - 26.0) * d26_m
+
+
+## TCHP 只作文字的阈值：<40 薄/不利；40~<60 过渡；60~<100 中等；≥100 深/有利。
+static func tchp_text_label(tchp: float) -> String:
+	if tchp < 40.0:
+		return "薄/不利"
+	if tchp < 60.0:
+		return "过渡"
+	if tchp < 100.0:
+		return "中等"
+	return "深/有利"
+
+
 
 func _ready() -> void:
 	_load_sim_config()

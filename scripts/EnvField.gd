@@ -30,6 +30,8 @@ const NCELLS := NLON * NLAT
 const VARS := {
 	"sst": {"vmin": 0.0, "vmax": 32.0, "file": "sst/sst_m%02d.png"},
 	"shear": {"vmin": 0.0, "vmax": 80.0, "file": "shear/shear_m%02d.png"},
+	# 1.3.1-beta.3 stage2c：D26（26℃ 等温线深度，m）WOA 月气候态；code 0 = 陆地/无 26℃ 等温线
+	"d26": {"vmin": 0.0, "vmax": 200.0, "file": "d26/d26_m%02d.png"},
 }
 
 ## AR(1) 天气扰动：x' = 0.85x + N(0, 3.0)；时间尺度约数天（研究 04 号 §2.3；包 E 再标定）
@@ -40,6 +42,8 @@ static var _months: Dictionary = {}            # var_name → Array[PackedFloat3
 ## 2026-12-21：SST 的陆地/无数据掩膜 —— sst 每月每格 code==0 即陆地/无数据（1=land，0=ocean）。
 ## 陆地判定按「1° 格」判断（格心 code==0 → 该格 range 全算陆地）；不能用双线性混出来的 0℃。
 static var _land_masks: Dictionary = {}       # "sst" → Array[PackedByteArray]（12）
+## stage2c：192 格面积平均的 D26 月场缓存（12 × PackedFloat32Array(192)；0=无定义）
+static var _d26_cell_months: Array = []
 static var _noise := PackedFloat32Array()       # 8000 格 AR(1) 当前值（kt）
 static var _noise_day_key := -99999999
 static var _noise_rng := RandomNumberGenerator.new()
@@ -264,6 +268,126 @@ static func shear(lat: float, lon: float, month_frac: float) -> float:
 	return sample("shear", lat, lon, month_frac)
 
 
+# ============================ D26（stage2c，研究 23 号）============================
+## 1° D26 双线性：把 0（陆地/无 26℃ 等温线）当无数据，忽略该角并重新归一化权重，
+## 四角全无 → 0。避免把「无定义」混成很浅的暖层而触发最大冷池缩放。
+static func _bilinear_positive(arr: PackedFloat32Array, x: float, y: float) -> float:
+	if arr.size() < NCELLS:
+		return 0.0
+	var xc := clampf(x, 0.0, float(NLON - 1))
+	var yc := clampf(y, 0.0, float(NLAT - 1))
+	var x0 := int(floor(xc))
+	var y0 := int(floor(yc))
+	var x1 := mini(x0 + 1, NLON - 1)
+	var y1 := mini(y0 + 1, NLAT - 1)
+	var fx := xc - float(x0)
+	var fy := yc - float(y0)
+	var w00 := (1.0 - fx) * (1.0 - fy)
+	var w10 := fx * (1.0 - fy)
+	var w01 := (1.0 - fx) * fy
+	var w11 := fx * fy
+	var acc := 0.0
+	var sumw := 0.0
+	var i00 := y0 * NLON + x0
+	var i10 := y0 * NLON + x1
+	var i01 := y1 * NLON + x0
+	var i11 := y1 * NLON + x1
+	if arr[i00] > 0.0:
+		acc += arr[i00] * w00
+		sumw += w00
+	if arr[i10] > 0.0:
+		acc += arr[i10] * w10
+		sumw += w10
+	if arr[i01] > 0.0:
+		acc += arr[i01] * w01
+		sumw += w01
+	if arr[i11] > 0.0:
+		acc += arr[i11] * w11
+		sumw += w11
+	if sumw <= 0.000001:
+		return 0.0
+	return acc / sumw
+
+
+## 点采样：1° D26 双线性 + 月间线性（同 sst 的掩膜思路：0=无定义，不当 0m）。
+## 全月无定义 → 0；若仅一侧月份无定义，用有定义的那一侧（和 sst 的月缺测处理一致）。
+static func d26(lat: float, lon: float, month_frac: float) -> float:
+	var months := _ensure_loaded("d26")
+	if months.is_empty():
+		return 0.0
+	var x := lon - LON_CENTER0
+	var y := LAT_CENTER0 - lat
+	var m := fposmod(month_frac, 12.0)
+	var m0 := int(floor(m))
+	if m0 >= 12:
+		m0 = 0
+	var m1 := (m0 + 1) % 12
+	var t := m - float(m0)
+	if months.size() < 12:
+		m0 = 0
+		m1 = 0
+		t = 0.0
+	var a := _bilinear_positive(months[m0], x, y)
+	var b := _bilinear_positive(months[m1], x, y)
+	if a <= 0.0:
+		return b
+	if b <= 0.0:
+		return a
+	return lerpf(a, b, t)
+
+
+## 192 格面积平均 D26 月场（1° 格心在格内，按 cos(lat) 面积权重；正值才计入平均）。
+## 若该 192 格覆盖的 1° 点全部无定义 → 0（调用方 warm_layer_factor 必须 fallback 1.0）。
+static func _ensure_d26_cell_months() -> void:
+	if not _d26_cell_months.is_empty():
+		return
+	var months := _ensure_loaded("d26")
+	if months.size() < 12:
+		return
+	var cover: Array = []
+	var wsum := PackedFloat32Array()
+	wsum.resize(Const.CELL_COUNT)
+	for rr in NLAT:
+		var lat := LAT_CENTER0 - float(rr)
+		var w := cos(deg_to_rad(lat))
+		for cc in NLON:
+			var lon := LON_CENTER0 + float(cc)
+			var cell0 := Const.cell_index_from_world(
+				Const.world_from_uv(Const.uv_from_lonlat(lon, lat))) - 1
+			cover.append([rr * NLON + cc, cell0, w])
+			wsum[cell0] += w
+	var built: Array = []
+	for m in 12:
+		var arr := PackedFloat32Array()
+		arr.resize(Const.CELL_COUNT)
+		var src: PackedFloat32Array = months[m]
+		for item in cover:
+			var val := src[int(item[0])]
+			if val > 0.0:
+				arr[int(item[1])] += val * float(item[2])
+		for i in Const.CELL_COUNT:
+			if wsum[i] > 0.0:
+				arr[i] = arr[i] / wsum[i]
+		built.append(arr)
+	_d26_cell_months = built
+
+
+## 取 1-based 192 格的海温层面积平均 D26（m，月间线性；0=全格无定义）。
+static func d26_cell(cell_index: int, month_frac: float) -> float:
+	if cell_index < 1 or cell_index > Const.CELL_COUNT:
+		return 0.0
+	_ensure_d26_cell_months()
+	if _d26_cell_months.size() < 12:
+		return 0.0
+	var m := fposmod(month_frac, 12.0)
+	var m0 := int(floor(m)) % 12
+	var m1 := (m0 + 1) % 12
+	var t := m - float(floor(m))
+	var a: PackedFloat32Array = _d26_cell_months[m0]
+	var b: PackedFloat32Array = _d26_cell_months[m1]
+	return lerpf(a[cell_index - 1], b[cell_index - 1], t)
+
+
 # ============================ 风切变 AR(1) 天气扰动 ============================
 
 ## 1.3.1-beta.3 stage1：会话开始时由 TyphoonSim 注入主种子派生的 env_noise_rng；
@@ -340,6 +464,7 @@ static func shear_noise(lat: float, lon: float) -> float:
 static func reset_cache() -> void:
 	_months.clear()
 	_land_masks.clear()
+	_d26_cell_months.clear()
 	_noise = PackedFloat32Array()
 	_noise_day_key = -99999999
 	_noise_rng_ready = false
