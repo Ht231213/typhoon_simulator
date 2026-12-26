@@ -265,7 +265,7 @@ func _test_thresholds_and_ace() -> void:
 
 func _test_rules_version_and_records() -> void:
 	print("TEST rules_version")
-	_ok(Const.RULES_VERSION == "1.3.1-beta.3", "RULES_VERSION exact")
+	_ok(Const.RULES_VERSION == "1.3.1-beta.4", "RULES_VERSION exact")
 	var s: Storm = _new_storm_case(64.0, 29.0, 10.0, 15.0, 0, false, 0, 0.0)
 	s.ace = 0.4096
 	s.peak_wind_kt = 64.0
