@@ -93,12 +93,12 @@
 | 机制 | 说明 |
 |---|---|
 | **海温** | 1° 月气候态场（12 个月，月间线性插值）＋ 海温偏移（默认 0，−10~+70℃）；26.5℃ 为基准，越高增强越快 |
-| **风切变** | 1° 月气候态场（12 个月）＋ 每格 AR(1) 天气扰动（σ≈4 kt，逐日）；kt 尺度：−1.5×max(0, shear−10) kt/天 |
+| **风切变** | NCEP/NCAR R1 2018 逐日回放（u200/u850/v200/v850 分别加距平后向量差 ×1.94384；2.5°表→双线性）；固定季节=月气候态；−0.7×max(0,shear−10) kt/天（`organize_enabled=false` 旧模型 1.5） |
 | **季节** | 由 12 个月环境场自带：SST 峰 8 月、10–20°N 切变 10 月最低（旧的全局季节项已删） |
 | **科氏力** | 两半球同规则：当前 `|纬度| < 2°` 会被快速削弱（1.3.1-beta.3 修正旧南半球不对称） |
 | **MPI 软自限** | 越接近该海温的理论上限，增强越慢，但不会硬顶 |
 | **眼壁置换 ERC** | 超过 100 kt 后周期性发生；风切变太大 / 海温太低会失败 |
-| **冷水坑** | 强台风搅冷下方海面，离开后缓慢恢复 |
+| **冷水坑** | 强台风搅冷下方海面，离开后缓慢恢复；外海格按 D26 暖水层乘 wlf=clamp(100/D26,0.6,2.0)（D26≤0→1），浅海 cap 格不叠加 |
 | **陆地减弱** | 指数衰减趋于 0 kt 背景值（`LAND_DECAY_BG_KT=0`）；时间尺度 τ 平地 18h / 山区 16h / 高山 9h |
 | **浅海热库上限** | 水深 <100m / <50m / <20m → 上限 140 / 110 / 80 kt |
 | **变性** | 高纬低海温、大风切变下转为温带气旋（EX） |
@@ -113,7 +113,7 @@
 
 - **主种子**：开始模拟面板（标题「开始模拟」）新增「主种子」输入框 +「随机」按钮。留空 = 每局随机；填十进制非负整数 = 固定复现。实际主种子显示在右侧「模拟状态」。主种子按事件拆成独立子流：环境噪声 / 合并 / 投放 + 每场风暴的强度 / 变性 / ERC / 组织子流；每场风暴有自己的 seed（记录与快照都保存）。
 - **实验预设**：开始模拟面板「导入预设…」；暂停菜单「导出实验预设…」。JSON 带 `format_version`、`rules_version`、seed、起始日期、mean_sst、固定季节状态、模式/自动/风季与路径点（lonlat + 精确世界坐标）。版本不匹配/字段越界明确拒绝。
-- **局中快照**：暂停菜单「保存进度 / 读取进度」；标题画面「读取进度」。固定单槽 `saves/snapshot.json`；`format_version=1`、`rules_version`；保存日历与小数日、全部活跃风暴模型状态、海洋 sst/dwell、EnvField AR(1) 噪声、各洋区命名/编号游标、pair/merge/dissolving 引用、best_track、全部种子/RNG state（十进制字符串）。读档用 `Game.pending_snapshot` + 重载 GameRoot 重建视图；不保存暂停/粒子/tween。
+- **局中快照**：暂停菜单「保存进度 / 读取进度」；标题画面「读取进度」。固定单槽 `saves/snapshot.json`；`format_version=1`、`rules_version`；保存日历与小数日、全部活跃风暴模型状态、海洋 sst/dwell、各洋区命名/编号游标、pair/merge/dissolving 引用、best_track、全部种子/RNG state（十进制字符串）。读档用 `Game.pending_snapshot` + 重载 GameRoot 重建视图；不保存暂停/粒子/tween。stage2b 后旧 `environment.noise` 仅留快照兼容（新快照为空、不推进）。
 - **原子存档**：`scripts/AtomicJson.gd` 统一 `.tmp → 重新读取校验 → .bak → 原子替换`；`ace_records.json`、快照、预设都走它。坏主档时保留 `.bak` 并报错到 UI（能读 `.bak` 会读取并提示），不再静默当空档。
 - **强度诊断**：`TyphoonSim._wind_delta_detail()` 是唯一模型实现（总速率 + 加法分项 + 有序乘法/条件步骤的 before/after）；`_wind_delta_rate()` 只返回 total。选中台风的侧栏显示一行倾向摘要；**F3+D** 打开完整「强度倾向 · 为什么增强/减弱」窗口（只读缓存，不重算、不抽 RNG）。
 
@@ -133,6 +133,15 @@
 - **数据**：`assets/env/d26/d26_m01..12.png`（WOA 月气候态，0–200 m，code0=陆地/无 26℃ 等温线）；`EnvField.VARS` 加 `d26`，`EnvField.d26(lat,lon,month_frac)` 双线性+月插值（0=无数据，不当 0 m），`EnvField.d26_cell(cell,month_frac)` 是 192 格面积平均（覆盖 1° 格心、cos(lat) 权重、只有正值参与；全无→0）。
 - **冷水坑 scaling**：`wlf = 1.0 if D26_cell<=0 else clamp(100/D26_cell,0.6,2.0)`；只在 `shelf_band==0` 的外海格：`cooling_rates=factor*wlf`、`sst -= COOLING_STEP*factor*wlf`。shelf_band>0 继续用 shelf_cap、不双重缩放；不改 dwell 阈值、`cooling_factor`、`COOLING_STEP`、恢复规律（恢复不乘 wlf）、MPI、sst_effect、r。
 - **显示**：F3 探针 CellInspector 加「D26 xx m · TCHP≈xx kJ/cm²（薄/不利|过渡|中等|深/有利）」；无定义显示「—（…无 26℃ 等温线）」。TCHP 仅显示估算 `0.41·(SST−26)·D26`；阈值只作文本。
+
+### NCEP 2018 逐日回放 · RH600 · 陆面温度（1.3.1-beta.3 stage2b）
+
+- **数据**：`assets/env/daily_2018/` 六场 int16 `.bin`（u200/u850/v200/v850/rh600/tland）+ `manifest.json`；365×33×41、[day][lat][lon]、90–190E/10S–70N、2.5°；6 场共 5.93 MB。`[day][lat][lon]`；scale/offset/vmin/vmax 全在 manifest。`export_presets.cfg` include_filter 已包含。
+- **回放**：`F=clim_month+(D_daily2018−mean_month_2018)`（NCEP 1981–2010 LTM + 2018 同月距平）；**u/v 各自加距平再按向量差**重建切变 ×1.94384；`doy_f=month_frac/12×365`，线性插值、12→0 环绕；固定季节（pause_timeline）用该月气候态；无随机。
+- **AR(1) 已退役**：切变不再叠天气噪声；旧 `environment.noise` 只留快照 schema 兼容（新快照为空、不推进）。`EnvField.shear` / `rh600` / `land_t` 走逐日表。
+- **RH600→r**：`dry=clamp((60−RH600)/20,0,1)`；`r -= 0.20/day × dry`（`ORG_DRY_*` 常量；`organize_enabled=false` 时仍完整旧模型）。F3+D 显示 RH600/dry。
+- **陆面温度**：`EnvField.land_t`（air.sig995→℃）只在 F3 探针显示；不喂 sst_effect / MPI / r，`LAND_SST=10` 与 land_decay 不动。
+- 回归：日回放本身（organize 关）年均 TS 增多、C1 减少、ACE −7%；organize 开+RH600 干空气使平均峰值 47.2→39.7、ACE 66.0→43.5、C1 7.2→2.8（干空气显著抑制组织度）。详细数见探针日志。
 
 ---
 

@@ -1008,6 +1008,9 @@ func _wind_delta_detail(storm: Storm) -> Dictionary:
 		sst_for_effect = Const.LAND_SST
 	var sst_effect := Const.sst_effect(sst_for_effect)
 	var tropical := storm.phase == Storm.Phase.TROPICAL
+	var ll_diag := storm.actual_lonlat()
+	var rh_diag := EnvField.rh600(ll_diag.y, ll_diag.x, EnvField.current_month_frac())
+	var dry_diag := Const.organize_dry_factor(rh_diag)
 	var coef_sst := 2.4 if tropical else 0.1
 	var body_base := 0.5 if tropical else 0.0
 	var subday := float(Const.SIM_SUBSTEPS_PER_DAY)
@@ -1218,6 +1221,7 @@ func _wind_delta_detail(storm: Storm) -> Dictionary:
 			"organize_efficiency": Const.organize_efficiency(storm.organize),
 			"organize_rate_per_day": storm.organize_rate_per_day,
 			"organize_enabled": Const.ORGANIZE_ENABLED,
+			"rh600": rh_diag, "organize_dry": dry_diag,
 			"shear_direct_coef": shear_direct_coef,
 			"mpi": mpi_val,
 			"mpi_divisor": mpi_divisor,
@@ -1432,13 +1436,13 @@ func _update_erc(storm: Storm, sim_delta: float) -> void:
 					notice.emit("%s 眼壁置换完成（新眼墙更大）" % storm.number_text())
 
 
-## 风切变：1.3.1 起来自 1° 环境场（12 月气候态 + 月间插值）+ 每格 AR(1) 天气扰动（kt）。
-## 旧版「每 0.1s ±5 随机游走 + 纬度分档瞬间顶满（0~500 内部刻度）」已删除。
+## 风切变：stage2b 起来自 NCEP/NCAR R1 2018 逐日回放的 u200/u850/v200/v850 分量重建（kt，无 AR(1)、无随机）。
+## 固定月（pause_timeline）→ 月气候态；month_frac/12×365 映射到 365 天并线性插值。旧版 AR(1) 已退役。
 ## shear 现在直接是 kt（= shear_display）；相关阈值（10/15/25/30 kt 等）按研究员 kt 尺度对齐。
 func _update_shear(storm: Storm) -> void:
 	var ll := storm.actual_lonlat()
 	var mf := EnvField.current_month_frac()
-	storm.shear = maxf(0.0, EnvField.shear(ll.y, ll.x, mf) + EnvField.shear_noise(ll.y, ll.x))
+	storm.shear = maxf(0.0, EnvField.shear(ll.y, ll.x, mf))
 	storm.shear_display = storm.shear
 
 
@@ -1457,8 +1461,12 @@ func _update_organize(storm: Storm, dt_days: float) -> void:
 		land = Const.ORG_MOUNTAIN_DECAY_PER_DAY
 	elif storm.landfall:
 		land = Const.ORG_LAND_DECAY_PER_DAY
+	var ll_now := storm.actual_lonlat()
+	var rh_now := EnvField.rh600(ll_now.y, ll_now.x, EnvField.current_month_frac())
+	var dry_now := Const.organize_dry_factor(rh_now)
 	var drdt := Const.ORG_GROW_PER_DAY * (1.0 - storm.organize) * s_sst * s_v \
-		- Const.ORG_SHEAR_DECAY_PER_DAY * f_shear - land
+		- Const.ORG_SHEAR_DECAY_PER_DAY * f_shear - land \
+		- Const.ORG_DRY_DECAY_PER_DAY * dry_now
 	storm.organize = clampf(storm.organize + drdt * dt_days, 0.0, 1.0)
 	storm.organize_rate_per_day = drdt
 

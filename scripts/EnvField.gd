@@ -1,6 +1,6 @@
 extends RefCounted
 const SeedStreams := preload("res://scripts/SeedStreams.gd")
-## 1.3.1（2026-12-21）：1° 环境场（SST + 垂直风切变）12 个月，月间线性插值。
+## 1.3.1 环境场：1° 月场（SST / D26；旧 shear 月场仅作缺数据退路）+ stage2b NCEP 2018 逐日回放（shear / RH600 / landT）。
 ##
 ## 数据：`res://assets/env/manifest.json` + 12 帧 PNG/变量（100×80，row0=最北，col0=最西）。
 ##   · 1.3.1 打包修复：优先用 `load("res://...png")` 读**已导入的 Texture2D** → `get_image()`
@@ -10,14 +10,12 @@ const SeedStreams := preload("res://scripts/SeedStreams.gd")
 ##   · 月合成为**月间线性**：month_frac = (month−1) + (day−1)/days_in_month(month, year)，12→1 wrap；
 ##   · 固定季节（GameSettings.pause_timeline）：直接取 season_fixed_month 那一月、不插值；
 ##   · 空间：按格中心（90.5, 69.5）1° 间距做双线性；边界夹紧（不 wrap）。
-##   · 风切变额外叠一层每格 AR(1) 天气扰动（不存盘，逐【模拟日】步进一次）：
-##         x' = 0.9·x + N(0, σ≈4 kt)
-##     初始 x ~ N(0, 4/√(1−0.9²))（平稳分布）；逐格（8000 float）。
+##   · stage2b（研究 22）：风切变改为 NCEP/NCAR R1 2018 逐日回放 u200/u850/v200/v850 重建；
+##     RH600→organize r；air.sig995→陆面温度（只显示）。**AR(1) 已退役、无随机。**
 ##
 ## SST 用法（TyphoonSim）：`storm.sst_here = clamp(EnvField.sst(lat, lon, mf) + GameSettings.mean_sst, …)`
 ##   mean_sst 是**全局偏移**（默认 0），不是旧的「平均海温 30℃」。
-## 风切变用法：`storm.shear = max(0, EnvField.shear(lat, lon, mf) + EnvField.shear_noise(lat, lon))`
-##   单位直接是 kt（旧的 0~500 内部刻度已废弃）。
+## 风切变用法：`storm.shear = max(0, EnvField.shear(lat, lon, mf))`，单位 kt；固定月=月气候态，逐日=365 天线性插值。
 
 const BASE_DIR := "res://assets/env/"
 const NLON := 100
@@ -34,9 +32,25 @@ const VARS := {
 	"d26": {"vmin": 0.0, "vmax": 200.0, "file": "d26/d26_m%02d.png"},
 }
 
-## AR(1) 天气扰动：x' = 0.85x + N(0, 3.0)；时间尺度约数天（研究 04 号 §2.3；包 E 再标定）
-const AR1_PHI := 0.85
-const AR1_SIGMA := 3.0
+## 1.3.1-beta.3 stage2b：NCEP/NCAR R1 Daily Averages 2018 逐日回放（研究 22 号）。
+## assets/env/daily_2018/{u200,u850,v200,v850,rh600,tland}.bin + manifest.json
+## [day][lat][lon]，2.5°，90..190E / -10..70N → 41×33；F=clim_month+(D_2018−mean_month_2018)。
+const DAILY_DIR := "res://assets/env/daily_2018/"
+const DAILY_NLON := 41
+const DAILY_NLAT := 33
+const DAILY_NCELLS := DAILY_NLON * DAILY_NLAT
+const DAILY_DAYS := 365
+const DAILY_LON0 := 90.0
+const DAILY_LAT0 := 70.0
+const DAILY_DLON := 2.5
+const DAILY_DLAT := 2.5
+const DAILY_YEAR := 2018
+## 2018 非闰年各月天数；day index 0=Jan 1 … 364=Dec 31。
+const DAILY_MONTH_LENS: Array[int] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+static var _daily_loaded := false
+static var _daily_ok := false
+static var _daily_fields: Dictionary = {}
+static var _daily_clim: Dictionary = {}
 
 static var _months: Dictionary = {}            # var_name → Array[PackedFloat32Array]（12）
 ## 2026-12-21：SST 的陆地/无数据掩膜 —— sst 每月每格 code==0 即陆地/无数据（1=land，0=ocean）。
@@ -265,7 +279,16 @@ static func sst(lat: float, lon: float, month_frac: float) -> float:
 
 
 static func shear(lat: float, lon: float, month_frac: float) -> float:
-	return sample("shear", lat, lon, month_frac)
+	# stage2b：风切变 = NCEP 2018 逐日回放的 u200/u850/v200/v850 分量重建（无 AR(1)、无随机）。
+	# F = clim_month + (D_2018 − mean_month_2018)，u/v 各自加距平后再取向量差；固定月为月气候态。
+	_ensure_daily_loaded()
+	if not _daily_ok:
+		return sample("shear", lat, lon, month_frac)  # 资产缺失时仅作退路，不参与正常模型
+	var u200 := _daily_value("u200", lat, lon, month_frac)
+	var u850 := _daily_value("u850", lat, lon, month_frac)
+	var v200 := _daily_value("v200", lat, lon, month_frac)
+	var v850 := _daily_value("v850", lat, lon, month_frac)
+	return shear_from_uv(u200, u850, v200, v850)
 
 
 # ============================ D26（stage2c，研究 23 号）============================
@@ -388,10 +411,150 @@ static func d26_cell(cell_index: int, month_frac: float) -> float:
 	return lerpf(a[cell_index - 1], b[cell_index - 1], t)
 
 
-# ============================ 风切变 AR(1) 天气扰动 ============================
+# ============================ NCEP 2018 逐日回放（stage2b）============================
+static func has_daily() -> bool:
+	_ensure_daily_loaded()
+	return _daily_ok
 
-## 1.3.1-beta.3 stage1：会话开始时由 TyphoonSim 注入主种子派生的 env_noise_rng；
-## 重置 AR(1) 噪声状态，保证同种子新局可复现（不再沿用上个场景的静态噪声）。
+
+## 首次需要 shear / rh600 / land_t 时载入 6 个 int16 全场到 float32（~12 MB）。数据缺 → _daily_ok=false，
+## shear 可回退旧月场（保证不崩）；正常资源完整时总是逐日回放，无随机数。
+static func _ensure_daily_loaded() -> void:
+	if _daily_loaded:
+		return
+	_daily_loaded = true
+	_daily_ok = false
+	var mpath := DAILY_DIR + "manifest.json"
+	if not FileAccess.file_exists(mpath):
+		push_warning("[EnvField] 找不到逐日回放 manifest：%s" % mpath)
+		return
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(mpath))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		push_warning("[EnvField] 逐日回放 manifest 解析失败")
+		return
+	var md: Dictionary = parsed
+	if int(md.get("days", 0)) != DAILY_DAYS:
+		push_warning("[EnvField] 逐日回放 days=%s ≠ %d" % [str(md.get("days", "?")), DAILY_DAYS])
+		return
+	var varm: Variant = md.get("vars", null)
+	if typeof(varm) != TYPE_DICTIONARY:
+		return
+	var need := ["u200", "u850", "v200", "v850", "rh600", "tland"]
+	var loaded: Dictionary = {}
+	for name in need:
+		var specv: Variant = (varm as Dictionary).get(name, null)
+		if typeof(specv) != TYPE_DICTIONARY:
+			push_warning("[EnvField] 逐日回放 manifest 缺变量 %s" % name)
+			return
+		var spec: Dictionary = specv
+		var fpath := DAILY_DIR + str(spec.get("file", name + ".bin"))
+		if not FileAccess.file_exists(fpath):
+			push_warning("[EnvField] 找不到逐日回放文件：%s" % fpath)
+			return
+		var raw: PackedByteArray = FileAccess.get_file_as_bytes(fpath)
+		if raw.size() != DAILY_DAYS * DAILY_NCELLS * 2:
+			push_warning("[EnvField] %s 字节数 %d ≠ %d" % [fpath, raw.size(), DAILY_DAYS * DAILY_NCELLS * 2])
+			return
+		var scale := float(spec.get("scale", 0.01))
+		var offset := float(spec.get("offset", 0.0))
+		var arr := PackedFloat32Array()
+		arr.resize(DAILY_DAYS * DAILY_NCELLS)
+		for i in arr.size():
+			arr[i] = float(raw.decode_s16(i * 2)) * scale + offset
+		loaded[name] = arr
+	if loaded.size() != need.size():
+		return
+	_daily_fields = loaded
+	# 固定月（pause_timeline）→ 该月气候态。由 F 的月内均值得到（F 的距平月均=0，等价 clim_month）。
+	var clims: Dictionary = {}
+	for name in need:
+		var blob: PackedFloat32Array = loaded[name]
+		var months: Array = []
+		var day0 := 0
+		for m in 12:
+			var cnt: int = int(DAILY_MONTH_LENS[m])
+			var acc := PackedFloat32Array()
+			acc.resize(DAILY_NCELLS)
+			for dd in cnt:
+				var base_i: int = (day0 + dd) * DAILY_NCELLS
+				for i in DAILY_NCELLS:
+					acc[i] += blob[base_i + i]
+			var inv := 1.0 / float(cnt)
+			for i in DAILY_NCELLS:
+				acc[i] *= inv
+			months.append(acc)
+			day0 += cnt
+		clims[name] = months
+	_daily_clim = clims
+	_daily_ok = true
+
+
+## 在 41×33 的 2.5° 网格上双线性（x/y 是格点单位，边界夹紧）；base 为当天切片起点或 0（气候月）。
+static func _daily_grid_sample(arr: PackedFloat32Array, base: int, lat: float, lon: float) -> float:
+	var x := clampf((lon - DAILY_LON0) / DAILY_DLON, 0.0, float(DAILY_NLON - 1))
+	var y := clampf((DAILY_LAT0 - lat) / DAILY_DLAT, 0.0, float(DAILY_NLAT - 1))
+	var x0 := int(floor(x))
+	var y0 := int(floor(y))
+	var x1 := mini(x0 + 1, DAILY_NLON - 1)
+	var y1 := mini(y0 + 1, DAILY_NLAT - 1)
+	var fx := x - float(x0)
+	var fy := y - float(y0)
+	var i00: int = base + y0 * DAILY_NLON + x0
+	var i10: int = base + y0 * DAILY_NLON + x1
+	var i01: int = base + y1 * DAILY_NLON + x0
+	var i11: int = base + y1 * DAILY_NLON + x1
+	return lerpf(lerpf(arr[i00], arr[i10], fx), lerpf(arr[i01], arr[i11], fx), fy)
+
+
+## 逐日回放取值：pause_timeline=true → 固定月气候态（不插值）；否则 doy_f=month_frac/12×365 线性插值。
+static func _daily_value(name: String, lat: float, lon: float, month_frac: float) -> float:
+	_ensure_daily_loaded()
+	if not _daily_ok:
+		return NAN
+	if GameSettings.pause_timeline:
+		var mi: int = int(floorf(fposmod(month_frac, 12.0) + 1e-7)) % 12
+		var months: Array = _daily_clim[name]
+		var carr: PackedFloat32Array = months[mi]
+		return _daily_grid_sample(carr, 0, lat, lon)
+	var m: float = fposmod(month_frac, 12.0)
+	var doy: float = m / 12.0 * 365.0
+	var fday: float = floorf(doy)
+	var i0: int = int(fday) % DAILY_DAYS
+	var i1: int = (i0 + 1) % DAILY_DAYS
+	var frac: float = doy - fday
+	var fld: PackedFloat32Array = _daily_fields[name]
+	var a := _daily_grid_sample(fld, i0 * DAILY_NCELLS, lat, lon)
+	var b := _daily_grid_sample(fld, i1 * DAILY_NCELLS, lat, lon)
+	return lerpf(a, b, frac)
+
+
+## 由 u/v 分量重建垂直切变（kt）。u200/u850/v200/v850 各自先加距平，再取向量差（不能对切变标量加距平）。
+static func shear_from_uv(u200: float, u850: float, v200: float, v850: float) -> float:
+	var du := u200 - u850
+	var dv := v200 - v850
+	return sqrt(du * du + dv * dv) * 1.94384
+
+
+## RH600（%，2018 逐日回放；固定月为月气候态）。
+static func rh600(lat: float, lon: float, month_frac: float) -> float:
+	var v := _daily_value("rh600", lat, lon, month_frac)
+	if is_nan(v):
+		return 100.0  # 无数据 → dry=0（不额外惩罚）
+	return v
+
+
+## 陆面温度（℃，air.sig995；只做显示，不喂 sst_effect / MPI / 强度）。固定月=月气候态。
+static func land_t(lat: float, lon: float, month_frac: float) -> float:
+	var v := _daily_value("tland", lat, lon, month_frac)
+	if is_nan(v):
+		return NAN
+	return v - 273.15
+
+
+# ============================ 旧 AR(1) 快照字段（stage2b 已退役，仅留 schema 兼容） ============================
+## 1.3.1-beta.3 stage2b：切变天气噪声已由 NCEP 2018 逐日回放替代，AR(1) 不再步进、不再影响任何物理。
+## bind/get/set 仅为旧 stage1/stage2a 快照的 environment 段兼容；新快照 noise 恒为空数组。
+## 1.3.1-beta.3 stage1：会话开始时由 TyphoonSim 注入主种子派生的 env_noise_rng。
 static func bind_noise_rng(rng: RandomNumberGenerator) -> void:
 	_noise_rng = rng
 	_noise_rng_ready = true
@@ -399,7 +562,7 @@ static func bind_noise_rng(rng: RandomNumberGenerator) -> void:
 	_noise_day_key = -99999999
 
 
-## 快照用：显式 DTO（噪声 8000 格 + day key + RNG seed/state）
+## 快照兼容用：旧格式的 noise/day_key/rng；stage2b 后 noise 为空、day_key 不再推进。
 static func get_noise_state() -> Dictionary:
 	var arr: Array = []
 	arr.resize(_noise.size())
@@ -429,38 +592,7 @@ static func set_noise_state(d: Dictionary) -> bool:
 	return true
 
 
-static func _ensure_noise_rng() -> void:
-	if not _noise_rng_ready:
-		_noise_rng_ready = true
-		_noise_rng.randomize()
-
-
-## 逐【模拟日】步进一次；同一天内重复调用不推进。
-static func _advance_noise_to_today() -> void:
-	var day_key: int = SimClock.year * 400 + int(SimClock.sim_days())
-	if day_key == _noise_day_key and _noise.size() == NCELLS:
-		return
-	_ensure_noise_rng()
-	if _noise.size() != NCELLS:
-		# 初始取 AR(1) 平稳分布：σ / sqrt(1−φ²)
-		var init_sigma: float = AR1_SIGMA / sqrt(1.0 - AR1_PHI * AR1_PHI)
-		_noise.resize(NCELLS)
-		for i in NCELLS:
-			_noise[i] = _noise_rng.randfn(0.0, init_sigma)
-	else:
-		# 新的一天：每个格子 AR(1) 走一步（若日期被手动跳了多天，也只走一步）
-		for i in NCELLS:
-			_noise[i] = _noise[i] * AR1_PHI + _noise_rng.randfn(0.0, AR1_SIGMA)
-	_noise_day_key = day_key
-
-
-## 当前格点的风切变天气扰动（kt，可正可负；插值后与气候态相加）。
-static func shear_noise(lat: float, lon: float) -> float:
-	_advance_noise_to_today()
-	return _bilinear(_noise, lon - LON_CENTER0, LAT_CENTER0 - lat)
-
-
-## 测试/自检用：丢弃已加载的月场与 AR(1) 状态。
+## 测试/自检用：丢弃已加载的月场与 legacy noise 状态。逐日回放静态表不在此清除（不可变资产）。
 static func reset_cache() -> void:
 	_months.clear()
 	_land_masks.clear()

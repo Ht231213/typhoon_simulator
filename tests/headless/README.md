@@ -6,12 +6,21 @@
 - PowerShell 7：`pwsh -File tools/test.ps1`
 - 指定 Godot：`... -Godot "C:\path\godot.exe"`，或设环境变量 `GODOT`。
 
-测试入口（`tools/test.ps1` 依次跑三个场景；runner 退出码：0=全过，非0=有失败或脚本错误）：
+测试入口（`tools/test.ps1` 依次跑五个场景；runner 退出码：0=全过，非0=有失败或脚本错误）：
 - `test_stage0.gd` / `test_stage0.tscn`：285 checks + stage2a 状态检查，当前 300
 - `test_stage1.gd` / `test_stage1.tscn`：116 checks（种子子流/预设/快照/原子写/诊断）
 - `test_stage2a.gd` / `test_stage2a.tscn`：97 checks（organize r ODE/边界/乘子/开关 A/B、眼径、暖心、ERC 双眼壁文案、side UI）
 - `test_stage2c.gd` / `test_stage2c.tscn`：61 checks（D26 数据/采样/192 格面积平均/wlf/冷水坑 scaling/shelf 排除/0 fallback/CellInspector D26·TCHP）
-合计 `300 + 116 + 97 + 61 = 574 checks`。
+- `test_stage2b.gd` / `test_stage2b.tscn`：104 checks（NCEP 2018 六场 bin/manifest、u/v 距平→向量切变、doy/固定月气候、RH600 dry→r、陆温显示、AR1 退役）
+合计 `300 + 116 + 97 + 61 + 104 = 678 checks`。
+
+### stage2b 覆盖
+
+- manifest：year2018/days365/grid41×33/lon0=90/lat0=70/dlon2.5/dlat−2.5/[day][lat][lon] little int16；六场各 987690 B，总5926140 B；scale/offset/vmin/vmax。
+- 用独立读取 `.bin` 的双线性复算：`EnvField.shear(15N135E, mf=6.0)` = u200/u850/v200/v850 向量差×1.94384；`mf=12→0`；同日同值（无随机）；次日不同；固定月（pause_timeline） = 该月日历日均值（=clim_month），不是瞬时；多点日值匹配。
+- RH600 dry 因子：60→0、40→1、50→0.5、80→0、20→1；实测 `_update_organize` 在干旱点 dr/dt 含 `−0.20×dry`（与 RH 一致）；月变化；`ORGANIZE_ENABLED=false` → r 不动、rate0。land_t Jan/Jul 季节循环；`LAND_SST=10`；不喂海温。
+- CellInspector 陆点显示「陆面温度 …℃」、海点显示「—（海面…）」；切变文案不再有「天气扰动」；部署推进 20 子步后 env_noise_rng 未推进、noise 数组为空；diag inputs 含 rh600/organize_dry。
+- stage0 30Hz 全路径基线在 stage2b 后重录：wind t120/600/1000 = 55.363630/126.456943/131.932057，shear=9.941053/6.896178/2.520253，sst_sum 3911.864864（organize 关；固定10月=逐日月均值气候态）。
 
 ### stage2c 覆盖
 

@@ -83,6 +83,12 @@ const ORG_MOUNTAIN_DECAY_PER_DAY := 1.50
 const ORG_FLOOR := 0.30
 const ORG_REF := 0.85
 const ORG_F_MAX := 1.00
+## stage2b：RH600 干空气 → 环流完整度 r 的额外衰减（研究 22 §3 / 5；建议 0.15~0.25 取 0.20）。
+## dry = clamp((60 − RH600)/20, 0, 1)；r -= 0.20/day × dry。
+const ORG_DRY_RH_START := 60.0
+const ORG_DRY_RH_FULL := 40.0
+## var（默认 0.20）便于纯 2a ODE 回归时临时置 0 隔离干空气项；正常游戏恒为默认 0.20。
+var ORG_DRY_DECAY_PER_DAY := 0.20
 ## 切变直接项（§2.7 去重）：旧 −1.5 → 新 −0.7 kt/天/kt。sim cfg [organize] shear_direct_kt_day_per_kt
 var SHEAR_DIRECT_KT_DAY_PER_KT := 0.7
 var ORGANIZE_ENABLED := true
@@ -98,6 +104,10 @@ static func organize_initial_r(sst: float, noise: float) -> float:
 ## 强度效率乘子 f(r)：r≤0.30 → 0；r≥0.85 → 1。
 static func organize_efficiency(r: float) -> float:
 	return clampf((r - ORG_FLOOR) / (ORG_REF - ORG_FLOOR), 0.0, ORG_F_MAX)
+
+
+static func organize_dry_factor(rh600: float) -> float:
+	return clampf((ORG_DRY_RH_START - rh600) / (ORG_DRY_RH_START - ORG_DRY_RH_FULL), 0.0, 1.0)
 
 
 # ============================ 暖心 / 眼径（只做显示，研究 21 §2.3 / §3.2）============================

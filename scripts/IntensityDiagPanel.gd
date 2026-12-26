@@ -127,6 +127,9 @@ func _diag_text(s: Storm, d: Dictionary) -> String:
 		float(inp.get("organize_rate_per_day", s.organize_rate_per_day)),
 		"开" if bool(inp.get("organize_enabled", Const.ORGANIZE_ENABLED)) else "关",
 		s.warm_core_text(), s.eye_diameter_text(), Const.rmw_km_from_kt(s.wind_kt, s.latitude)])
+	lines.append("RH600=%.0f%%   dry=%.3f   干空气对 r 的贡献=%+.3f/天（−0.20×dry；开关关时不生效）" % [
+		float(inp.get("rh600", 100.0)), float(inp.get("organize_dry", 0.0)),
+		-Const.ORG_DRY_DECAY_PER_DAY * float(inp.get("organize_dry", 0.0))])
 	lines.append("")
 	lines.append("── 原始加法项（kt/天；带符号；按模型实际顺序）──")
 	for tv in (d.get("terms", []) as Array):

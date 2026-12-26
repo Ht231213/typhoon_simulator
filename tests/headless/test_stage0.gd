@@ -20,16 +20,15 @@ const BASE_RATE_DAY := {
 	"land80": -151.217412,
 	"trop_erc_collapse": -57.142857,
 }
-## 改前基线中的固定状态 rate（seed42）仍逐位保持；
-## 1000 帧 30Hz 全路径因 stage1 拆分子流（旧单一 RNG 混用强度/ERC/投放）**重录一次**：
-## master_seed="1101"（旧 sim._rng.seed=1101 的单流序列已不再等价，这是可复现性改造的预期变化）。
+## 改前基线中的固定状态 rate（seed42）仍逐位保持；1000 帧 30Hz 全路径随模型演进重录
+## （stage1 拆分子流 → stage2c D26 → stage2b NCEP 逐日回放/RH600）；master_seed="1101"。
 const BASE_PATH_CHECKS := {
-	120: {"wind": 49.870847, "lat": 10.631580, "lon": 147.894745, "sst": 29.414243, "shear": 15.280060},
-	# stage2c D26 冷池接入后重录（organize 仍关）：主区 D26≈100m→wlf≈1，路径只微调 +0.46/+0.61 kt。
-	600: {"wind": 112.958247, "lat": 13.285713, "lon": 139.285706, "sst": 29.343578, "shear": 22.128381},
-	1000: {"wind": 140.524607, "lat": 17.138885, "lon": 129.888885, "sst": 28.908062, "shear": 13.200158},
+	# stage2b 逐日 NCEP 回放 + RH600 后重录（organize 仍关；固定 10 月=逐日月均值气候态）。
+	120: {"wind": 55.363630, "lat": 10.631580, "lon": 147.894745, "sst": 29.414243, "shear": 9.941053},
+	600: {"wind": 126.456943, "lat": 13.285713, "lon": 139.285706, "sst": 29.343578, "shear": 6.896178},
+	1000: {"wind": 131.932057, "lat": 17.138885, "lon": 129.888885, "sst": 28.908062, "shear": 2.520253},
 }
-const BASE_SST_SUM := 3911.911100
+const BASE_SST_SUM := 3911.864864
 const BASE_DWELL_TICKS_SUM := 45.0
 
 var _fails: Array[String] = []

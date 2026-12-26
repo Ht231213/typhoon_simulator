@@ -184,13 +184,16 @@ func _describe(world: Vector2) -> String:
 		L.append("1° D26 %.0f m · TCHP≈%.0f kJ/cm²（%s）" % [
 			d26_m, tchp, Const.tchp_text_label(tchp)])
 
-	# 2026-12-21 追加：风切变大小（探针点、当前时刻；和风暴读的同一套）
-	#   = max(0, EnvField.shear(lat,lon,current_month_frac()) + EnvField.shear_noise(lat,lon))
-	#   气候态 12 月场 + 每格 AR(1) 天气扰动（kt）；陆地也显示（切变场无陆地特殊处理）。
-	var sh_clim: float = EnvField.shear(ll.y, ll.x, mf)
-	var sh_noise: float = EnvField.shear_noise(ll.y, ll.x)
-	var sh_used: float = maxf(0.0, sh_clim + sh_noise)
-	L.append("风切变 %.1f kt（气候态 %.1f + 天气扰动 %+.1f）" % [sh_used, sh_clim, sh_noise])
+	# stage2b：风切变 = NCEP 2018 逐日回放 u200/u850/v200/v850 重建（固定月=月气候态），无 AR(1)、无随机。
+	var sh_used: float = maxf(0.0, EnvField.shear(ll.y, ll.x, mf))
+	L.append("风切变 %.1f kt（NCEP 2018 逐日回放 u/v 重建）" % sh_used)
+
+	# stage2b：陆面温度（air.sig995）只做显示；绝不喂 sst_effect / MPI，LAND_SST=10 哨兵与 land_decay 不动。
+	if is_land:
+		var tland: float = EnvField.land_t(ll.y, ll.x, mf)
+		L.append("陆面温度 %.1f ℃（air.sig995 2018 回放；仅显示，不参与海温/强度）" % tland)
+	else:
+		L.append("陆面温度：—（海面；只显示陆地）")
 
 	# ---- 地形标记（像素级判定，和物理一致；不用整格掩膜）----
 	var tags := PackedStringArray()

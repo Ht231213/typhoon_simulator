@@ -218,6 +218,10 @@ func _test_functions_and_display_helpers() -> void:
 
 func _test_organize_ode() -> void:
 	print("TEST organize ODE / bounds")
+	# stage2b 给 r 加了 RH600 干空气项；本函数是纯 2a ODE 公式/边界回归 → 临时把 dry 系数置 0，
+	# 干空气项由 test_stage2b 单独锁定。
+	var prev_dry: float = Const.ORG_DRY_DECAY_PER_DAY
+	Const.ORG_DRY_DECAY_PER_DAY = 0.0
 	var gr: Node = await _new_game("1101")
 	var sim = gr.sim
 	# 方程：V=80, SST=29, shear=20, 无陆地，r=0.5
@@ -275,6 +279,7 @@ func _test_organize_ode() -> void:
 	_close(s.organize, 0.5, 0.0, "organize disabled: r unchanged")
 	_close(s.organize_rate_per_day, 0.0, 0.0, "organize disabled: rate 0")
 	Const.ORGANIZE_ENABLED = prev
+	Const.ORG_DRY_DECAY_PER_DAY = prev_dry
 	await _free_game(gr)
 
 

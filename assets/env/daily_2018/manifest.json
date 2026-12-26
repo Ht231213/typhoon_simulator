@@ -1,0 +1,132 @@
+{
+  "year": 2018,
+  "days": 365,
+  "dtype": "int16",
+  "grid": {
+    "nlon": 41,
+    "nlat": 33,
+    "lon0": 90.0,
+    "lat0": 70.0,
+    "dlon": 2.5,
+    "dlat": -2.5,
+    "lon_last": 190.0,
+    "lat_last": -10.0
+  },
+  "time": {
+    "structure": "[day][lat][lon]",
+    "endian": "little",
+    "start": "2018-01-01",
+    "end": "2018-12-31",
+    "calendar": "2018 non-leap 365d",
+    "interp": "linear"
+  },
+  "vars": {
+    "u200": {
+      "file": "u200.bin",
+      "dtype": "int16",
+      "scale": 0.01,
+      "offset": 0.0,
+      "vmin": -37.54,
+      "vmax": 110.3,
+      "unit": "m/s",
+      "desc": "NCEP daily replay: uwnd 200 hPa; F=clim_month+(2018 daily - 2018 monthly mean)",
+      "shape": [
+        365,
+        33,
+        41
+      ]
+    },
+    "u850": {
+      "file": "u850.bin",
+      "dtype": "int16",
+      "scale": 0.01,
+      "offset": 0.0,
+      "vmin": -27.77,
+      "vmax": 35.11,
+      "unit": "m/s",
+      "desc": "NCEP daily replay: uwnd 850 hPa; F=clim_month+(2018 daily - 2018 monthly mean)",
+      "shape": [
+        365,
+        33,
+        41
+      ]
+    },
+    "v200": {
+      "file": "v200.bin",
+      "dtype": "int16",
+      "scale": 0.01,
+      "offset": 0.0,
+      "vmin": -57.11,
+      "vmax": 56.22,
+      "unit": "m/s",
+      "desc": "NCEP daily replay: vwnd 200 hPa; F=clim_month+(2018 daily - 2018 monthly mean)",
+      "shape": [
+        365,
+        33,
+        41
+      ]
+    },
+    "v850": {
+      "file": "v850.bin",
+      "dtype": "int16",
+      "scale": 0.01,
+      "offset": 0.0,
+      "vmin": -24.9,
+      "vmax": 29.23,
+      "unit": "m/s",
+      "desc": "NCEP daily replay: vwnd 850 hPa; F=clim_month+(2018 daily - 2018 monthly mean)",
+      "shape": [
+        365,
+        33,
+        41
+      ]
+    },
+    "rh600": {
+      "file": "rh600.bin",
+      "dtype": "int16",
+      "scale": 0.05,
+      "offset": 0.0,
+      "vmin": -27.25,
+      "vmax": 120.85,
+      "unit": "%",
+      "desc": "NCEP daily replay: RH 600 hPa; F=clim_month+(2018 daily - 2018 monthly mean)",
+      "shape": [
+        365,
+        33,
+        41
+      ]
+    },
+    "tland": {
+      "file": "tland.bin",
+      "dtype": "int16",
+      "scale": 0.01,
+      "offset": 150.0,
+      "vmin": 222.32,
+      "vmax": 306.58,
+      "unit": "K",
+      "desc": "NCEP daily replay: air.sig995 (near-surface air) K; display-only land temperature",
+      "shape": [
+        365,
+        33,
+        41
+      ]
+    }
+  },
+  "method": "F = clim_month + (D_daily2018 - mean_month_2018); u,v anomalies separately then shear; no randomness",
+  "clim_source": "NCEP/NCAR R1 monthly long-term means 1981-2010 (mon.ltm); air.sig995 LTM degC converted to K",
+  "daily_source": "NCEP/NCAR R1 Daily Averages 2018; domain 90-190E / -10-70N / 2.5deg",
+  "shear_formula": "sqrt((u200-u850)^2 + (v200-v850)^2) * 1.94384",
+  "var_order": [
+    "u200",
+    "u850",
+    "v200",
+    "v850",
+    "rh600",
+    "tland"
+  ],
+  "notes": [
+    "tland stored in Kelvin; UI converts to Celsius",
+    "rh600 in percent",
+    "2018 fixed month climate is the average of F over that calendar month (=clim_month)"
+  ]
+}
