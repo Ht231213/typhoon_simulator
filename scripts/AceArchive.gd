@@ -169,6 +169,7 @@ func _rebuild_level1() -> void:
 	_selected_detail_index = -1
 	var cat := _category()
 	_sessions = Game.history(cat)
+	var save_err := Game.last_save_error
 	_sort_sessions()
 	_setup_sort_options(1)
 	heading_label.text = "ACE 存档"
@@ -198,6 +199,9 @@ func _rebuild_level1() -> void:
 	if old_rule_sessions > 0:
 		summary_label.text += "    · 其中旧规则 %d 局（未重算）" % old_rule_sessions
 	hint_label.text = "存档文件：%s（双击某行查看该局台风明细 · 右上角可切换排序）" % Game.save_path_absolute()
+	if save_err != "":
+		hint_label.text = "⚠ " + save_err + "  |  " + hint_label.text
+		summary_label.text += "    ⚠ 读档警告"
 	table_scroll.scroll_vertical = 0
 
 

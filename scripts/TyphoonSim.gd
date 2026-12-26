@@ -1,5 +1,7 @@
 class_name TyphoonSim
 extends Node2D
+const SeedStreams := preload("res://scripts/SeedStreams.gd")
+const AtomicJsonClass := preload("res://scripts/AtomicJson.gd")
 const ResourcePacksClass := preload("res://scripts/ResourcePacks.gd")
 ## 1.3.1：1° 环境场（SST + 风切变 12 月场，月间线性插值）静态工具模块
 const EnvField := preload("res://scripts/EnvField.gd")
@@ -108,16 +110,44 @@ var _cool_touches: Dictionary = {}
 
 
 
-var _rng := RandomNumberGenerator.new()
+## 1.3.1-beta.3 stage1：主种子 + 独立随机子流（取代旧的单一 _rng）。
+var master_seed := 0
+var streams: SeedStreams = SeedStreams.new()
 ## 风季起点（累计天数，SimClock.total_days；改日期不影响累计量）。
 var _season_start_total_day := 0
+## 1.3.1-beta.3 stage1：本局开局条件（供「导出实验预设」；中途改设置/日期不污染预设）。
+var _session_start: Dictionary = {}
 
 ## 最佳路径数据集记录器（1.1.0）。格式参照 CMA，见 scripts/BestTrack.gd
 var best_track := BestTrackRecorder.new()
 
 
+func _deploy_pending_preset_paths() -> void:
+	var paths: Array = Game.pending_preset_paths.duplicate()
+	Game.pending_preset_paths.clear()
+	for p in paths:
+		if storms.size() >= Game.max_active_storms():
+			break
+		if p is PackedVector2Array and (p as PackedVector2Array).size() >= 2:
+			deploy_manual_storm(p)
+
+
+func _resolve_master_seed() -> int:
+	var t := str(GameSettings.master_seed_text).strip_edges()
+	if t.is_valid_int():
+		return t.to_int()
+	# 留空/非法 → 本局自动随机（不写回设置；侧栏显示本次实际 seed）
+	var sr := RandomNumberGenerator.new()
+	sr.randomize()
+	return sr.randi()
+
+
 func _ready() -> void:
-	_rng.randomize()
+	master_seed = _resolve_master_seed()
+	streams = SeedStreams.new()
+	streams.configure(master_seed)
+	Game.master_seed = master_seed
+	EnvField.bind_noise_rng(streams.env_noise_rng)
 	auto_mode = Game.auto_mode
 	season_mode = Game.season_mode
 	SimClock.day_advanced.connect(_on_day_advanced)
@@ -135,10 +165,45 @@ func _ready() -> void:
 	# 风季模式下让时钟停在 12 月最后一天 不回绕，结算时才不会漏掉跨年那一拍
 	SimClock.clamp_at_year_end = season_mode
 	SimClock.begin()
+	# 1.3.1-beta.3 stage1：开始面板/预设的起始日期（默认 1/1，保持旧行为）
+	var start_m := clampi(GameSettings.start_month, 1, 12)
+	var start_d := clampi(GameSettings.start_day, 1, Const.days_in_month(start_m, SimClock.year))
+	SimClock.set_date(start_m, start_d)
 	_season_start_total_day = SimClock.total_days
+	_session_start = {
+		"month": start_m,
+		"day": start_d,
+		"mean_sst": float(GameSettings.mean_sst),
+		"fixed_season": bool(GameSettings.pause_timeline),
+		"fixed_month": int(GameSettings.season_fixed_month),
+		"mode": "multi" if Game.multi_mode else "single",
+		"auto": bool(auto_mode),
+		"season": bool(season_mode),
+		"seed": master_seed,
+	}
+	# 读档（标题/暂停「读取进度」）：带 pending snapshot 重载 GameRoot → 这里应用
+	var applied_snapshot := false
+	if not Game.pending_snapshot.is_empty():
+		var snap: Dictionary = Game.pending_snapshot
+		Game.pending_snapshot = {}
+		var sres := apply_snapshot(snap)
+		if bool(sres.get("ok", false)):
+			applied_snapshot = true
+			Game.pending_preset_paths.clear()
+			notice.emit("已读取进度（主种子 %d）" % master_seed)
+			if Game.pending_snapshot_warning != "":
+				notice.emit("读档警告：" + Game.pending_snapshot_warning)
+		else:
+			notice.emit("读取进度失败：" + str(sres.get("error", "")))
+	if not applied_snapshot:
+		# 预设导入后暂存的手动路径：本局开始即依次投放（auto 模式忽略 paths）
+		if auto_mode:
+			Game.pending_preset_paths.clear()
+		elif not Game.pending_preset_paths.is_empty():
+			call_deferred("_deploy_pending_preset_paths")
 	# 通知 UI 取一次初始状态（否则首帧按钮显隐和文字都不对）
 	state_changed.emit()
-	if auto_mode:
+	if not applied_snapshot and auto_mode:
 		call_deferred("deploy_auto_storm")
 
 
@@ -347,7 +412,10 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 
 	# ⑥ 强度积分：1.3.1-beta.3 起 `_wind_delta_rate()` 统一返回 **kt/天**，这里乘 dt_days。
 	#    （旧 30Hz 每 tick ×120 的数值 = rate/120，完全等价）
-	storm.wind_kt = maxf(0.0, storm.wind_kt + _wind_delta_rate(storm) * sim_delta)
+	# 1.3.1-beta.3 stage1：本 tick 的倾向 detail 同时写进 storm.last_intensity_diag（UI 只读缓存）
+	var diag_now := _wind_delta_detail(storm)
+	storm.last_intensity_diag = diag_now
+	storm.wind_kt = maxf(0.0, storm.wind_kt + float(diag_now["total"]) * sim_delta)
 
 	# ⑦ 洋区按当前位置动态判定（跨区换新洋区编号，名字保留）；随后按 TS 判据处理编号/命名
 	_sync_basin(storm)
@@ -636,7 +704,7 @@ func _step_merge(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> bool:
 		cap["rolled"] = true
 		_pair_approach[key] = cap
 		var cd: float = float(_pair_eject_cd.get(key, 0.0))
-		if cd <= 0.0 and _rng.randf() < GameConfig.f("merge", "eject_prob", Const.EJECT_PROB):
+		if cd <= 0.0 and streams.merge_rng.randf() < GameConfig.f("merge", "eject_prob", Const.EJECT_PROB):
 			_eject_pair(a, b, geo, key)
 			return true
 	return false
@@ -660,7 +728,7 @@ func _core_collision(a: Storm, b: Storm, dt_h: float, geo: Dictionary) -> bool:
 		elif not is_equal_approx(float(geo["r34_a"]), float(geo["r34_b"])):
 			survivor = a if float(geo["r34_a"]) > float(geo["r34_b"]) else b
 		else:
-			survivor = a if _rng.randf() < 0.5 else b
+			survivor = a if streams.merge_rng.randf() < 0.5 else b
 	else:
 		survivor = a if wa > wb else b
 	var victim: Storm = b if survivor == a else a
@@ -755,7 +823,7 @@ func _merge_survivor_profile(s: Storm) -> int:
 ## 按研究员概率表 roll 幸存者最终强度变化（减弱80/12/8；发展40/22/38；未知65/18/17）
 func _roll_merge_delta(surv: Storm) -> float:
 	var prof := _merge_survivor_profile(surv)
-	var r := _rng.randf()
+	var r := streams.merge_rng.randf()
 	var p_weaken := 0.80
 	var p_neutral := 0.12
 	# 2026-11-29 用户：达到 C2(83kt) 后不再增强，只减弱或不变
@@ -775,14 +843,14 @@ func _roll_merge_delta(surv: Storm) -> float:
 		p_neutral = 0.12
 	var delta := 0.0
 	if r < p_weaken:
-		delta = Const.MERGE_WEAKEN_MEDIAN_KT + _rng.randf_range(-5.0, 5.0)
-		if _rng.randf() < 0.15:
-			delta = _rng.randf_range(Const.MERGE_WEAKEN_MIN_KT, -15.0)
+		delta = Const.MERGE_WEAKEN_MEDIAN_KT + streams.merge_rng.randf_range(-5.0, 5.0)
+		if streams.merge_rng.randf() < 0.15:
+			delta = streams.merge_rng.randf_range(Const.MERGE_WEAKEN_MIN_KT, -15.0)
 		delta = clampf(delta, Const.MERGE_WEAKEN_MIN_KT, -3.0)
 	elif r < p_weaken + p_neutral:
-		delta = _rng.randf_range(-3.0, 3.0)
+		delta = streams.merge_rng.randf_range(-3.0, 3.0)
 	else:
-		delta = Const.MERGE_ENHANCE_MEDIAN_KT + _rng.randf_range(-2.0, 10.0)
+		delta = Const.MERGE_ENHANCE_MEDIAN_KT + streams.merge_rng.randf_range(-2.0, 10.0)
 		delta = clampf(delta, Const.MERGE_ENHANCE_MIN_KT, Const.MERGE_ENHANCE_MAX_KT)
 	return delta
 
@@ -925,167 +993,336 @@ func _step_drift(storm: Storm, dt_h: float) -> void:
 ## 所以台风可以一路涨到几百节——参考工程自己的存档里 `巅峰风速 = 503.54`。
 ##
 ## ⚠ 山区（参考里额外 −1）暂缺：没有山区掩膜，你决定先不做。
-func _wind_delta_rate(storm: Storm) -> float:
-	# ① 海温效应。
-	#    ⚠ 参考原文在这里是三段分支（ΔT>3.5 → ×0.8 / 1<ΔT<3.5 → ×0.3 / 其余 → ×0.8），
-	#      27.5℃ 和 30.0℃ 处各有一个断崖，会让「近岸比外海更适合增强」。
-	#      已按 Lead 的规格换成平滑门限，数值与理由见 Const.sst_effect()。
-	#
-	# ⚠ 陆地上要换成「陆地海温」——这是修「陆地减弱太慢」的关键，原因：
-	#   参考用「海温 ≤ 10℃」来编码陆地（原始海温数据里 39 个格子是 0~10），
-	#   但那张 12×16 表**只编码了 50°N 以北的三行**；中国 / 中南半岛 / 印度的陆地格
-	#   仍然写着 27~30℃，于是陆地上海温项照样是 +40 kt/日，
-	#   把参考的 −0.5/tick 陆地惩罚几乎完全抵消（实测近岸只有 −9.4 kt/日）。
-	#   我们的陆地掩膜是像素级（6 km，比那张 700 km 的表细 110 倍），
-	#   所以按掩膜判定为陆地时，海温直接按陆地取值。
+## 强度倾向的唯一实现（1.3.1-beta.3 stage1）：返回 kt/天 总速率 + 分项/顺序步骤。
+## `_wind_delta_rate()` 只是 `return detail.total()` 的包装；UI 只读 `storm.last_intensity_diag`，
+## 不重算公式、不再抽第二次 RNG。
+func _wind_delta_detail(storm: Storm) -> Dictionary:
+	var terms: Array = []
+	var steps: Array = []
+	# ① 海温效应（平滑 sst_effect，见 Const.sst_effect）。
 	var sst_for_effect := storm.sst_here
 	if storm.landfall:
 		sst_for_effect = Const.LAND_SST
 	var sst_effect := Const.sst_effect(sst_for_effect)
+	var tropical := storm.phase == Storm.Phase.TROPICAL
+	var coef_sst := 2.4 if tropical else 0.1
+	var body_base := 0.5 if tropical else 0.0
+	var subday := float(Const.SIM_SUBSTEPS_PER_DAY)
+	var noise := storm.intensity_rng.randf_range(-0.05, 1.5)
+	var jitter := storm.intensity_rng.randf_range(-0.01, 0.03)
+	var delta := 0.0
+	var before := 0.0
 
-	# ② 风切变效应（1.3.1：shear 直接是 kt，按研究 04 号 §2.2 方案 C 重标）
-	#    ΔKt_shear = −1.5 × max(0, shear_kt − 10) kt/天
+	# ④ 主体增量（SST 主体 / 常数 / 随机 noise / 随机抖动 拆开记录；加法顺序不改变总和）
+	var t_sst := sst_effect * coef_sst * 0.05 * subday
+	before = delta
+	delta += t_sst
+	_diag_term(terms, "sst_body", "SST 主体", t_sst, true)
+	_diag_step(steps, "sst_body", "SST 主体", "add", before, delta)
+	var t_base := body_base * 0.05 * subday
+	before = delta
+	delta += t_base
+	_diag_term(terms, "body_baseline", "主体常数", t_base, t_base != 0.0)
+	_diag_step(steps, "body_baseline", "主体常数 +0.5", "add", before, delta, {"applied": t_base != 0.0})
+	var t_noise := noise * 0.05 * subday
+	before = delta
+	delta += t_noise
+	_diag_term(terms, "noise", "随机 noise（强度子流）", t_noise, true)
+	_diag_step(steps, "noise", "随机 noise", "add", before, delta)
+	var t_jitter := jitter * subday
+	before = delta
+	delta += t_jitter
+	_diag_term(terms, "jitter", "随机抖动（强度子流）", t_jitter, true)
+	_diag_step(steps, "jitter", "随机抖动", "add", before, delta)
+
+	# ② 风切变效应：−1.5 × max(0, shear−10) kt/天
 	var shear_effect := 0.0
 	if storm.shear > 10.0:
 		shear_effect = -1.5 * (storm.shear - 10.0)
+	before = delta
+	delta += shear_effect
+	_diag_term(terms, "shear", "风切变", shear_effect, shear_effect != 0.0)
+	_diag_step(steps, "shear", "风切变", "add", before, delta, {"applied": shear_effect != 0.0})
 
-	# ③ 地转偏向力（1.3.1-beta.3：**两半球同规则**，对称于赤道）
-	#    原 1.2.0 的「北：lat<2 / 南：−2<lat」不对称，会让南半球过赤道后一直吃 −Kt/20。
-	#    现在统一：|latitude| < 2 → coriolis_effect = −1；其余 0。
-	#    旧按 tick 的项：效应 × Kt/20，改写成 kt/天时 × SIM_SUBSTEPS_PER_DAY（=120）。
+	# 用户 2026-11-07：残余环流（<15 kt）只缩放正向环境增量
+	var low_wind_factor := 1.0
+	var low_wind_applied := storm.wind_kt < 15.0 and delta > 0.0
+	if low_wind_applied:
+		low_wind_factor = clampf(storm.wind_kt / 15.0, 0.0, 1.0)
+		before = delta
+		delta *= low_wind_factor
+		_diag_step(steps, "low_wind_scale", "低风(<15kt)正向缩放", "mul", before, delta,
+			{"factor": low_wind_factor, "applied": true})
+	else:
+		_diag_step(steps, "low_wind_scale", "低风(<15kt)正向缩放", "mul", delta, delta,
+			{"factor": 1.0, "applied": false})
+
+	# ③ 地转偏向力（两半球同规则：abs(latitude)<2）
 	var coriolis_effect := 0.0
 	if absf(storm.latitude) < 2.0:
 		coriolis_effect = -1.0
+	var t_coriolis := coriolis_effect * (storm.wind_kt / 20.0) * subday
+	before = delta
+	delta += t_coriolis
+	_diag_term(terms, "coriolis", "科氏力", t_coriolis, t_coriolis != 0.0)
+	_diag_step(steps, "coriolis", "科氏力", "add", before, delta, {"applied": t_coriolis != 0.0})
 
-	# ④ 主体增量（1.3.1-beta.3：原来每 tick 的增量 ×120 → kt/天；两次 RNG 抽取不变）
-	#    参考判的是 `类型 = -4`（温带气旋）；本工程用 phase 表达。
-	var noise := _rng.randf_range(-0.05, 1.5)
-	var delta := 0.0
-	if storm.phase != Storm.Phase.TROPICAL:
-		delta = (sst_effect * 0.1 + noise) * 0.05
-	else:
-		# 包 E 再标定（2026-12-22）：body 的海温系数 ×2.0 → ×2.4
-		delta = ((sst_effect * 2.4 + 0.5) + noise) * 0.05
-	delta *= Const.SIM_SUBSTEPS_PER_DAY
-	delta += _rng.randf_range(-0.01, 0.03) * Const.SIM_SUBSTEPS_PER_DAY
-	delta += shear_effect
-	# ⑤ 1.3.1：旧 Scratch 季节项（e^(−1.2·ln(month−8.4))/12 − rand）已删除；
-	#    季节强度变化交给 12 个月的切变场（+ SST 12 月场）。
+	# ⑥.5 STC（副热带）−1.5 kt/天
+	var t_stc := -1.5 if storm.phase == Storm.Phase.SUBTROPICAL else 0.0
+	before = delta
+	delta += t_stc
+	_diag_term(terms, "stc", "副热带(STC)", t_stc, t_stc != 0.0)
+	_diag_step(steps, "stc", "副热带(STC) −1.5", "add", before, delta, {"applied": t_stc != 0.0})
 
-	# 用户 2026-11-07：残余环流（<15 kt）**没有暖心结构，不该继续增强**。
-	# 这里只缩放**正向环境增量**（负值不动，冷洋面照样快速压弱），
-	# 让指数衰减能把它一路压到 0，而不是被正噪声托在 3~4 kt。
-	if storm.wind_kt < 15.0 and delta > 0.0:
-		delta *= clampf(storm.wind_kt / 15.0, 0.0, 1.0)
+	# ⑦.1 多台风强度压制（kt/天，已有符号）
+	var t_multi := float(storm.intensity_interact_per_day)
+	before = delta
+	delta += t_multi
+	_diag_term(terms, "multi_suppression", "多台风压制", t_multi, t_multi != 0.0)
+	_diag_step(steps, "multi_suppression", "多台风压制", "add", before, delta, {"applied": t_multi != 0.0})
 
-	# ⑥ 陆地/山区衰减 —— **本工程已改成指数式，参考原文是线性扣减**。
-	#
-	#    参考原文：
-	#      if (touching 陆地? or touching 山区?):
-	#        change ΔKt by -0.5
-	#        if touching 山区?:
-	#          change ΔKt by -1
-	#    线性扣减的问题：**越弱掉得越快**，100 kt 登陆会 65→22→0 一路崩到零，
-	#    而现实是指数衰减、趋于约 26.7 kt 的背景强度（内陆残涡能拖好几天）。
-	#    现实标定见 docs/研究/01 第 ⑥ 节：真实范围 −30~−65 kt/24h，
-	#    而且**强台风初期绝对跌幅更大**（150 kt 登陆 +24h 现实约 75，线性只给 98）。
-	#
-	#    所以这里只记下"在陆地上"，真正的衰减在 ⑫ 按指数式施加
-	#    （必须放在 B′ 之后，否则会被 1/(1+Kt/MPI) 稀释掉）。
-	#    `land_sst` 仍然在 ① 里把海温项归零，两者配合。
-	var on_land: bool = storm.landfall or storm.mountain
+	# 合并结局后的「结构重组期」：正增长速率减半
+	var recover_applied := storm.merge_recover_h > 0.0 and delta > 0.0
+	var recover_factor := 0.5 if recover_applied else 1.0
+	before = delta
+	delta *= recover_factor
+	_diag_step(steps, "merge_recover", "合并后恢复期（正向×0.5）", "mul", before, delta,
+		{"factor": recover_factor, "applied": recover_applied})
 
-	# ⑥.5 STC（副热带）段：峰值风缓慢减弱 −1.5 kt/日（研究文档 11 号）
-	if storm.phase == Storm.Phase.SUBTROPICAL:
-		delta -= 1.5
-
-	# ⑦ 科氏项：效应 × (Kt/20)，原为每 tick 增量 → ×120 换成 kt/天（见 ③ 的对称规则）
-	delta += coriolis_effect * (storm.wind_kt / 20.0) * Const.SIM_SUBSTEPS_PER_DAY
-
-	# ⑦.1 多台风强度相互影响（本身即 kt/天；旧版多除了一次 TICKS_PER_DAY，改为直接加）
-	delta += storm.intensity_interact_per_day
-	# B 结局合并后的「结构重组期」：增强速率减半
-	if storm.merge_recover_h > 0.0 and delta > 0.0:
-		delta *= 0.5
-
-	# ⑧ 变性附加衰减（原本就是 kt/天；1.3.1-beta.3 去掉 ÷TICKS_PER_DAY，直接按 kt/天）
+	# ⑧ 变性附加衰减（kt/天）
+	var t_transition := 0.0
 	match storm.phase:
 		Storm.Phase.TRANSITIONING:
-			delta -= Const.EXTRATROPICAL_WEAKENING
+			t_transition = -Const.EXTRATROPICAL_WEAKENING
 		Storm.Phase.EXTRATROPICAL:
-			delta -= Const.EXTRATROPICAL_WEAKENING_DONE
-		Storm.Phase.SUBTROPICAL:
-			pass   # 副热带的缓慢减弱已在 ⑥.5 处理，避免叠加两次
+			t_transition = -Const.EXTRATROPICAL_WEAKENING_DONE
 		_:
-			pass
+			t_transition = 0.0
+	before = delta
+	delta += t_transition
+	_diag_term(terms, "transition", "变性附加衰减", t_transition, t_transition != 0.0)
+	_diag_step(steps, "transition", "变性附加衰减", "add", before, delta, {"applied": t_transition != 0.0})
 
-	# ⑨ MPI 软自限（B′，见 Constants 的说明）。
-	#    ΔKt /= (1 + Kt/MPI)：Kt = MPI 时减半，4×MPI 时降到 1/5。
-	#    ⚠ 它**永不归零**，所以台风仍然能涨到 500+，只是要更久——
-	#      这是用户要的「不设硬顶、但要有遏制」。
-	delta /= 1.0 + storm.wind_kt / Const.mpi_for_sst(storm.sst_here)
+	# ⑨ MPI 软自限：ΔKt /= 1 + Kt/MPI
+	var mpi_val := Const.mpi_for_sst(storm.sst_here)
+	var mpi_divisor := 1.0 + storm.wind_kt / mpi_val
+	var mpi_factor := 1.0 / mpi_divisor
+	before = delta
+	delta /= mpi_divisor
+	_diag_step(steps, "mpi", "MPI 软自限", "mul", before, delta,
+		{"factor": mpi_factor, "divisor": mpi_divisor, "mpi": mpi_val, "applied": true})
 
-	# ⑨.5 超顶超增长抑制（**本工程附加，参考没有**）。
-	#      用户 2026-10-17 决定：超过 170 kt 之后额外压一下增长，但不要硬顶。
-	#      ⚠ **只压正增长**。衰减（负 ΔKt）不能除，否则减弱反而变慢。
+	# ⑨.5 超顶超增长抑制（只压正增长）
+	var damp := Const.super_typhoon_damping(storm.wind_kt)
+	var super_applied := delta > 0.0 and damp > 0.0
+	var super_factor := 1.0
 	if delta > 0.0:
-		delta /= Const.super_typhoon_damping(storm.wind_kt)
+		before = delta
+		delta /= damp
+		super_factor = 1.0 / damp
+		_diag_step(steps, "super_damping", "超顶超增长抑制", "mul", before, delta,
+			{"factor": super_factor, "divisor": damp, "applied": true})
+	else:
+		_diag_step(steps, "super_damping", "超顶超增长抑制", "mul", delta, delta,
+			{"factor": 1.0, "divisor": damp, "applied": false})
 
-	# ⑩ 眼壁置换调制。放在最后，作用在完整的 ΔKt 上。
-	delta = _apply_erc_modifier(storm, delta)
+	# ⑩ 眼壁置换调制（用 detail 版本，保留 ERC 乘子/崩溃跌幅的中间值）
+	var erc_res := _erc_modifier_detail(storm, delta)
+	delta = float(erc_res["value"])
+	steps.append(erc_res["step"])
+	var erc_step: Dictionary = erc_res["step"]
+	if erc_step.get("kind", "") == "collapse":
+		_diag_term(terms, "erc_dip", "ERC 内眼墙崩溃跌幅", float(erc_step.get("dip", 0.0)), true)
+	else:
+		_diag_term(terms, "erc_dip", "ERC 内眼墙崩溃跌幅", 0.0, false)
 
-	# ⑪ 浅海热库上限（**本工程附加，参考没有**）。
-	#    近岸浅海的暖水层被海底封顶，可提取热量少，撑不起超强台风。
-	#    水深档由 WPAC_SHELF20/50/100.png 逐像素判定（6.3 km/px），
-	#    见 OceanField.shelf_band_at_world()。
-	#
-	#    两条一起：①**超过上限就禁止再增强**（delta 压到 ≤0）
-	#              ②按超出量往下拽，让它逐渐回落到上限附近
-	#    只在上限之上才生效；浅水区低于上限时照常能增强（现实里浅海也常爆发）。
-	#
-	#    ⚠ 用户明确要求**不加移速调制**：不因为走得快就放宽上限。
+	# ⑪ 浅海热库上限（超过上限禁止增强 + 按超出量往下拽）
 	var band: int = field.shelf_band_at_world(storm.actual_world_position())
+	var shelf_cap := 0.0
+	var shelf_applied := false
+	var shelf_amount := 0.0
 	if band > 0:
-		var cap: float = Const.shelf_cap_kt(band)
-		if storm.wind_kt > cap:
-			delta = minf(delta, 0.0) - (storm.wind_kt - cap) * Const.SHELF_EXCESS_PULL * Const.SIM_SUBSTEPS_PER_DAY
+		shelf_cap = Const.shelf_cap_kt(band)
+		if storm.wind_kt > shelf_cap:
+			shelf_applied = true
+			shelf_amount = -(storm.wind_kt - shelf_cap) * Const.SHELF_EXCESS_PULL * subday
+			before = delta
+			delta = minf(delta, 0.0) + shelf_amount
+			_diag_step(steps, "shelf", "浅海热库上限", "shelf", before, delta,
+				{"factor": 0.0, "band": band, "cap": shelf_cap, "amount": shelf_amount, "applied": true,
+					"limit_nonpositive": true})
+		else:
+			_diag_step(steps, "shelf", "浅海热库上限", "shelf", delta, delta,
+				{"factor": 1.0, "band": band, "cap": shelf_cap, "amount": 0.0, "applied": false})
+	else:
+		_diag_step(steps, "shelf", "浅海热库上限", "shelf", delta, delta,
+			{"factor": 1.0, "band": 0, "amount": 0.0, "applied": false})
+	_diag_term(terms, "shelf_pull", "浅海超限回拉", shelf_amount, shelf_applied)
 
-	# ⑫ 陆地指数衰减（本工程对参考 ⑥ 的改写，理由见上）。
-	#    dKt/dt = −(Kt − Vb) / τ × 24 小时/天；`land_decay_delta()` 现在直接返回 kt/天。
-	#    τ 按地形分三档：平地 18h / 1000m 山区 16h / 2500m 高山 9h。
-	#    放在 B′ 之后：这是物理衰减，不该被软限稀释。
+	# ⑫ 陆地指数衰减（放在 MPI 之后）
+	var on_land: bool = storm.landfall or storm.mountain
+	var t_land := 0.0
+	var tau := Const.LAND_DECAY_TAU_PLAIN
 	if on_land:
-		var tau: float = Const.LAND_DECAY_TAU_PLAIN
 		var pos_now: Vector2 = storm.actual_world_position()
 		if field.is_mountain2500_at_world(pos_now):
 			tau = Const.LAND_DECAY_TAU_MOUNTAIN2500
 		elif storm.mountain:
 			tau = Const.LAND_DECAY_TAU_MOUNTAIN
-		delta += Const.land_decay_delta(storm.wind_kt, tau)
+		t_land = Const.land_decay_delta(storm.wind_kt, tau)
+		before = delta
+		delta += t_land
+		_diag_step(steps, "land_decay", "陆地指数衰减", "add", before, delta,
+			{"applied": true, "tau_hours": tau})
+	else:
+		_diag_step(steps, "land_decay", "陆地指数衰减", "add", delta, delta,
+			{"applied": false, "tau_hours": 0.0})
+	_diag_term(terms, "land_decay", "陆地指数衰减", t_land, on_land and t_land != 0.0)
 
-	return delta
+	var raw_sum := 0.0
+	for item in terms:
+		raw_sum += float(item["value"])
+	return {
+		"total": delta,
+		"terms": terms,
+		"steps": steps,
+		"raw_additive_sum": raw_sum,
+		"inputs": {
+			"wind_kt": storm.wind_kt,
+			"sst_here": storm.sst_here,
+			"sst_for_effect": sst_for_effect,
+			"sst_effect": sst_effect,
+			"shear": storm.shear,
+			"latitude": storm.latitude,
+			"phase": int(storm.phase),
+			"erc_phase": int(storm.erc_phase),
+			"erc_failed": storm.erc_failed,
+			"mpi": mpi_val,
+			"mpi_divisor": mpi_divisor,
+			"shelf_band": band,
+			"shelf_cap": shelf_cap,
+			"landfall": storm.landfall,
+			"mountain": storm.mountain,
+			"tau_hours": tau,
+		},
+	}
 
 
-## 眼壁置换对 ΔKt 的调制。三个阶段：
-##   ① 外眼墙生成（FORMING）  ：内眼墙被切断水汽 → 强度基本停滞
-##   ② 内眼墙崩溃（COLLAPSE） ：在这段时间里把目标跌幅扣完；**同时禁止增长**
-##   ③ 新眼墙接管（RECOVERY） ：重新快速增强
-func _apply_erc_modifier(storm: Storm, delta: float) -> float:
+## `_wind_delta_rate()` 只返回唯一 detail 的 total（同一次 RNG 抽取，无第二份公式）。
+func _wind_delta_rate(storm: Storm) -> float:
+	return float(_wind_delta_detail(storm)["total"])
+
+
+func _diag_term(terms: Array, id: String, label: String, value: float, applied: bool) -> void:
+	terms.append({"id": id, "label": label, "value": value, "applied": applied})
+
+
+func _diag_step(steps: Array, id: String, label: String, kind: String, before: float, after: float,
+		extra: Dictionary = {}) -> void:
+	var e := {"id": id, "label": label, "kind": kind, "before": before, "after": after,
+		"amount": after - before}
+	if not extra.has("applied"):
+		e["applied"] = true
+	for k in extra.keys():
+		e[k] = extra[k]
+	steps.append(e)
+
+
+## 玩家摘要（Sidebar / F3+D 顶部）。只读 last_intensity_diag；不重算、不抽 RNG。
+func intensity_summary_text(storm: Storm) -> String:
+	var d: Dictionary = storm.last_intensity_diag
+	if d.is_empty():
+		return ""
+	var terms: Array = d.get("terms", [])
+	var neg_label := ""
+	var neg_val := 0.0
+	var pos_label := ""
+	var pos_val := 0.0
+	for tv in terms:
+		var t: Dictionary = tv
+		if not bool(t.get("applied", false)):
+			continue
+		var id := str(t.get("id", ""))
+		if id == "noise" or id == "jitter":
+			continue
+		var val := float(t.get("value", 0.0))
+		if val < neg_val:
+			neg_val = val
+			neg_label = str(t.get("label", id))
+		if val > pos_val:
+			pos_val = val
+			pos_label = str(t.get("label", id))
+	var parts := PackedStringArray()
+	parts.append("合计 %+.1f kt/天" % float(d.get("total", 0.0)))
+	if neg_label != "":
+		parts.append("主要抑制：%s %+.1f" % [neg_label, neg_val])
+	if pos_label != "":
+		parts.append("主要增强：%s %+.1f" % [pos_label, pos_val])
+	for sv in (d.get("steps", []) as Array):
+		var st: Dictionary = sv
+		if not bool(st.get("applied", false)):
+			continue
+		var sid := str(st.get("id", ""))
+		if sid == "mpi" and float(st.get("factor", 1.0)) < 0.995:
+			parts.append("MPI ×%.2f" % float(st.get("factor", 1.0)))
+		elif sid == "super_damping" and float(st.get("factor", 1.0)) < 0.995:
+			parts.append("超顶超 ×%.2f" % float(st.get("factor", 1.0)))
+		elif sid == "low_wind_scale" and float(st.get("factor", 1.0)) < 0.995:
+			parts.append("低风缩放 ×%.2f" % float(st.get("factor", 1.0)))
+		elif sid == "merge_recover":
+			parts.append("合并恢复期 ×%.2f" % float(st.get("factor", 1.0)))
+		elif sid == "erc":
+			if str(st.get("kind", "")) == "collapse":
+				parts.append("ERC 崩溃 %.1f" % float(st.get("dip", 0.0)))
+			elif float(st.get("factor", 1.0)) != 1.0:
+				parts.append("ERC ×%.2f" % float(st.get("factor", 1.0)))
+		elif sid == "shelf":
+			parts.append("浅海回拉 %+.1f" % float(st.get("amount", 0.0)))
+	return " · ".join(parts)
+
+
+## 眼壁置换对 ΔKt 的调制（1.3.1-beta.3 stage1：返回 value + 带 before/after/factor 的 step）。
+## FORMING 乘子 / COLLAPSE（正向压 0 + 叠加 dip，非纯乘法）/ RECOVERY 乘子。
+func _erc_modifier_detail(storm: Storm, delta: float) -> Dictionary:
+	var before := delta
 	match storm.erc_phase:
 		Storm.Erc.FORMING:
-			return delta * Const.ERC_FORMING_SUPPRESS
+			var factor: float = Const.ERC_FORMING_SUPPRESS
+			var after := delta * factor
+			return {"value": after, "step": {
+				"id": "erc", "label": "ERC 外眼墙生成 ×%.2f" % factor, "kind": "mul",
+				"before": before, "after": after, "amount": after - before,
+				"factor": factor, "applied": true, "erc_phase": int(storm.erc_phase)}}
 		Storm.Erc.COLLAPSE:
 			# 负的照样负（登陆/变性/被切变削），正的先压成 0，再叠加崩溃跌幅。
-			# 1.3.1-beta.3：返回 kt/天，跌幅按 ERC_COLLAPSE_DAYS 天分摊（不再乘 TICKS_PER_DAY）。
 			var days: float = maxf(0.1, Const.ERC_COLLAPSE_DAYS)
 			var dip_rate: float = -storm.erc_dip_kt / days
-			return minf(delta, 0.0) + dip_rate
+			var capped := minf(delta, 0.0)
+			var after2 := capped + dip_rate
+			return {"value": after2, "step": {
+				"id": "erc", "label": "ERC 内眼墙崩溃（正向压0 + 跌幅）", "kind": "collapse",
+				"before": before, "after": after2, "amount": after2 - before,
+				"cap_nonpositive": true, "capped_before": capped, "dip": dip_rate,
+				"erc_dip_kt": storm.erc_dip_kt, "applied": true,
+				"erc_phase": int(storm.erc_phase)}}
 		Storm.Erc.RECOVERY:
-			# 成功 → 爆发式重新增强；失败 → 结构坏了，恢复很吃力
 			var bonus: float = Const.ERC_FAIL_RECOVERY_BONUS if storm.erc_failed \
 				else Const.ERC_SUCCESS_RECOVERY_BONUS
-			return delta * bonus
-	return delta
+			var after3 := delta * bonus
+			return {"value": after3, "step": {
+				"id": "erc", "label": "ERC 新眼墙接管 ×%.2f" % bonus, "kind": "mul",
+				"before": before, "after": after3, "amount": after3 - before,
+				"factor": bonus, "applied": true, "erc_phase": int(storm.erc_phase)}}
+	var after4 := delta
+	return {"value": after4, "step": {
+		"id": "erc", "label": "ERC（未处于置换阶段）", "kind": "mul",
+		"before": before, "after": after4, "amount": 0.0, "factor": 1.0, "applied": false,
+		"erc_phase": int(storm.erc_phase)}}
+
+
+## 兼容旧调用（只返回 detail 的 value）
+func _apply_erc_modifier(storm: Storm, delta: float) -> float:
+	return float(_erc_modifier_detail(storm, delta)["value"])
 
 
 ## 这次眼壁置换失败的概率。风切变太大 或 海温太低 → 外眼墙组织不起来。
@@ -1132,7 +1369,7 @@ func _update_erc(storm: Storm, sim_delta: float) -> void:
 				# 外眼墙生成期结束 → 判定这次能不能组织起来。
 				# 风切变太大 / 海温太低 → 失败，核心结构崩溃，掉一大截。
 				var chance := _erc_fail_chance(storm)
-				storm.erc_failed = _rng.randf() < chance
+				storm.erc_failed = storm.erc_rng.randf() < chance
 				var frac: float = Const.ERC_FAIL_DIP_FRACTION if storm.erc_failed \
 					else Const.ERC_SUCCESS_DIP_FRACTION
 				storm.erc_dip_kt = storm.wind_kt * frac
@@ -1162,7 +1399,7 @@ func _update_erc(storm: Storm, sim_delta: float) -> void:
 			if storm.erc_days >= need:
 				storm.erc_phase = Storm.Erc.NONE
 				storm.erc_days = 0.0
-				storm.erc_wait_days = _rng.randf_range(
+				storm.erc_wait_days = storm.erc_rng.randf_range(
 					Const.ERC_INTERVAL_MIN, Const.ERC_INTERVAL_MAX)
 				if storm.erc_failed:
 					notice.emit("%s 眼壁置换失败收场（累计失败 %d 次）" % [
@@ -1229,10 +1466,10 @@ func on_deploy_cooldown() -> bool:
 ## 天数不变：风季 5~15 天；非风季自动 2~6 天；其余模式不设冷却。
 func _schedule_deploy_cooldown() -> void:
 	if season_mode:
-		next_deploy_day = float(SimClock.total_days) + _rng.randf_range(
+		next_deploy_day = float(SimClock.total_days) + streams.spawn_rng.randf_range(
 			Const.DEPLOY_COOLDOWN_MIN, Const.DEPLOY_COOLDOWN_MAX)
 	elif auto_mode:
-		next_deploy_day = float(SimClock.total_days) + _rng.randf_range(
+		next_deploy_day = float(SimClock.total_days) + streams.spawn_rng.randf_range(
 			Const.AUTO_DEPLOY_GAP_MIN, Const.AUTO_DEPLOY_GAP_MAX)
 
 
@@ -1251,7 +1488,7 @@ func _current_deploy_waypoints() -> PackedVector2Array:
 
 func _build_auto_waypoints() -> PackedVector2Array:
 	# 与第一版一致的固定演示路径，只做整体小偏移，形状不变
-	var offset := Vector2(_rng.randf_range(-30.0, 30.0), _rng.randf_range(-30.0, 30.0))
+	var offset := Vector2(streams.spawn_rng.randf_range(-30.0, 30.0), streams.spawn_rng.randf_range(-30.0, 30.0))
 	var pts := PackedVector2Array()
 	for ll in Const.DEFAULT_TRACK_LONLAT:
 		var world := Const.world_from_uv(Const.uv_from_lonlat(ll.x, ll.y)) + offset
@@ -1424,7 +1661,7 @@ func _start_storm(waypoints: PackedVector2Array) -> void:
 	# 生成时先拿「胚胎编号」（90–99，按洋区独立循环）；到 TS（round≥34）才分配风暴编号。
 	var ll0 := Const.lonlat_from_uv(Const.uv_from_world(waypoints[0]))
 	var basin0 := Const.basin_of(ll0.y, ll0.x)
-	var storm := Storm.new(waypoints, Game.next_depression_number(basin0), _rng.randi())
+	var storm := Storm.new(waypoints, Game.next_depression_number(basin0), streams.spawn_rng.randi())
 	storm.basin = basin0
 	# 名字**先留空**。只有 W 洋区增强到 TS（round≥34）才从 WNP 命名表取名；
 	# 其他洋区不命名、不消耗 name cursor；信息栏名称保持空。
@@ -2104,6 +2341,7 @@ func status_title() -> String:
 func status_state_lines() -> PackedStringArray:
 	var out := PackedStringArray()
 	out.append("模式：%s" % Game.mode_label())
+	out.append("主种子：%d" % master_seed)
 	out.append("日期：%s" % SimClock.date_text())
 	out.append("流速：%s（%.1f 秒/天）" % [
 		"空闲加速" if SimClock.is_idle_speed() else "正常", SimClock.seconds_per_day()])
@@ -2167,6 +2405,9 @@ func status_lines() -> PackedStringArray:
 	# 参考里没有「海温决定的强度上限」，所以这里也不显示「上限」了
 	# （没有再夹任何上限，台风可以一路涨上去）
 	out.append("海温：%.1f ℃    风切：%.1f" % [s.sst_here, s.shear_display])
+	var diag_sum := intensity_summary_text(s)
+	if diag_sum != "":
+		out.append("倾向：" + diag_sum)
 	out.append("巅峰：%d kt    ACE：%.2f" % [int(roundf(s.peak_wind_kt)), s.ace])
 	out.append("路径：%d / %d 段" % [s.segment, s.waypoints.size() - 1])
 	# 多台「半自动路径」状态（2026-11-29 B 模型 / 研究员参数）
@@ -2259,3 +2500,487 @@ func debug_text() -> String:
 		out.append("ACE=%.2f  巅峰=%.1f  最低气压=%.0f" % [s.ace, s.peak_wind_kt, s.min_pressure])
 	out.append("======================")
 	return "\n".join(out)
+
+
+# ============================ 局中快照（1.3.1-beta.3 stage1） ============================
+## 显式 DTO；不直接序列化 Storm 对象。所有 64 位 seed/state 用十进制字符串。
+## 引用关系（merge_partner/survivor、pair key、dissolving、best_track storm_id）都用 storm 数组 index。
+
+
+func _packed_vec_to_json(a: PackedVector2Array) -> Array:
+	var out: Array = []
+	for p in a:
+		out.append([float(p.x), float(p.y)])
+	return out
+
+
+func _packed_float_to_json(a: PackedFloat32Array) -> Array:
+	var out: Array = []
+	for v in a:
+		out.append(float(v))
+	return out
+
+
+func _packed_int_to_json(a: PackedInt32Array) -> Array:
+	var out: Array = []
+	for v in a:
+		out.append(int(v))
+	return out
+
+
+func _json_vecs_ok(v: Variant, min_len: int = 0) -> bool:
+	if typeof(v) != TYPE_ARRAY or (v as Array).size() < min_len:
+		return false
+	for p in (v as Array):
+		if typeof(p) != TYPE_ARRAY or (p as Array).size() != 2:
+			return false
+		if typeof(p[0]) != TYPE_INT and typeof(p[0]) != TYPE_FLOAT:
+			return false
+		if typeof(p[1]) != TYPE_INT and typeof(p[1]) != TYPE_FLOAT:
+			return false
+		if not is_finite(float(p[0])) or not is_finite(float(p[1])):
+			return false
+	return true
+
+
+func _json_to_vecs(v: Variant) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for p in (v as Array):
+		out.append(Vector2(float(p[0]), float(p[1])))
+	return out
+
+
+func _json_floats_ok(v: Variant, expected_len: int = -1) -> bool:
+	if typeof(v) != TYPE_ARRAY:
+		return false
+	if expected_len >= 0 and (v as Array).size() != expected_len:
+		return false
+	for x in (v as Array):
+		if typeof(x) != TYPE_INT and typeof(x) != TYPE_FLOAT:
+			return false
+		if not is_finite(float(x)):
+			return false
+	return true
+
+
+func _json_to_floats(v: Variant) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize((v as Array).size())
+	for i in (v as Array).size():
+		out[i] = float(v[i])
+	return out
+
+
+func _json_to_ints(v: Variant) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	out.resize((v as Array).size())
+	for i in (v as Array).size():
+		out[i] = int(v[i])
+	return out
+
+
+func create_snapshot() -> Dictionary:
+	var idx_by_id: Dictionary = {}
+	for i in storms.size():
+		idx_by_id[storms[i].get_instance_id()] = i
+	var storm_data: Array = []
+	var trails: Array = []
+	for s in storms:
+		storm_data.append(s.to_state_dict(idx_by_id))
+		var v = storm_views.get(s, null)
+		if v != null and is_instance_valid(v):
+			trails.append({
+				"points": _packed_vec_to_json(v.points),
+				"intensities": _packed_float_to_json(v.intensities),
+				"phases": _packed_int_to_json(v.phases),
+			})
+		else:
+			trails.append(null)
+	var pair_approach: Array = []
+	for key in _pair_approach.keys():
+		var ids := str(key).split("_")
+		if ids.size() != 2:
+			continue
+		var ia := int(idx_by_id.get(int(ids[0]), -1))
+		var ib := int(idx_by_id.get(int(ids[1]), -1))
+		if ia < 0 or ib < 0:
+			continue
+		var cap: Dictionary = _pair_approach[key]
+		pair_approach.append({
+			"a": ia, "b": ib, "hours": float(cap.get("hours", 0.0)),
+			"last_d": float(cap.get("last_d", 1e20)), "rolled": bool(cap.get("rolled", false)),
+		})
+	var pair_cd: Array = []
+	for key in _pair_eject_cd.keys():
+		var ids2 := str(key).split("_")
+		if ids2.size() != 2:
+			continue
+		var ia2 := int(idx_by_id.get(int(ids2[0]), -1))
+		var ib2 := int(idx_by_id.get(int(ids2[1]), -1))
+		if ia2 < 0 or ib2 < 0:
+			continue
+		pair_cd.append({"a": ia2, "b": ib2, "cd": float(_pair_eject_cd[key])})
+	var dissolving: Array = []
+	for st_key in _dissolving.keys():
+		var di := int(idx_by_id.get((st_key as Storm).get_instance_id(), -1))
+		if di >= 0:
+			dissolving.append({"idx": di, "t": float(_dissolving[st_key])})
+	var pending: Array = []
+	for p in pending_deploys:
+		pending.append(_packed_vec_to_json(p))
+	var sel_idx := -1
+	if selected_storm != null:
+		sel_idx = int(idx_by_id.get(selected_storm.get_instance_id(), -1))
+	var recs: Array = []
+	for rec in Game.records:
+		recs.append(rec.to_dict())
+	var sess_start: Dictionary = _session_start.duplicate(true)
+	if sess_start.has("seed"):
+		sess_start["seed"] = str(sess_start["seed"])
+	var env_state: Dictionary = EnvField.get_noise_state()
+	return {
+		"format": "typhoon-snapshot",
+		"format_version": 1,
+		"rules_version": Const.RULES_VERSION,
+		"saved_at": int(Time.get_unix_time_from_system()),
+		"master_seed": str(master_seed),
+		"streams": streams.to_dict(),
+		"clock": {
+			"month": SimClock.month, "day": SimClock.day, "year": SimClock.year,
+			"total_days": SimClock.total_days, "day_accumulator": SimClock._day_accumulator,
+			"idle_boost": SimClock.idle_boost, "clamp_at_year_end": SimClock.clamp_at_year_end,
+		},
+		"flags": {
+			"multi_mode": Game.multi_mode, "auto_mode": auto_mode, "season_mode": season_mode,
+			"season_over": season_over, "year_finished": _year_finished,
+		},
+		"settings": {
+			"mean_sst": float(GameSettings.mean_sst), "pause_timeline": bool(GameSettings.pause_timeline),
+			"season_fixed_month": int(GameSettings.season_fixed_month),
+			"start_month": int(GameSettings.start_month), "start_day": int(GameSettings.start_day),
+		},
+		"session_start": sess_start,
+		"environment": env_state,
+		"ocean": {
+			"sst": _packed_float_to_json(field.sst),
+			"sst_base": _packed_float_to_json(field.sst_base),
+			"dwell_days": _packed_float_to_json(field.dwell_days),
+			"pressure": _packed_float_to_json(field.pressure),
+			"apply_accum_days": float(field._apply_accum_days),
+		},
+		"game": {
+			"records": recs, "total_ace": float(Game.total_ace), "storm_total": Game.storm_total,
+			"name_cursor": Game.name_cursor,
+			"storm_cursors": Game.storm_cursors.duplicate(true),
+			"depression_cursors": Game.depression_cursors.duplicate(true),
+			"session_saved_at": Game._session_saved_at,
+			"session_active": Game.session_active, "category": Game.save_category(),
+		},
+		"sim": {
+			"next_deploy_day": float(next_deploy_day),
+			"pending_deploys": pending,
+			"pair_approach": pair_approach,
+			"pair_eject_cd": pair_cd,
+			"dissolving": dissolving,
+			"selected_idx": sel_idx,
+			"sim_time_debt_days": float(_sim_time_debt_days),
+			"sim_substeps_total": _sim_substeps_total,
+			"season_start_total_day": _season_start_total_day,
+		},
+		"storms": storm_data,
+		"display_trails": trails,
+		"best_track": best_track.to_snapshot_dict(idx_by_id),
+	}
+
+
+static func validate_snapshot(d: Variant) -> Dictionary:
+	if typeof(d) != TYPE_DICTIONARY:
+		return {"ok": false, "error": "快照根节点不是 object"}
+	var x: Dictionary = d
+	if str(x.get("format", "")) != "typhoon-snapshot":
+		return {"ok": false, "error": "不是 typhoon-snapshot"}
+	if int(x.get("format_version", 0)) != 1:
+		return {"ok": false, "error": "不支持的快照 format_version：%s" % str(x.get("format_version", ""))}
+	if str(x.get("rules_version", "")) != Const.RULES_VERSION:
+		return {"ok": false, "error": "规则版本不匹配（快照 %s / 当前 %s）——拒绝加载" % [
+			str(x.get("rules_version", "")), Const.RULES_VERSION]}
+	for k in ["master_seed", "streams", "clock", "flags", "settings", "environment", "ocean",
+			"game", "sim", "storms", "best_track", "session_start"]:
+		if not x.has(k):
+			return {"ok": false, "error": "快照缺少字段：" + k}
+	if typeof(x["storms"]) != TYPE_ARRAY or typeof(x["streams"]) != TYPE_DICTIONARY \
+			or typeof(x["environment"]) != TYPE_DICTIONARY or typeof(x["ocean"]) != TYPE_DICTIONARY \
+			or typeof(x["game"]) != TYPE_DICTIONARY or typeof(x["sim"]) != TYPE_DICTIONARY \
+			or typeof(x["best_track"]) != TYPE_DICTIONARY or typeof(x["session_start"]) != TYPE_DICTIONARY:
+		return {"ok": false, "error": "快照字段类型不对"}
+	if SeedStreams.text_to_seed(x.get("master_seed", ""), -1) < 0:
+		return {"ok": false, "error": "快照 master_seed 非法"}
+	return {"ok": true, "error": ""}
+
+
+## 读档：**全部解析/校验通过后才提交到当前 sim**；任何失败当前局保持原样。
+static func _snapshot_valid_bool(d: Variant) -> bool:
+	return bool(validate_snapshot(d).get("ok", false))
+
+
+## 固定单槽 `saves/snapshot.json` 的保存/读取（原子写；读主档失败会尝试 .bak 并带 warning）。
+func save_snapshot_file(path: String) -> Dictionary:
+	var d := create_snapshot()
+	var w := AtomicJsonClass.write_json(path, d, Callable(load("res://scripts/TyphoonSim.gd"), "_snapshot_valid_bool"))
+	if not bool(w.get("ok", false)):
+		return {"ok": false, "error": "快照写入失败：" + str(w.get("error", ""))}
+	return {"ok": true, "error": ""}
+
+
+static func read_snapshot_file(path: String) -> Dictionary:
+	var r := AtomicJsonClass.read_json(path, Callable(load("res://scripts/TyphoonSim.gd"), "_snapshot_valid_bool"))
+	return r
+
+
+func apply_snapshot(d: Variant) -> Dictionary:
+	var v := validate_snapshot(d)
+	if not bool(v.get("ok", false)):
+		return v
+	var x: Dictionary = d
+	var new_streams := SeedStreams.new()
+	if not new_streams.from_dict(x["streams"]):
+		return {"ok": false, "error": "streams 校验失败"}
+	var new_seed := SeedStreams.text_to_seed(x["master_seed"], -1)
+	if new_seed < 0:
+		return {"ok": false, "error": "master_seed 非法"}
+
+	# --- storms：先建临时对象，全部成功才提交 ---
+	var storm_arr: Array = x["storms"]
+	var new_storms: Array[Storm] = []
+	for i in storm_arr.size():
+		if typeof(storm_arr[i]) != TYPE_DICTIONARY:
+			return {"ok": false, "error": "storms[%d] 不是 object" % i}
+		var sd: Dictionary = storm_arr[i]
+		var st := Storm.new(PackedVector2Array([Vector2.ZERO, Vector2.ONE]), 90, 1)
+		if not st.from_state_dict(sd):
+			return {"ok": false, "error": "storms[%d] 字段缺失/类型错误" % i}
+		var mp := int(sd.get("merge_partner_idx", -1))
+		var ms := int(sd.get("merge_survivor_idx", -1))
+		if mp >= storm_arr.size() or ms >= storm_arr.size():
+			return {"ok": false, "error": "storms[%d] merge 引用越界" % i}
+		new_storms.append(st)
+	for i in new_storms.size():
+		var sd2: Dictionary = storm_arr[i]
+		var mp2 := int(sd2.get("merge_partner_idx", -1))
+		var ms2 := int(sd2.get("merge_survivor_idx", -1))
+		new_storms[i].merge_partner = new_storms[mp2] if mp2 >= 0 else null
+		new_storms[i].merge_survivor = new_storms[ms2] if ms2 >= 0 else null
+
+	# --- environment ---
+	var env_d: Dictionary = x["environment"]
+	if not _json_floats_ok(env_d.get("noise", null)):
+		return {"ok": false, "error": "environment.noise 不是数字数组"}
+	if typeof(env_d.get("day_key", null)) != TYPE_INT and typeof(env_d.get("day_key", null)) != TYPE_FLOAT:
+		return {"ok": false, "error": "environment.day_key 非数字"}
+	var env_rng_test := RandomNumberGenerator.new()
+	if not SeedStreams.rng_from_dict(env_rng_test, env_d.get("rng", {})):
+		return {"ok": false, "error": "environment.rng 校验失败"}
+
+	# --- ocean ---
+	var oc: Dictionary = x["ocean"]
+	for k in ["sst", "sst_base", "dwell_days", "pressure"]:
+		if not _json_floats_ok(oc.get(k, null), Const.CELL_COUNT):
+			return {"ok": false, "error": "ocean.%s 长度/类型不对" % k}
+	if typeof(oc.get("apply_accum_days", null)) != TYPE_INT and typeof(oc.get("apply_accum_days", null)) != TYPE_FLOAT:
+		return {"ok": false, "error": "ocean.apply_accum_days 非数字"}
+	var new_sst := _json_to_floats(oc["sst"])
+	var new_sst_base := _json_to_floats(oc["sst_base"])
+	var new_dwell := _json_to_floats(oc["dwell_days"])
+	var new_pressure := _json_to_floats(oc["pressure"])
+
+	# --- clock / flags / settings ---
+	var ck: Dictionary = x["clock"]
+	for k in ["month", "day", "year", "total_days", "day_accumulator"]:
+		if not ck.has(k) or (typeof(ck[k]) != TYPE_INT and typeof(ck[k]) != TYPE_FLOAT):
+			return {"ok": false, "error": "clock.%s 缺失/类型错误" % k}
+	var cm := int(ck["month"])
+	if cm < 1 or cm > 12 or int(ck["day"]) < 1 or int(ck["day"]) > Const.days_in_month(cm, int(ck.get("year", 1))):
+		return {"ok": false, "error": "clock 日期越界"}
+	var fl: Dictionary = x["flags"]
+	for k in ["multi_mode", "auto_mode", "season_mode", "season_over"]:
+		if typeof(fl.get(k, null)) != TYPE_BOOL:
+			return {"ok": false, "error": "flags.%s 必须是 bool" % k}
+	var stng: Dictionary = x["settings"]
+	if not (typeof(stng.get("mean_sst", null)) in [TYPE_INT, TYPE_FLOAT]) \
+			or typeof(stng.get("pause_timeline", null)) != TYPE_BOOL \
+			or not (typeof(stng.get("season_fixed_month", null)) in [TYPE_INT, TYPE_FLOAT]):
+		return {"ok": false, "error": "settings 字段不对"}
+
+	# --- game records/cursors ---
+	var gd: Dictionary = x["game"]
+	if typeof(gd.get("records", null)) != TYPE_ARRAY:
+		return {"ok": false, "error": "game.records 不是数组"}
+	var new_records: Array[Game.StormRecord] = []
+	for rv in (gd.get("records", []) as Array):
+		if typeof(rv) != TYPE_DICTIONARY:
+			return {"ok": false, "error": "game.records 元素不是 object"}
+		var rec := Game.StormRecord.new()
+		rec.from_dict(rv as Dictionary)
+		new_records.append(rec)
+	if typeof(gd.get("storm_cursors", null)) != TYPE_DICTIONARY \
+			or typeof(gd.get("depression_cursors", null)) != TYPE_DICTIONARY:
+		return {"ok": false, "error": "game 游标不是对象"}
+	for k in ["total_ace", "storm_total", "name_cursor", "session_saved_at"]:
+		if not gd.has(k) or (typeof(gd[k]) != TYPE_INT and typeof(gd[k]) != TYPE_FLOAT):
+			return {"ok": false, "error": "game.%s 缺失/非数字" % k}
+
+	# --- sim references (用新风暴对象临时构建) ---
+	var sm: Dictionary = x["sim"]
+	if typeof(sm.get("pending_deploys", null)) != TYPE_ARRAY \
+			or typeof(sm.get("pair_approach", null)) != TYPE_ARRAY \
+			or typeof(sm.get("pair_eject_cd", null)) != TYPE_ARRAY \
+			or typeof(sm.get("dissolving", null)) != TYPE_ARRAY:
+		return {"ok": false, "error": "sim 引用列表类型不对"}
+	var new_pending: Array[PackedVector2Array] = []
+	for pv in (sm["pending_deploys"] as Array):
+		if not _json_vecs_ok(pv, 2):
+			return {"ok": false, "error": "sim.pending_deploys 路径非法"}
+		new_pending.append(_json_to_vecs(pv))
+	var new_pair_approach: Dictionary = {}
+	for ev in (sm["pair_approach"] as Array):
+		if typeof(ev) != TYPE_DICTIONARY:
+			return {"ok": false, "error": "sim.pair_approach 元素非法"}
+		var ea := int(ev.get("a", -1))
+		var eb := int(ev.get("b", -1))
+		if ea < 0 or eb < 0 or ea >= new_storms.size() or eb >= new_storms.size() or ea == eb:
+			return {"ok": false, "error": "sim.pair_approach 风暴 index 越界"}
+		new_pair_approach[_pair_key(new_storms[ea], new_storms[eb])] = {
+			"hours": float(ev.get("hours", 0.0)), "last_d": float(ev.get("last_d", 1e20)),
+			"rolled": bool(ev.get("rolled", false)),
+		}
+	var new_pair_cd: Dictionary = {}
+	for ev2 in (sm["pair_eject_cd"] as Array):
+		if typeof(ev2) != TYPE_DICTIONARY:
+			return {"ok": false, "error": "sim.pair_eject_cd 元素非法"}
+		var ea2 := int(ev2.get("a", -1))
+		var eb2 := int(ev2.get("b", -1))
+		if ea2 < 0 or eb2 < 0 or ea2 >= new_storms.size() or eb2 >= new_storms.size() or ea2 == eb2:
+			return {"ok": false, "error": "sim.pair_eject_cd 风暴 index 越界"}
+		new_pair_cd[_pair_key(new_storms[ea2], new_storms[eb2])] = float(ev2.get("cd", 0.0))
+	var new_dissolving: Dictionary = {}
+	for dv in (sm["dissolving"] as Array):
+		if typeof(dv) != TYPE_DICTIONARY:
+			return {"ok": false, "error": "sim.dissolving 元素非法"}
+		var di := int(dv.get("idx", -1))
+		if di < 0 or di >= new_storms.size():
+			return {"ok": false, "error": "sim.dissolving 风暴 index 越界"}
+		new_dissolving[new_storms[di]] = float(dv.get("t", 0.0))
+	var sel_i := int(sm.get("selected_idx", -1))
+	if sel_i >= new_storms.size():
+		sel_i = -1
+	var new_trails: Array = x.get("display_trails", []) if typeof(x.get("display_trails", [])) == TYPE_ARRAY else []
+	for i in new_storms.size():
+		if i < new_trails.size() and new_trails[i] != null:
+			var tr: Variant = new_trails[i]
+			if typeof(tr) != TYPE_DICTIONARY or not _json_vecs_ok(tr.get("points", null)) \
+					or not _json_floats_ok(tr.get("intensities", null)) \
+					or typeof(tr.get("phases", null)) != TYPE_ARRAY:
+				return {"ok": false, "error": "display_trails[%d] 非法" % i}
+
+	# --- best_track 校验（临时对象）---
+	var test_bt := BestTrackRecorder.new()
+	if not test_bt.from_snapshot_dict(x["best_track"], new_storms):
+		return {"ok": false, "error": "best_track 字段非法"}
+	var bt_format := str((x["best_track"] as Dictionary).get("format_id", test_bt.format_id))
+	test_bt.format_id = bt_format
+
+	# ======== 全部校验通过 → 提交 ========
+	master_seed = new_seed
+	streams = new_streams
+	Game.master_seed = new_seed
+	EnvField.bind_noise_rng(streams.env_noise_rng)
+	if not EnvField.set_noise_state(env_d):
+		return {"ok": false, "error": "environment 应用失败"}
+	# settings（直接写字段，避免读档时反复落 settings.cfg；再发 changed 让 UI 同步）
+	GameSettings.mean_sst = clampf(float(stng.get("mean_sst", 0.0)), -10.0, 70.0)
+	GameSettings.pause_timeline = bool(stng.get("pause_timeline", false))
+	GameSettings.season_fixed_month = clampi(int(stng.get("season_fixed_month", 1)), 1, 12)
+	GameSettings.start_month = clampi(int(stng.get("start_month", 1)), 1, 12)
+	GameSettings.start_day = clampi(int(stng.get("start_day", 1)), 1, Const.days_in_month(GameSettings.start_month, 1))
+	GameSettings.master_seed_text = str(new_seed)
+	GameSettings.changed.emit()
+	# clock
+	SimClock.month = cm
+	SimClock.day = int(ck["day"])
+	SimClock.year = int(ck.get("year", 1))
+	SimClock.total_days = int(ck["total_days"])
+	SimClock._day_accumulator = float(ck.get("day_accumulator", 0.0))
+	SimClock.idle_boost = bool(ck.get("idle_boost", false))
+	SimClock.clamp_at_year_end = bool(ck.get("clamp_at_year_end", false))
+	SimClock.running = true
+	# flags
+	Game.multi_mode = bool(fl["multi_mode"])
+	Game.auto_mode = bool(fl["auto_mode"])
+	Game.season_mode = bool(fl["season_mode"])
+	auto_mode = bool(fl["auto_mode"])
+	season_mode = bool(fl["season_mode"])
+	season_over = bool(fl["season_over"])
+	_year_finished = int(fl.get("year_finished", 0))
+	paused = false
+	# game
+	Game.records.clear()
+	for rec2 in new_records:
+		Game.records.append(rec2)
+	Game.total_ace = float(gd["total_ace"])
+	Game.storm_total = int(gd["storm_total"])
+	Game.name_cursor = int(gd["name_cursor"])
+	Game.storm_cursors = (gd["storm_cursors"] as Dictionary).duplicate(true)
+	Game.depression_cursors = (gd["depression_cursors"] as Dictionary).duplicate(true)
+	Game._session_saved_at = int(gd["session_saved_at"])
+	Game.session_active = bool(gd.get("session_active", true))
+	# sim scalar
+	next_deploy_day = float(sm.get("next_deploy_day", 0.0))
+	_season_start_total_day = int(sm.get("season_start_total_day", 0))
+	_sim_time_debt_days = float(sm.get("sim_time_debt_days", 0.0))
+	_sim_substeps_total = int(sm.get("sim_substeps_total", 0))
+	_session_start = (x["session_start"] as Dictionary).duplicate(true)
+	# ocean
+	field.sst = new_sst
+	field.sst_base = new_sst_base
+	field.dwell_days = new_dwell
+	field.pressure = new_pressure
+	field._apply_accum_days = float(oc.get("apply_accum_days", 0.0))
+	field.cooling_rates.fill(0.0)
+	field.queue_redraw()
+	# storms + views
+	storms.clear()
+	for st2 in new_storms:
+		storms.append(st2)
+	storm_views.clear()
+	path.clear_track()
+	_cool_touches.clear()
+	_dissolving = new_dissolving
+	_pair_approach = new_pair_approach
+	_pair_eject_cd = new_pair_cd
+	pending_deploys = new_pending
+	selected_storm = new_storms[sel_i] if sel_i >= 0 else null
+	_sfx_state.clear()
+	for i in new_storms.size():
+		var st3: Storm = new_storms[i]
+		var view := path.create_storm_view()
+		storm_views[st3] = view
+		if i < new_trails.size() and new_trails[i] != null:
+			var tr2: Dictionary = new_trails[i]
+			if _json_vecs_ok(tr2["points"]):
+				view.points = _json_to_vecs(tr2["points"])
+			view.intensities = _json_to_floats(tr2["intensities"])
+			view.phases = _json_to_ints(tr2["phases"])
+		view.set_live_position(st3.actual_world_position(), st3.wind_kt,
+			st3.display_phase() as int, st3.sst_here, st3.latitude, st3.subtype_st, st3.northern)
+		_refresh_view_meta(view, st3)
+		var sf := _sfx_of(st3)
+		sf["prev_category"] = int(st3.category)
+		sf["prev_kt"] = float(st3.wind_kt)
+		sf["prev_display_phase"] = int(st3.display_phase())
+		sf["disperse_fired"] = int(st3.display_phase()) == int(Storm.Phase.EXTRATROPICAL)
+		sf["cat_hist"] = []
+	# best track
+	best_track.from_snapshot_dict(x["best_track"], storms)
+	best_track.format_id = bt_format
+	state_changed.emit()
+	return {"ok": true, "error": ""}

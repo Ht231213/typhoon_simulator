@@ -33,12 +33,17 @@ extends CanvasLayer
 const SETTINGS_SCENE := "res://SettingsMenu.tscn"
 ## 导出图片（1.3 ④）：离屏渲染在 TrackExporter 里做
 const TrackExporterClass := preload("res://scripts/TrackExporter.gd")
+const ExperimentPresetClass := preload("res://scripts/ExperimentPreset.gd")
 ## 表格构建器（ACE 存档 / 结算界面共用）
 const AceTableClass := preload("res://scripts/AceTable.gd")
 ## GameRoot 内的节点路径（2026-11-22 布局重构后：View/TopRow/...）
 const PATH_LAYER_PATH := "View/TopRow/MapArea/MapLayer/PathLayer"
 const SIM_PATH := "View/TopRow/MapArea/MapLayer/TyphoonSim"
 var _settings: Control = null
+var _preset_dialog: FileDialog = null
+var _snapshot_save_button: Button = null
+var _snapshot_load_button: Button = null
+var _preset_export_button: Button = null
 
 
 func _ready() -> void:
@@ -49,6 +54,100 @@ func _ready() -> void:
 	menu_button.pressed.connect(_on_menu_pressed)
 	settings_button.pressed.connect(_on_settings_pressed)
 	export_button.pressed.connect(_on_export_pressed)
+	_build_stage1_buttons()
+
+
+## 1.3.1-beta.3 stage1：暂停菜单加「保存进度 / 读取进度」「导出实验预设…」
+func _build_stage1_buttons() -> void:
+	var left := export_button.get_parent() as VBoxContainer
+	if left == null:
+		return
+	var row := HBoxContainer.new()
+	row.name = "SnapshotRow"
+	row.add_theme_constant_override("separation", 8)
+	_snapshot_save_button = Button.new()
+	_snapshot_save_button.text = "保存进度"
+	_snapshot_save_button.custom_minimum_size = Vector2(0, 44)
+	_snapshot_save_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_snapshot_save_button.tooltip_text = "把当前局（日历/风暴/海洋/种子/编号游标）保存到 saves/snapshot.json（原子写）"
+	_snapshot_save_button.pressed.connect(_on_snapshot_save_pressed)
+	row.add_child(_snapshot_save_button)
+	_snapshot_load_button = Button.new()
+	_snapshot_load_button.text = "读取进度"
+	_snapshot_load_button.custom_minimum_size = Vector2(0, 44)
+	_snapshot_load_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_snapshot_load_button.tooltip_text = "读取 saves/snapshot.json（主档坏时尝试 .bak 并提示）"
+	_snapshot_load_button.pressed.connect(_on_snapshot_load_pressed)
+	row.add_child(_snapshot_load_button)
+	left.add_child(row)
+	left.move_child(row, menu_button.get_index())
+	_preset_export_button = Button.new()
+	_preset_export_button.text = "导出实验预设…"
+	_preset_export_button.custom_minimum_size = Vector2(0, 44)
+	_preset_export_button.tooltip_text = "把本局开局条件 + 当前活跃路径导出为可分享 .json（同初始条件复现）"
+	_preset_export_button.pressed.connect(_on_preset_export_pressed)
+	left.add_child(_preset_export_button)
+	left.move_child(_preset_export_button, menu_button.get_index())
+
+
+func _snapshot_path() -> String:
+	return Game.save_path_absolute().get_base_dir().path_join("snapshot.json")
+
+
+func _show_hint(text_value: String) -> void:
+	hint_label.text = text_value
+	hint_label.visible = true
+
+
+func _on_snapshot_save_pressed() -> void:
+	var sim := _game_node(SIM_PATH) as TyphoonSim
+	if sim == null:
+		_show_hint("保存失败：找不到 TyphoonSim")
+		return
+	var r := sim.save_snapshot_file(_snapshot_path())
+	if bool(r.get("ok", false)):
+		_show_hint("已保存进度 → %s" % _snapshot_path())
+	else:
+		_show_hint("保存失败：" + str(r.get("error", "")))
+
+
+func _on_snapshot_load_pressed() -> void:
+	var r := TyphoonSim.read_snapshot_file(_snapshot_path())
+	if not bool(r.get("ok", false)):
+		_show_hint("读取失败：" + str(r.get("error", "")))
+		return
+	Game.pending_snapshot = r.get("data", {})
+	Game.pending_snapshot_warning = str(r.get("error", "")) if bool(r.get("from_backup", false)) else ""
+	get_tree().paused = false
+	get_tree().change_scene_to_file("res://GameRoot.tscn")
+
+
+func _on_preset_export_pressed() -> void:
+	if _preset_dialog == null:
+		_preset_dialog = FileDialog.new()
+		_preset_dialog.title = "导出实验预设 (.json)"
+		_preset_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+		_preset_dialog.access = FileDialog.ACCESS_FILESYSTEM
+		_preset_dialog.filters = PackedStringArray(["*.json ; 实验预设"])
+		var pdir := Game.save_path_absolute().get_base_dir().path_join("presets")
+		DirAccess.make_dir_recursive_absolute(pdir)
+		_preset_dialog.current_dir = pdir
+		_preset_dialog.current_file = "typhoon_preset_%s.json" % Time.get_datetime_string_from_system().replace(":", "-").replace(" ", "_")
+		_preset_dialog.file_selected.connect(_on_preset_export_file_selected)
+		add_child(_preset_dialog)
+	_preset_dialog.popup_centered(Vector2i(760, 520))
+
+
+func _on_preset_export_file_selected(path: String) -> void:
+	var sim := _game_node(SIM_PATH) as TyphoonSim
+	if sim == null:
+		_show_hint("导出失败：找不到 TyphoonSim")
+		return
+	var r := ExperimentPresetClass.export_file(path, sim)
+	if bool(r.get("ok", false)):
+		_show_hint("已导出实验预设 → %s" % path)
+	else:
+		_show_hint("导出失败：" + str(r.get("error", "")))
 
 
 func _unhandled_input(event: InputEvent) -> void:

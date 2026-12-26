@@ -1,4 +1,5 @@
 extends Control
+const TyphoonSimClass := preload("res://scripts/TyphoonSim.gd")
 ## 开始菜单。
 ##
 ## 保留原工程的布局（Sprite2D 背景 + 半透明遮罩 + 锚点定位的按钮），只做了加法：
@@ -73,7 +74,54 @@ func _ready() -> void:
 
 	app_settings.on_closed = _on_app_settings_closed
 	app_settings.visible = false
+	_build_snapshot_button()
 	single_button.grab_focus()
+
+
+## 1.3.1-beta.3 stage1：标题画面「读取进度」固定单槽 saves/snapshot.json
+func _build_snapshot_button() -> void:
+	var btn := Button.new()
+	btn.name = "ButtonLoadSnapshot"
+	btn.text = "读取进度"
+	btn.anchor_left = 0.68
+	btn.anchor_top = 0.835
+	btn.anchor_right = 0.88
+	btn.anchor_bottom = 0.895
+	btn.offset_left = 0.0
+	btn.offset_top = 0.0
+	btn.offset_right = 0.0
+	btn.offset_bottom = 0.0
+	btn.add_theme_font_size_override("font_size", 24)
+	btn.tooltip_text = "读取 saves/snapshot.json（主档损坏时会尝试 .bak 并提示）"
+	btn.pressed.connect(_on_load_snapshot_pressed)
+	add_child(btn)
+	var status := Label.new()
+	status.name = "SnapshotStatus"
+	status.anchor_left = 0.60
+	status.anchor_top = 0.90
+	status.anchor_right = 0.96
+	status.anchor_bottom = 0.96
+	status.offset_left = 0.0
+	status.offset_top = 0.0
+	status.offset_right = 0.0
+	status.offset_bottom = 0.0
+	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status.add_theme_font_size_override("font_size", 15)
+	add_child(status)
+
+
+func _on_load_snapshot_pressed() -> void:
+	var path := Game.save_path_absolute().get_base_dir().path_join("snapshot.json")
+	var r := TyphoonSimClass.read_snapshot_file(path)
+	var status := get_node_or_null("SnapshotStatus") as Label
+	if not bool(r.get("ok", false)):
+		if status != null:
+			status.text = "读取失败：" + str(r.get("error", ""))
+		return
+	Game.pending_snapshot = r.get("data", {})
+	Game.pending_snapshot_warning = str(r.get("error", "")) if bool(r.get("from_backup", false)) else ""
+	get_tree().change_scene_to_file("res://GameRoot.tscn")
 
 
 

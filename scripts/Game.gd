@@ -1,10 +1,23 @@
 extends Node
+
+const AtomicJson := preload("res://scripts/AtomicJson.gd")
 ## [autoload: Game] 一局游戏的状态、设置、存档。
 ##
 ## 负责三件事：
 ##   ① 保存「玩家在开始菜单选的设置」，让场景切换后还能读到
 ##   ② 一局模拟里的统计数据（台风战报列表、总 ACE）
 ##   ③ 把 ACE 成绩写入游戏目录下的 saves/
+
+## 存档读写错误（1.3.1-beta.3 stage1）：UI 可连接这个信号显示；也会存在 last_save_error。
+signal save_error(message: String)
+var last_save_error := ""
+var last_save_from_backup := false
+## 1.3.1-beta.3 stage1：开始面板导入的实验预设暂存（开局由 TyphoonSim 消费）
+var pending_preset_paths: Array = []
+## 1.3.1-beta.3 stage1：标题「读取进度」/暂停读取：重载 GameRoot 后由 TyphoonSim 消费
+var pending_snapshot: Dictionary = {}
+## 读档来自 .bak 时的提示（由 TyphoonSim._ready 消费并 notice）
+var pending_snapshot_warning := ""
 
 # ============================ 设置 ============================
 ## 模拟模式。对应设置界面的下拉框。
@@ -72,6 +85,8 @@ class StormRecord extends RefCounted:
 	var duration_days := 0.0
 	## 每场结束时生成的路径小图（相对 saves/ 的路径，如 "path_img/123_01.png"）；旧存档没有该字段。
 	var path_image := ""
+	## 1.3.1-beta.3 stage1：本场风暴自己的种子（十进制字符串存盘，防 JSON 丢精度）。
+	var seed := 0
 	## 本局是否出现过副热带子状态（列表显示 ST 用）
 	var reached_st := false
 	## 1.3.1-beta.3：生成该记录的规则版本。旧存档没有此字段 → 视为「旧规则」（不重算）。
@@ -90,12 +105,30 @@ class StormRecord extends RefCounted:
 			"path_image": path_image,
 			"reached_st": reached_st,
 			"rules_version": rules_version,
+			"seed": str(seed),
 		}
+
+	## 1.3.1-beta.3 stage1：快照/读取存档时显式读回；缺失字段用默认值（旧档兼容）。
+	func from_dict(d: Dictionary) -> void:
+		storm_name = str(d.get("name", storm_name))
+		number_text = str(d.get("number", number_text))
+		peak_wind_kt = float(d.get("peak_kt", peak_wind_kt))
+		min_pressure = float(d.get("min_pressure", min_pressure))
+		ace = float(d.get("ace", ace))
+		start_day = float(d.get("start_day", start_day))
+		end_day = float(d.get("end_day", end_day))
+		duration_days = float(d.get("duration_days", duration_days))
+		path_image = str(d.get("path_image", path_image))
+		reached_st = bool(d.get("reached_st", reached_st))
+		rules_version = str(d.get("rules_version", rules_version))
+		seed = str(d.get("seed", "0")).to_int()
 
 ## 本局所有已结束的台风
 var records: Array[StormRecord] = []
 ## 本局累计 ACE（每场台风「正常结束」时累加；点「停止模拟」的不计入）
 var total_ace := 0.0
+## 1.3.1-beta.3 stage1：本局主种子（由 TyphoonSim._ready 设置；旧 session 无此字段）。
+var master_seed := 0
 ## 台风总计数：只统计「正常结束」的台风，与编号系统分开管理。
 ## 对应原工程的「台风名累计」，是命名/统计用的总场次。
 ## 它跨局累计（不随 begin_session 清零），点「停止模拟」的也不增加。
@@ -226,23 +259,35 @@ func save_path_absolute() -> String:
 	return save_path()
 
 
+func _validate_save_data(data: Variant) -> bool:
+	if typeof(data) != TYPE_DICTIONARY:
+		return false
+	var d: Dictionary = data
+	if d.has("categories") and typeof(d["categories"]) != TYPE_DICTIONARY:
+		return false
+	return true
+
+
 func load_save() -> Dictionary:
-	if not FileAccess.file_exists(save_path()):
+	var path := save_path()
+	var res := AtomicJson.read_json(path, Callable(self, "_validate_save_data"))
+	last_save_error = str(res.get("error", ""))
+	last_save_from_backup = bool(res.get("from_backup", false))
+	if bool(res.get("ok", false)):
+		var data: Dictionary = res.get("data", {})
+		if not data.has("categories"):
+			data["categories"] = {}
+		if last_save_error != "":
+			push_warning("ACE " + last_save_error)
+			save_error.emit("ACE " + last_save_error)
+		return data
+	if bool(res.get("missing", false)):
+		last_save_error = ""
 		return {"version": 1, "categories": {}}
-	var f := FileAccess.open(save_path(), FileAccess.READ)
-	if f == null:
-		push_warning("无法读取存档：%s" % save_path())
-		return {"version": 1, "categories": {}}
-	var text := f.get_as_text()
-	f.close()
-	var parsed: Variant = JSON.parse_string(text)
-	if typeof(parsed) != TYPE_DICTIONARY:
-		push_warning("存档格式损坏，已忽略：%s" % save_path())
-		return {"version": 1, "categories": {}}
-	var data: Dictionary = parsed
-	if not data.has("categories"):
-		data["categories"] = {}
-	return data
+	last_save_error = "ACE " + str(res.get("error", "存档读取失败"))
+	push_warning(last_save_error)
+	save_error.emit(last_save_error)
+	return {"version": 1, "categories": {}}
 
 
 ## 把本局成绩追加进存档，返回是否成功
@@ -268,6 +313,7 @@ func persist_session_progress() -> bool:
 		"saved_at": _session_saved_at,
 		"mode": mode_label(),
 		"rules_version": Const.RULES_VERSION,
+		"master_seed": str(master_seed),
 		"total_ace": snappedf(total_ace, 0.0001),
 		"storm_count": records.size(),
 		"storms": storms,
@@ -284,12 +330,14 @@ func persist_session_progress() -> bool:
 	categories[category] = list
 	data["categories"] = categories
 
-	var f := FileAccess.open(save_path(), FileAccess.WRITE)
-	if f == null:
-		push_error("无法写入存档：%s" % save_path())
+	var wres := AtomicJson.write_json(save_path(), data, Callable(self, "_validate_save_data"))
+	if not bool(wres.get("ok", false)):
+		last_save_error = "ACE 存档写入失败：" + str(wres.get("error", ""))
+		push_error(last_save_error)
+		save_error.emit(last_save_error)
 		return false
-	f.store_string(JSON.stringify(data, "\t"))
-	f.close()
+	last_save_error = ""
+	last_save_from_backup = false
 	return true
 
 

@@ -12,6 +12,7 @@ const ROWS: Array = [
 	["F3 + T", "海温色块查看：1° 环境场 + 偏移 − 冷水坑（不开关探针）"],
 	["F3 + Q", "打开 / 关闭本「快捷键」窗口"],
 	["F3 + W", "全图风切变强度叠层（1° 场，再按一次关闭）"],
+	["F3 + D", "强度倾向诊断：为什么增强/减弱（同一模型分项，可展开全部数字）"],
 	["F4", "循环切换掩膜可视化（陆地 / 山区 / 水深）"],
 	["F5", "循环：陆地格子 → 全部格子 → 关"],
 	["F6", "调试作弊面板（需 config 允许 allow_debug_cheats）"],
@@ -82,7 +83,7 @@ func _build() -> void:
 	vbox.add_child(title)
 
 	var hint := Label.new()
-	hint.text = "F3 单按 = 探针；F3 + C/T/Q/W = 同时按住（无等待时间）。F3+T 只切海温色块。"
+	hint.text = "F3 单按 = 探针；F3 + C/T/Q/W/D = 同时按住（无等待时间）。F3+T 只切海温色块；F3+D 看强度倾向。"
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.add_theme_font_size_override("font_size", 14)
 	hint.add_theme_color_override("font_color", Color(0.66, 0.74, 0.85, 1))

@@ -20,10 +20,13 @@ const BASE_RATE_DAY := {
 	"land80": -151.217412,
 	"trop_erc_collapse": -57.142857,
 }
+## 改前基线中的固定状态 rate（seed42）仍逐位保持；
+## 1000 帧 30Hz 全路径因 stage1 拆分子流（旧单一 RNG 混用强度/ERC/投放）**重录一次**：
+## master_seed="1101"（旧 sim._rng.seed=1101 的单流序列已不再等价，这是可复现性改造的预期变化）。
 const BASE_PATH_CHECKS := {
-	120: {"wind": 49.399331, "lat": 10.631580, "lon": 147.894745, "sst": 29.414243, "shear": 15.792979},
-	600: {"wind": 112.729578, "lat": 13.285713, "lon": 139.285706, "sst": 29.343578, "shear": 13.016729},
-	1000: {"wind": 144.872808, "lat": 17.138885, "lon": 129.888885, "sst": 28.908062, "shear": 20.053034},
+	120: {"wind": 49.870847, "lat": 10.631580, "lon": 147.894745, "sst": 29.414243, "shear": 15.280060},
+	600: {"wind": 112.497927, "lat": 13.285713, "lon": 139.285706, "sst": 29.343578, "shear": 22.128381},
+	1000: {"wind": 139.912507, "lat": 17.138885, "lon": 129.888885, "sst": 28.908062, "shear": 13.200158},
 }
 const BASE_SST_SUM := 3911.850002
 const BASE_DWELL_TICKS_SUM := 45.0
@@ -118,13 +121,12 @@ func _build_waypoints() -> PackedVector2Array:
 func _setup_seeded_path_env() -> void:
 	GameSettings.pause_timeline = true
 	GameSettings.season_fixed_month = 10
+	# stage1：主种子固定 → TyphoonSim 派生各子流；EnvField 会绑定 env_noise_rng 并重置噪声
+	GameSettings.master_seed_text = "1101"
 	EnvFieldClass.reset_cache()
-	EnvFieldClass._noise_rng.seed = 1101 * 7919 + 17
-	EnvFieldClass._noise_rng_ready = true
 
 
 func _deploy_controlled(gr: Node) -> Storm:
-	gr.sim._rng.seed = 1101
 	SimClock.set_date(10, 1)
 	var ok: bool = gr.sim.deploy_manual_storm(_build_waypoints())
 	_ok(ok and gr.sim.storms.size() == 1, "controlled path deploy")
@@ -178,11 +180,11 @@ func _test_wind_rates_match_legacy_baseline() -> void:
 	for c in cases:
 		var s: Storm = _new_storm_case(float(c[1]), float(c[2]), float(c[3]), float(c[4]),
 			int(c[5]), bool(c[6]), int(c[7]), float(c[8]))
-		sim._rng.seed = 42
+		s.intensity_rng.seed = 42
 		var r: float = sim._wind_delta_rate(s)
 		var want: float = float(BASE_RATE_DAY[str(c[0])])
 		_close(r, want, 0.0002, "legacy per-tick ×120 → kt/day: %s" % str(c[0]))
-		_ok(sim._rng.state == -7241164485835012184, "RNG draw order/state matches baseline: %s" % str(c[0]))
+		_ok(s.intensity_rng.state == -7241164485835012184, "RNG draw order/state matches baseline: %s" % str(c[0]))
 	await _free_game(gr)
 
 
@@ -192,16 +194,16 @@ func _test_coriolis_symmetry() -> void:
 	for wind in [20.0, 100.0]:
 		var n: Storm = _new_storm_case(wind, 29.0, 10.0, 1.0, 0, false, 0, 0.0, true)
 		var s: Storm = _new_storm_case(wind, 29.0, 10.0, -1.0, 0, false, 0, 0.0, false)
-		sim._rng.seed = 7
+		n.intensity_rng.seed = 7
 		var rn: float = sim._wind_delta_rate(n)
-		sim._rng.seed = 7
+		s.intensity_rng.seed = 7
 		var rs: float = sim._wind_delta_rate(s)
 		_close(rn, rs, 0.000001, "coriolis north/south symmetric at |lat|=1 wind=%.0f" % wind)
 		var n3: Storm = _new_storm_case(wind, 29.0, 10.0, 3.0, 0, false, 0, 0.0, true)
 		var s3: Storm = _new_storm_case(wind, 29.0, 10.0, -3.0, 0, false, 0, 0.0, false)
-		sim._rng.seed = 7
+		n3.intensity_rng.seed = 7
 		var rn3: float = sim._wind_delta_rate(n3)
-		sim._rng.seed = 7
+		s3.intensity_rng.seed = 7
 		var rs3: float = sim._wind_delta_rate(s3)
 		_close(rn3, rs3, 0.000001, "coriolis north/south symmetric at |lat|=3 wind=%.0f" % wind)
 		# 在 |lat|<2 的科氏项必须是负的（削弱）：与同时刻无科氏（lat=3）比较应更小
@@ -481,8 +483,12 @@ func _state_of(gr: Node, s: Storm) -> Dictionary:
 		"sst": s.sst_here,
 		"shear": s.shear,
 		"ace": s.ace,
-		"storm_rng": s._rng.state,
-		"sim_rng": gr.sim._rng.state,
+		"storm_intensity_rng": s.intensity_rng.state,
+		"storm_transition_rng": s.transition_rng.state,
+		"storm_erc_rng": s.erc_rng.state,
+		"env_noise_rng": gr.sim.streams.env_noise_rng.state,
+		"merge_rng": gr.sim.streams.merge_rng.state,
+		"spawn_rng": gr.sim.streams.spawn_rng.state,
 		"total_days": SimClock.total_days,
 		"day_accum": SimClock._day_accumulator,
 		"sst_sum": _sst_sum(gr.field),
@@ -499,7 +505,8 @@ func _compare_state(a: Dictionary, b: Dictionary, tag: String) -> void:
 	_ok(int(a["total_days"]) == int(b["total_days"]), tag + " total_days equal")
 	for k in ["wind", "lat", "lon", "sst", "shear", "ace", "day_accum", "sst_sum", "seg_progress"]:
 		_close(float(a[k]), float(b[k]), 1e-8, tag + " " + str(k))
-	for k in ["sim_rng", "storm_rng", "segment", "storm_number", "name_cursor"]:
+	for k in ["storm_intensity_rng", "storm_transition_rng", "storm_erc_rng", "env_noise_rng",
+			"merge_rng", "spawn_rng", "segment", "storm_number", "name_cursor"]:
 		_ok(str(a[k]) == str(b[k]), tag + " %s equal (got %s vs %s)" % [k, str(a[k]), str(b[k])])
 	_ok(bool(a["name_committed"]) == bool(b["name_committed"]), tag + " name_committed equal")
 
@@ -507,7 +514,6 @@ func _compare_state(a: Dictionary, b: Dictionary, tag: String) -> void:
 func _test_seconds_per_day_and_pause() -> void:
 	print("TEST pause clears debt")
 	var gr: Node = await _new_game()
-	gr.sim._rng.seed = 5
 	gr.sim.paused = false
 	gr.sim._physics_process(1.0 / 30.0)
 	var before: int = gr.sim._sim_substeps_total

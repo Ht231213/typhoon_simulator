@@ -6,11 +6,14 @@
 - PowerShell 7：`pwsh -File tools/test.ps1`
 - 指定 Godot：`... -Godot "C:\path\godot.exe"`，或设环境变量 `GODOT`。
 
-测试入口：`test_stage0.gd` / `test_stage0.tscn`（runner 退出码：0=全过，非0=有失败或脚本错误）。
-覆盖矩阵（评审 §3.4 + 追加）：
+测试入口（`tools/test.ps1` 依次跑两个场景；runner 退出码：0=全过，非0=有失败或脚本错误）：
+- `test_stage0.gd` / `test_stage0.tscn`：265+ checks（含后续追加的洋区集成/兼容检查，当前 285）
+- `test_stage1.gd` / `test_stage1.tscn`：116 checks（种子子流/预设/快照/原子写/诊断）
+
+### stage0 覆盖
 
 1. 30 / 60 / 100 / 144 Hz 调度→同样 1 模拟日状态一致（wind/lat/lon/sst/shear/ACE/RNG）；`seconds_per_day` 只改真实时间换算；暂停清债务；掉帧丢债务（慢放）。
-2. 改前 30Hz 基线：9 个固定状态 `_wind_delta_rate` 的 per-tick×120 = kt/天；1000 帧受控路径的 wind/lat/lon/sst/shear/sst_sum/dwell 对照。
+2. 改前 30Hz 基线：9 个固定状态 `_wind_delta_rate` 的 per-tick×120 = kt/天仍逐位保持；1000 帧全路径因 stage1 拆分子流**重录一次**（master_seed "1101"），对照 wind/lat/lon/sst/shear/sst_sum/dwell。
 3. 科氏 `|lat|<2` 两半球对称。
 4. ACE：20kt TD（哪怕 peak 曾 C5）不加；100kt EX 不加；33.5 加未取整 33.5²×1e-4=0.112225；33.4 不加。
 5. 阈值边界 33.4/33.5、63.4/63.5、136.4/136.5；`is_tropical_storm` 统一；编号/命名用同一个 TS 判据；旧 30kt/33kt 门槛已退役。

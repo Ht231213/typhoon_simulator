@@ -1,4 +1,5 @@
 extends RefCounted
+const SeedStreams := preload("res://scripts/SeedStreams.gd")
 ## 1.3.1（2026-12-21）：1° 环境场（SST + 垂直风切变）12 个月，月间线性插值。
 ##
 ## 数据：`res://assets/env/manifest.json` + 12 帧 PNG/变量（100×80，row0=最北，col0=最西）。
@@ -264,6 +265,45 @@ static func shear(lat: float, lon: float, month_frac: float) -> float:
 
 
 # ============================ 风切变 AR(1) 天气扰动 ============================
+
+## 1.3.1-beta.3 stage1：会话开始时由 TyphoonSim 注入主种子派生的 env_noise_rng；
+## 重置 AR(1) 噪声状态，保证同种子新局可复现（不再沿用上个场景的静态噪声）。
+static func bind_noise_rng(rng: RandomNumberGenerator) -> void:
+	_noise_rng = rng
+	_noise_rng_ready = true
+	_noise = PackedFloat32Array()
+	_noise_day_key = -99999999
+
+
+## 快照用：显式 DTO（噪声 8000 格 + day key + RNG seed/state）
+static func get_noise_state() -> Dictionary:
+	var arr: Array = []
+	arr.resize(_noise.size())
+	for i in _noise.size():
+		arr[i] = float(_noise[i])
+	return {"noise": arr, "day_key": _noise_day_key, "rng": SeedStreams.rng_to_dict(_noise_rng)}
+
+
+static func set_noise_state(d: Dictionary) -> bool:
+	var raw: Variant = d.get("noise", null)
+	if typeof(raw) != TYPE_ARRAY:
+		return false
+	var arr: Array = raw
+	var packed := PackedFloat32Array()
+	packed.resize(arr.size())
+	for i in arr.size():
+		if typeof(arr[i]) != TYPE_FLOAT and typeof(arr[i]) != TYPE_INT:
+			return false
+		packed[i] = float(arr[i])
+	var rng := _noise_rng
+	if not SeedStreams.rng_from_dict(rng, d.get("rng", {})):
+		return false
+	_noise_rng = rng
+	_noise = packed
+	_noise_day_key = int(d.get("day_key", -99999999))
+	_noise_rng_ready = true
+	return true
+
 
 static func _ensure_noise_rng() -> void:
 	if not _noise_rng_ready:

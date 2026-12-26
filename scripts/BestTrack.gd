@@ -371,3 +371,60 @@ func _write_file(path: String, year_tracks: Array[Dictionary], write_year: int) 
 
 func track_count() -> int:
 	return tracks.size() + _active.size()
+
+
+## 1.3.1-beta.3 stage1：局中快照用显式 DTO（active 的 storm_id → storm 数组 index）。
+func to_snapshot_dict(idx_by_id: Dictionary) -> Dictionary:
+	var act: Array = []
+	for t in _active:
+		var d: Dictionary = (t as Dictionary).duplicate(true)
+		var sid := int(d.get("storm_id", 0))
+		d.erase("storm_id")
+		d["storm_idx"] = int(idx_by_id.get(sid, -1))
+		act.append(d)
+	return {
+		"format_id": format_id,
+		"recording": recording,
+		"year_index": year_index,
+		"tracks": tracks.duplicate(true),
+		"active": act,
+		"_pending_flush_year": _pending_flush_year,
+		"_pending_flush_dir": _pending_flush_dir,
+		"last_written_path": last_written_path,
+		"last_dir_was_fallback": last_dir_was_fallback,
+	}
+
+
+func from_snapshot_dict(d: Dictionary, storms: Array) -> bool:
+	if typeof(d) != TYPE_DICTIONARY:
+		return false
+	if typeof(d.get("tracks", null)) != TYPE_ARRAY or typeof(d.get("active", null)) != TYPE_ARRAY:
+		return false
+	var act: Array[Dictionary] = []
+	for tv in (d.get("active", []) as Array):
+		if typeof(tv) != TYPE_DICTIONARY:
+			return false
+		var t: Dictionary = (tv as Dictionary).duplicate(true)
+		var idx := int(t.get("storm_idx", -1))
+		t.erase("storm_idx")
+		if idx >= 0 and idx < storms.size():
+			t["storm_id"] = (storms[idx] as Storm).get_instance_id()
+		else:
+			continue
+		act.append(t)
+	recording = bool(d.get("recording", recording))
+	year_index = int(d.get("year_index", year_index))
+	var new_tracks: Array[Dictionary] = []
+	for trv in (d.get("tracks", []) as Array):
+		if typeof(trv) != TYPE_DICTIONARY:
+			return false
+		new_tracks.append((trv as Dictionary).duplicate(true))
+	tracks = new_tracks
+	_active = act
+	_pending_flush_year = int(d.get("_pending_flush_year", 0))
+	_pending_flush_dir = str(d.get("_pending_flush_dir", ""))
+	last_written_path = str(d.get("last_written_path", ""))
+	last_dir_was_fallback = bool(d.get("last_dir_was_fallback", false))
+	format_id = str(d.get("format_id", format_id))
+	_live_paths = {}
+	return true

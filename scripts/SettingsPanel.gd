@@ -26,6 +26,15 @@ enum PlayMode { SINGLE, MULTI, CINEMATIC }
 @onready var cancel_button: Button = %CancelButton
 @onready var hint_label: Label = %HintLabel
 
+# 1.3.1-beta.3 stage1：主种子 + 起始日期（可复现性）
+var seed_edit: LineEdit = null
+var seed_random_button: Button = null
+var start_month_spin: SpinBox = null
+var start_day_spin: SpinBox = null
+var preset_import_button: Button = null
+var preset_dialog: FileDialog = null
+const ExperimentPresetClass := preload("res://scripts/ExperimentPreset.gd")
+
 const GAME_SCENE := "res://GameRoot.tscn"
 
 ## 取消时回调（由开始菜单传入）
@@ -40,8 +49,131 @@ func _ready() -> void:
 	cinematic_settings_button.pressed.connect(func() -> void: settings_requested.emit())
 	confirm_button.pressed.connect(_on_confirm)
 	cancel_button.pressed.connect(_on_cancel)
+	_build_repro_rows()
 	visible = false
 	_update_description()
+
+
+## 开始面板的「可复现性」行：主种子 LineEdit + 随机按钮；起始日期 月/日。
+func _build_repro_rows() -> void:
+	var left := mode_option.get_parent().get_parent() as VBoxContainer
+	if left == null:
+		return
+	var seed_row := HBoxContainer.new()
+	seed_row.name = "SeedRow"
+	seed_row.add_theme_constant_override("separation", 8)
+	var seed_label := Label.new()
+	seed_label.text = "主种子"
+	seed_row.add_child(seed_label)
+	seed_edit = LineEdit.new()
+	seed_edit.name = "SeedEdit"
+	seed_edit.placeholder_text = "留空 = 每局随机"
+	seed_edit.custom_minimum_size = Vector2(185, 0)
+	seed_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	seed_edit.text = str(GameSettings.master_seed_text)
+	seed_edit.tooltip_text = "十进制整数；留空 = 每次新开局随机。此局实际主种子会显示在侧栏。"
+	seed_edit.text_submitted.connect(func(_t: String) -> void: _update_description())
+	seed_row.add_child(seed_edit)
+	seed_random_button = Button.new()
+	seed_random_button.text = "随机"
+	seed_random_button.tooltip_text = "填入一个随机主种子"
+	seed_random_button.pressed.connect(_on_seed_random_pressed)
+	seed_row.add_child(seed_random_button)
+	left.add_child(seed_row)
+	# 起始日期
+	var date_row := HBoxContainer.new()
+	date_row.name = "StartDateRow"
+	date_row.add_theme_constant_override("separation", 8)
+	var date_label := Label.new()
+	date_label.text = "起始日期"
+	date_row.add_child(date_label)
+	start_month_spin = SpinBox.new()
+	start_month_spin.min_value = 1
+	start_month_spin.max_value = 12
+	start_month_spin.step = 1
+	start_month_spin.value = clampi(GameSettings.start_month, 1, 12)
+	start_month_spin.custom_minimum_size = Vector2(70, 0)
+	start_month_spin.tooltip_text = "新一局开始的月份"
+	start_month_spin.value_changed.connect(_on_start_date_changed)
+	date_row.add_child(start_month_spin)
+	date_row.add_child(_mini_label("月"))
+	start_day_spin = SpinBox.new()
+	start_day_spin.min_value = 1
+	start_day_spin.max_value = Const.days_in_month(clampi(GameSettings.start_month, 1, 12), 1)
+	start_day_spin.step = 1
+	start_day_spin.value = clampi(GameSettings.start_day, 1, int(start_day_spin.max_value))
+	start_day_spin.custom_minimum_size = Vector2(70, 0)
+	start_day_spin.tooltip_text = "新一局开始的日（按公历当月天数）"
+	start_day_spin.value_changed.connect(_on_start_date_changed)
+	date_row.add_child(start_day_spin)
+	date_row.add_child(_mini_label("日（公历）"))
+	left.add_child(date_row)
+	var preset_row := HBoxContainer.new()
+	preset_row.name = "PresetRow"
+	preset_row.add_theme_constant_override("separation", 8)
+	preset_import_button = Button.new()
+	preset_import_button.text = "导入预设…"
+	preset_import_button.tooltip_text = "导入 .json 实验预设：恢复起始日期 / 海温偏移 / 固定季节 / 模式 / 主种子 / 路径点"
+	preset_import_button.pressed.connect(_on_preset_import_pressed)
+	preset_row.add_child(preset_import_button)
+	left.add_child(preset_row)
+
+
+func _on_preset_import_pressed() -> void:
+	if preset_dialog == null:
+		preset_dialog = FileDialog.new()
+		preset_dialog.title = "导入实验预设 (.json)"
+		preset_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+		preset_dialog.access = FileDialog.ACCESS_FILESYSTEM
+		preset_dialog.filters = PackedStringArray(["*.json ; 实验预设"])
+		preset_dialog.current_dir = OS.get_executable_path().get_base_dir().path_join("saves").path_join("presets")
+		preset_dialog.file_selected.connect(_on_preset_file_selected)
+		add_child(preset_dialog)
+	preset_dialog.popup_centered(Vector2i(760, 520))
+
+
+func _on_preset_file_selected(path: String) -> void:
+	var r := ExperimentPresetClass.import_file(path)
+	if not bool(r.get("ok", false)):
+		hint_label.text = "导入预设失败：" + str(r.get("error", ""))
+		return
+	var d: Dictionary = r["data"]
+	ExperimentPresetClass.apply_settings(d)
+	if seed_edit != null:
+		seed_edit.text = str(d.get("seed", ""))
+	if start_month_spin != null and start_day_spin != null:
+		start_month_spin.value = int((d.get("start", {}) as Dictionary).get("month", 1))
+		start_day_spin.value = int((d.get("start", {}) as Dictionary).get("day", 1))
+	mode_option.select(1 if str(d.get("mode", "single")) == "multi" else 0)
+	auto_check.set_pressed_no_signal(bool(d.get("auto", false)))
+	season_check.set_pressed_no_signal(bool(d.get("season", false)))
+	_update_description()
+	hint_label.text = "已导入预设：%s" % path.get_file()
+	if bool(r.get("from_backup", false)):
+		hint_label.text += "（主文件损坏，使用了 .bak；请留意）"
+
+
+func _mini_label(text_value: String) -> Label:
+	var l := Label.new()
+	l.text = text_value
+	return l
+
+
+func _on_seed_random_pressed() -> void:
+	if seed_edit == null:
+		return
+	var r := RandomNumberGenerator.new()
+	r.randomize()
+	seed_edit.text = str(r.randi())
+	hint_label.text = "已随机填一个主种子（未确认前不会生效）"
+
+
+func _on_start_date_changed(_v: float) -> void:
+	if start_month_spin == null or start_day_spin == null:
+		return
+	var m := clampi(int(round(start_month_spin.value)), 1, 12)
+	start_day_spin.max_value = Const.days_in_month(m, 1)
+	start_day_spin.value = clampf(start_day_spin.value, 1.0, start_day_spin.max_value)
 
 
 ## 下拉框三项：单台 / 多台 / 电影（item id 用本面板的 PlayMode 枚举，不复用 Game.Mode）
@@ -58,6 +190,13 @@ func open() -> void:
 	auto_check.set_pressed_no_signal(false)
 	season_check.set_pressed_no_signal(false)
 	hint_label.text = ""
+	if seed_edit != null:
+		seed_edit.text = str(GameSettings.master_seed_text)
+	if start_month_spin != null:
+		start_month_spin.value = clampi(GameSettings.start_month, 1, 12)
+	if start_day_spin != null:
+		start_day_spin.max_value = Const.days_in_month(clampi(GameSettings.start_month, 1, 12), 1)
+		start_day_spin.value = clampf(float(GameSettings.start_day), 1.0, start_day_spin.max_value)
 	_update_description()
 	visible = true
 
@@ -115,6 +254,21 @@ func _on_confirm() -> void:
 	if _selected_play_mode() == PlayMode.CINEMATIC:
 		hint_label.text = "电影模式尚未实现，敬请期待（右半侧的「设置」已可用）"
 		return
+	var seed_text := ""
+	if seed_edit != null:
+		seed_text = seed_edit.text.strip_edges()
+	if seed_text != "" and not seed_text.is_valid_int():
+		hint_label.text = "主种子必须是十进制整数，或留空（每局自动随机）"
+		return
+	if seed_text != "" and seed_text.to_int() < 0:
+		hint_label.text = "主种子请填非负整数（或留空随机）"
+		return
+	GameSettings.set_master_seed_text(seed_text)
+	if start_month_spin != null and start_day_spin != null:
+		var m := clampi(int(round(start_month_spin.value)), 1, 12)
+		var d := clampi(int(round(start_day_spin.value)), 1, Const.days_in_month(m, 1))
+		GameSettings.start_month = m
+		GameSettings.start_day = d
 	Game.multi_mode = (_selected_play_mode() == PlayMode.MULTI)
 	Game.auto_mode = auto_check.button_pressed
 	Game.season_mode = season_check.button_pressed
@@ -193,5 +347,6 @@ func _start_game_with_loading() -> void:
 
 func _on_cancel() -> void:
 	visible = false
+	Game.pending_preset_paths.clear()
 	if on_cancel.is_valid():
 		on_cancel.call()

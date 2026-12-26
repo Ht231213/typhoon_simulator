@@ -34,6 +34,8 @@ var debug_panel: Node = null
 var cell_probe: Node = null
 ## F3+Q 快捷键一览窗口（_ready 时实例化）
 var shortcut_window: CanvasLayer = null
+## F3+D 强度倾向诊断面板（1.3.1-beta.3 stage1）
+var intensity_diag: CanvasLayer = null
 ## 屏幕坐标固定图例（F3+T 海温 / F3+W 风切变；不随地图缩放平移）
 var env_legend: CanvasLayer = null
 ## F3 不再有「2 秒前缀」：单按 = 探针；F3+C/T/Q/W 用「同时按住」判断（Input.is_key_pressed(KEY_F3)）。
@@ -83,6 +85,15 @@ const FOLLOW_STILL_EPS := 0.01
 const FOLLOW_STILL_FRAMES := 2
 
 
+func _on_game_save_error(message: String) -> void:
+	_announce_save_error(message)
+
+
+func _announce_save_error(message: String) -> void:
+	if sidebar != null:
+		sidebar._on_notice(message)
+
+
 func _ready() -> void:
 	ResourcePacks.apply_pack_font(GameSettings.icon_pack, GameSettings.pack_font(GameSettings.icon_pack))
 	MusicManager.play_sim()
@@ -97,6 +108,11 @@ func _ready() -> void:
 	# 暂停时 _process 仍在跑（程序化动画/插值不断），VideoStreamPlayer 也跟着 ALWAYS 继续播。
 	# 这里显式设成 PAUSABLE → ESC 全暂停时图标停住、动画停住（暂停菜单本身仍是 ALWAYS）。
 	path_layer.process_mode = Node.PROCESS_MODE_PAUSABLE
+	# ACE 存档读写错误 → 侧栏提示（stage1：不再静默把坏档当空档）
+	if not Game.save_error.is_connected(_on_game_save_error):
+		Game.save_error.connect(_on_game_save_error)
+	if Game.last_save_error != "":
+		call_deferred("_announce_save_error", Game.last_save_error)
 
 	# 点地图自动进入投放环节（不用先去侧栏点「添加台风」）
 	path_editor.can_auto_place = _can_auto_place
@@ -114,6 +130,10 @@ func _ready() -> void:
 	# F3+Q 快捷键一览窗口（2026-12-21 用户要求；风格同现有弹窗）
 	shortcut_window = load("res://ShortcutWindow.tscn").instantiate()
 	add_child(shortcut_window)
+	# F3+D：强度倾向诊断（只读 sim 缓存，同一模型输出）
+	intensity_diag = load("res://IntensityDiagPanel.tscn").instantiate()
+	add_child(intensity_diag)
+	intensity_diag.setup(sim)
 
 	# 环境场图例：固定屏幕坐标 UI（不随地图缩放/平移）—— 2026-12-21 用户要求
 	env_legend = EnvLegendClass.new()
@@ -167,6 +187,10 @@ func _ready() -> void:
 
 	if not sim.auto_mode:
 		sidebar._on_notice("点「添加台风」进入投放环节，然后在地图上标记路径点")
+	# 读快照来自 .bak 的警告（TyphoonSim._ready 里 notice 发出时 UI 还没接；这里补显示）
+	if Game.pending_snapshot_warning != "":
+		sidebar._on_notice("读档警告：" + Game.pending_snapshot_warning)
+		Game.pending_snapshot_warning = ""
 
 
 ## 右键拖动平移：必须放在 _input（GUI 之前），否则地图区控件会先把鼠标事件吃掉，
@@ -289,6 +313,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif pk == KEY_W:
 			_f3_chord_used = true
 			_toggle_wind_shear_view()
+			get_viewport().set_input_as_handled()
+			return
+		elif pk == KEY_D:
+			_f3_chord_used = true
+			if intensity_diag != null:
+				intensity_diag.toggle()
 			get_viewport().set_input_as_handled()
 			return
 

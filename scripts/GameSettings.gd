@@ -99,6 +99,19 @@ var window_size_index := -1
 ## 海温全局偏移（℃）。1.3.1 起默认 **0**（旧语义「平均海温 30℃」）；范围 −10 ~ +70。
 ## 用法：SST_used = EnvField.sst(lat, lon, month_frac) + mean_sst
 var mean_sst := 0.0
+## 1.3.1-beta.3 stage1：主种子（十进制文本；空 = 每局自动随机）。持久化到 settings.cfg。
+var master_seed_text := ""
+## 新一局的起始日期（默认 1月1日；预设导入会改；不写 settings.cfg，仅本进程）。
+var start_month := 1
+var start_day := 1
+
+func set_master_seed_text(text: String) -> void:
+	var t := text.strip_edges()
+	if t == master_seed_text:
+		return
+	master_seed_text = t
+	_save()
+	changed.emit()
 ## 是否把热带扰动和热带低压（<30 kt）也记进台风列表。
 ## ⚠ **不影响 ACE 排行榜** —— ACE 只统计台风级（≥34 kt）及以上。
 var record_disturbances := false
@@ -502,6 +515,8 @@ func _save() -> void:
 	cfg.set_value("sim", "best_track_dir", best_track_dir)
 	cfg.set_value("sim", "best_track_format", best_track_format)
 	cfg.set_value("sim", "wind_unit_index", wind_unit_index)
+	# 1.3.1-beta.3 stage1：主种子显式持久化（用户要求；其余模拟标签页设置仍按 2026-12-20 约定不存）
+	cfg.set_value("sim", "master_seed_text", master_seed_text)
 	var err := cfg.save(save_path())
 	if err != OK:
 		push_warning("设置写入失败：%s" % save_path())
@@ -562,6 +577,7 @@ func _load() -> void:
 	if BEST_TRACK_FORMATS.has(fmt):
 		best_track_format = fmt
 	wind_unit_index = clampi(int(cfg.get_value("sim", "wind_unit_index", wind_unit_index)), 0, 2)
+	master_seed_text = str(cfg.get_value("sim", "master_seed_text", master_seed_text)).strip_edges()
 
 
 ## 改海温全局偏移后调一次：广播变化让各系统重新取用（1.3.1：范围 −10~70）

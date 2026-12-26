@@ -1,5 +1,6 @@
 class_name Storm
 extends RefCounted
+const SeedStreams := preload("res://scripts/SeedStreams.gd")
 ## 一场台风的状态。
 ##
 ## 原 Scratch 把台风的变量全摊在「台风//台风中心」这个角色上，所以同时只能有一场台风。
@@ -159,7 +160,14 @@ var waypoints: PackedVector2Array = PackedVector2Array()
 var segment := 0                      ## 当前走到第几段
 var segment_progress := 0.0           ## 当前段插值进度 0..1
 var _entered_new_cell := false        ## 内部标志：本 tick 是否跨过格子边界
-var _rng := RandomNumberGenerator.new()
+## 1.3.1-beta.3 stage1：每场自己的 seed 与独立随机子流（由 SeedStreams 派生）。
+## seed 由 spawn_rng 发放；三个子流互不影响，快照保存 seed + state。
+var seed := 0
+var intensity_rng := RandomNumberGenerator.new()
+var transition_rng := RandomNumberGenerator.new()
+var erc_rng := RandomNumberGenerator.new()
+## 本 tick 的强度倾向诊断缓存（_step_storm 写入；UI 只读，不重算、不抽 RNG）
+var last_intensity_diag: Dictionary = {}
 
 # ------------------------- 多台「半自动路径」（2026-11-29 B 模型 / 研究员文档 13 号）-------------------------
 ## 路径时钟**不冻结**；藤原给 drift_vel（泄漏积分），方向回正、偏移保留；
@@ -242,9 +250,18 @@ func _init(p_waypoints: PackedVector2Array, p_depression_number: int, seed_value
 	var ll0 := current_lonlat()
 	basin = Const.basin_of(ll0.y, ll0.x)
 	if seed_value != 0:
-		_rng.seed = seed_value
+		seed = seed_value
 	else:
-		_rng.randomize()
+		var sr := RandomNumberGenerator.new()
+		sr.randomize()
+		seed = sr.randi()
+	var streams := SeedStreams.storm_stream_seeds(seed)
+	intensity_rng = RandomNumberGenerator.new()
+	transition_rng = RandomNumberGenerator.new()
+	erc_rng = RandomNumberGenerator.new()
+	intensity_rng.seed = int(streams["intensity"])
+	transition_rng.seed = int(streams["transition"])
+	erc_rng.seed = int(streams["erc"])
 
 
 ## 达到热带风暴级时调用，分配热带风暴编号
@@ -436,7 +453,7 @@ func update_transition(days: float) -> void:
 			if b >= Const.TRANSITION_B_START and gate > 0.0 and transition_cooldown <= 0.0:
 				var bnorm := clampf((b - 0.5) / 0.5, 0.0, 1.0)
 				var p := clampf(0.30 + 0.70 * bnorm, 0.15, 0.95) * gate
-				if _rng.randf() <= p:
+				if transition_rng.randf() <= p:
 					phase = Phase.TRANSITIONING
 					reverting = false
 					transition_days = 0.0
@@ -476,7 +493,7 @@ func update_transition(days: float) -> void:
 					phase_eval_days = 0.0
 					ec_to_tc_attempts = 0
 					# 用户 2026-11-08：变性结束 → 10% 落稳定副热带（SC），90% 落温带（EC）
-					if _rng.randf() < 0.10:
+					if transition_rng.randf() < 0.10:
 						phase = Phase.SUBTROPICAL
 					else:
 						phase = Phase.EXTRATROPICAL
@@ -492,7 +509,7 @@ func update_transition(days: float) -> void:
 ## 稳定态（SC/EC）的 6h 判定
 func _eval_stable_phase() -> void:
 	var mult := _transition_multiplier()
-	var roll := _rng.randf()
+	var roll := transition_rng.randf()
 	if phase == Phase.SUBTROPICAL:
 		# 用户 2026-11-09（met-researcher 结论，见 _sc_transition_probs）：
 		#   真实里「稳定存在的 SC」偏冷/高纬时**更常转温带**（EC:TC ≈2:1~3:1），
@@ -576,9 +593,9 @@ func _transition_multiplier() -> float:
 
 ## ET burst（研究 §5）：约 1/5 变性后出现 6~12 小时 +5~15% 短时增强
 func _maybe_et_burst() -> void:
-	if _rng.randf() < 0.20:
-		wind_kt *= _rng.randf_range(1.05, 1.15)
-		et_burst_days = _rng.randf_range(0.05, 0.1)
+	if transition_rng.randf() < 0.20:
+		wind_kt *= transition_rng.randf_range(1.05, 1.15)
+		et_burst_days = transition_rng.randf_range(0.05, 0.1)
 		transition_days = 0.0
 
 
@@ -601,6 +618,191 @@ func _record_peak() -> void:
 
 # ------------------------- 输出 -------------------------
 
+## 1.3.1-beta.3 stage1：局中快照的显式 DTO（不直接序列化对象；不存 last_intensity_diag 缓存）。
+## merge_partner/survivor 存成 storm 数组 index（-1=null）；由 TyphoonSim 读档后重连指针。
+func to_state_dict(idx_map: Dictionary = {}) -> Dictionary:
+	var wps: Array = []
+	for p in waypoints:
+		wps.append([float(p.x), float(p.y)])
+	var mp := -1
+	if merge_partner != null and is_instance_valid(merge_partner):
+		mp = int(idx_map.get(merge_partner.get_instance_id(), -1))
+	var ms := -1
+	if merge_survivor != null and is_instance_valid(merge_survivor):
+		ms = int(idx_map.get(merge_survivor.get_instance_id(), -1))
+	return {
+		"depression_number": depression_number, "storm_number": storm_number, "basin": basin,
+		"phase": int(phase), "out_of_map": out_of_map,
+		"phase_eval_days": phase_eval_days, "ec_to_tc_attempts": ec_to_tc_attempts,
+		"reached_st": reached_st, "transition_days": transition_days,
+		"transition_target_days": transition_target_days, "transition_cooldown": transition_cooldown,
+		"cold_core_dissipate": cold_core_dissipate, "et_burst_days": et_burst_days,
+		"reverting": reverting, "transition_revert_from": transition_revert_from,
+		"erc_phase": int(erc_phase), "erc_days": erc_days, "erc_wait_days": erc_wait_days,
+		"erc_dip_kt": erc_dip_kt, "erc_failed": erc_failed, "erc_count": erc_count,
+		"erc_fail_count": erc_fail_count,
+		"storm_name": storm_name, "name_committed": name_committed,
+		"start_sim_day": start_sim_day, "end_sim_day": end_sim_day, "elapsed_days": elapsed_days,
+		"waypoints": wps, "segment": segment, "segment_progress": segment_progress,
+		"_entered_new_cell": _entered_new_cell,
+		"seed": str(seed), "intensity_rng": SeedStreams.rng_to_dict(intensity_rng),
+		"transition_rng": SeedStreams.rng_to_dict(transition_rng),
+		"erc_rng": SeedStreams.rng_to_dict(erc_rng),
+		"drift_mode": int(drift_mode), "drift_offset": [drift_offset.x, drift_offset.y],
+		"drift_vel": [drift_vel.x, drift_vel.y], "drift_calm_h": drift_calm_h,
+		"interference": [interference.x, interference.y],
+		"interference_level": interference_level,
+		"intensity_interact_per_day": intensity_interact_per_day, "r34_scale": r34_scale,
+		"merge_state": int(merge_state), "merge_outcome": int(merge_outcome),
+		"merge_partner_idx": mp, "merge_survivor_idx": ms,
+		"merge_elapsed_h": merge_elapsed_h, "merge_initial_wind": merge_initial_wind,
+		"merge_decay_per_h": merge_decay_per_h, "merge_final_delta": merge_final_delta,
+		"merge_recover_h": merge_recover_h,
+		"wind_kt": wind_kt, "central_pressure": central_pressure, "category": category,
+		"sst_here": sst_here, "latitude": latitude, "landfall": landfall, "mountain": mountain,
+		"shear": shear, "shear_display": shear_display, "northern": northern,
+		"start_latitude": start_latitude, "ace": ace, "peak_wind_kt": peak_wind_kt,
+		"peak_category": peak_category, "min_pressure": min_pressure,
+	}
+
+
+static func _state_num(d: Dictionary, key: String) -> bool:
+	if not d.has(key):
+		return false
+	var v: Variant = d[key]
+	return (typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT) and is_finite(float(v))
+
+
+static func _state_vec(v: Variant) -> Variant:
+	if typeof(v) != TYPE_ARRAY or (v as Array).size() != 2:
+		return null
+	if typeof(v[0]) != TYPE_INT and typeof(v[0]) != TYPE_FLOAT:
+		return null
+	if typeof(v[1]) != TYPE_INT and typeof(v[1]) != TYPE_FLOAT:
+		return null
+	return Vector2(float(v[0]), float(v[1]))
+
+
+## 读回显式 DTO（静态字段；merge_partner/survivor 指针由 TyphoonSim 解引用）。
+## 任何必需键缺失/类型不对/RNG state 缺失 → false（调用方应在动当前状态之前调用）。
+func from_state_dict(d: Dictionary) -> bool:
+	if typeof(d) != TYPE_DICTIONARY:
+		return false
+	var nums: Array[String] = [
+		"depression_number", "storm_number", "phase", "phase_eval_days", "ec_to_tc_attempts",
+		"transition_days", "transition_target_days", "transition_cooldown", "et_burst_days",
+		"transition_revert_from", "erc_phase", "erc_days", "erc_wait_days", "erc_dip_kt",
+		"erc_count", "erc_fail_count", "start_sim_day", "end_sim_day", "elapsed_days",
+		"segment", "segment_progress", "drift_mode", "drift_calm_h", "interference_level",
+		"intensity_interact_per_day", "r34_scale", "merge_state", "merge_outcome",
+		"merge_elapsed_h", "merge_initial_wind", "merge_decay_per_h", "merge_final_delta",
+		"merge_recover_h", "wind_kt", "central_pressure", "category", "sst_here", "latitude",
+		"shear", "shear_display", "start_latitude", "ace", "peak_wind_kt", "peak_category",
+		"min_pressure",
+	]
+	for k in nums:
+		if not _state_num(d, k):
+			return false
+	for k in ["out_of_map", "reached_st", "cold_core_dissipate", "reverting", "erc_failed",
+			"name_committed", "landfall", "mountain", "northern", "_entered_new_cell"]:
+		if typeof(d.get(k, null)) != TYPE_BOOL:
+			return false
+	for k in ["basin", "storm_name"]:
+		if typeof(d.get(k, null)) != TYPE_STRING:
+			return false
+	var wps_raw: Variant = d.get("waypoints", null)
+	if typeof(wps_raw) != TYPE_ARRAY or (wps_raw as Array).size() < 2:
+		return false
+	var wps := PackedVector2Array()
+	for pv in (wps_raw as Array):
+		var v: Variant = _state_vec(pv)
+		if v == null:
+			return false
+		wps.append(v as Vector2)
+	var off: Variant = _state_vec(d.get("drift_offset", null))
+	var vel: Variant = _state_vec(d.get("drift_vel", null))
+	var inter: Variant = _state_vec(d.get("interference", null))
+	if off == null or vel == null or inter == null:
+		return false
+	var sd := SeedStreams.text_to_seed(d.get("seed", ""), -1)
+	if sd < 0:
+		return false
+	if not SeedStreams.rng_from_dict(intensity_rng, d.get("intensity_rng")) \
+			or not SeedStreams.rng_from_dict(transition_rng, d.get("transition_rng")) \
+			or not SeedStreams.rng_from_dict(erc_rng, d.get("erc_rng")):
+		return false
+	if not (typeof(d.get("merge_partner_idx", null)) in [TYPE_INT, TYPE_FLOAT]) \
+			or not (typeof(d.get("merge_survivor_idx", null)) in [TYPE_INT, TYPE_FLOAT]):
+		return false
+	# --- commit（上面全部通过后才改字段）---
+	waypoints = wps
+	seed = sd
+	depression_number = int(d["depression_number"])
+	storm_number = int(d["storm_number"])
+	basin = str(d["basin"])
+	phase = int(d["phase"]) as Phase
+	out_of_map = bool(d["out_of_map"])
+	phase_eval_days = float(d["phase_eval_days"])
+	ec_to_tc_attempts = int(d["ec_to_tc_attempts"])
+	reached_st = bool(d["reached_st"])
+	transition_days = float(d["transition_days"])
+	transition_target_days = float(d["transition_target_days"])
+	transition_cooldown = float(d["transition_cooldown"])
+	cold_core_dissipate = bool(d["cold_core_dissipate"])
+	et_burst_days = float(d["et_burst_days"])
+	reverting = bool(d["reverting"])
+	transition_revert_from = float(d["transition_revert_from"])
+	erc_phase = int(d["erc_phase"]) as Erc
+	erc_days = float(d["erc_days"])
+	erc_wait_days = float(d["erc_wait_days"])
+	erc_dip_kt = float(d["erc_dip_kt"])
+	erc_failed = bool(d["erc_failed"])
+	erc_count = int(d["erc_count"])
+	erc_fail_count = int(d["erc_fail_count"])
+	storm_name = str(d["storm_name"])
+	name_committed = bool(d["name_committed"])
+	start_sim_day = float(d["start_sim_day"])
+	end_sim_day = float(d["end_sim_day"])
+	elapsed_days = float(d["elapsed_days"])
+	segment = int(d["segment"])
+	segment_progress = float(d["segment_progress"])
+	_entered_new_cell = bool(d["_entered_new_cell"])
+	drift_mode = int(d["drift_mode"]) as DriftMode
+	drift_offset = off as Vector2
+	drift_vel = vel as Vector2
+	drift_calm_h = float(d["drift_calm_h"])
+	interference = inter as Vector2
+	interference_level = float(d["interference_level"])
+	intensity_interact_per_day = float(d["intensity_interact_per_day"])
+	r34_scale = float(d["r34_scale"])
+	merge_state = int(d["merge_state"]) as MergeState
+	merge_outcome = int(d["merge_outcome"]) as MergeOutcome
+	merge_partner = null
+	merge_survivor = null
+	merge_elapsed_h = float(d["merge_elapsed_h"])
+	merge_initial_wind = float(d["merge_initial_wind"])
+	merge_decay_per_h = float(d["merge_decay_per_h"])
+	merge_final_delta = float(d["merge_final_delta"])
+	merge_recover_h = float(d["merge_recover_h"])
+	wind_kt = float(d["wind_kt"])
+	central_pressure = float(d["central_pressure"])
+	category = int(d["category"])
+	sst_here = float(d["sst_here"])
+	latitude = float(d["latitude"])
+	landfall = bool(d["landfall"])
+	mountain = bool(d["mountain"])
+	shear = float(d["shear"])
+	shear_display = float(d["shear_display"])
+	northern = bool(d["northern"])
+	start_latitude = float(d["start_latitude"])
+	ace = float(d["ace"])
+	peak_wind_kt = float(d["peak_wind_kt"])
+	peak_category = int(d["peak_category"])
+	min_pressure = float(d["min_pressure"])
+	last_intensity_diag = {}
+	return true
+
+
 func to_record() -> Game.StormRecord:
 	var rec := Game.StormRecord.new()
 	rec.storm_name = storm_name
@@ -613,6 +815,7 @@ func to_record() -> Game.StormRecord:
 	rec.duration_days = elapsed_days
 	rec.reached_st = reached_st
 	rec.rules_version = Const.RULES_VERSION
+	rec.seed = seed
 	return rec
 
 
