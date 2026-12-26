@@ -138,6 +138,10 @@ static func load_options(pack: String) -> Array[Dictionary]:
 
 static func parse_options_text(text: String) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
+	# 1.3.2-stage0：空 options.json（或纯空白）直接当没有选项，不喂给 JSON.parse_string
+	# （否则每次启动都报 JSON ERROR: Unexpected EOF）。
+	if text.strip_edges() == "":
+		return out
 	var parsed: Variant = JSON.parse_string(text)
 	if typeof(parsed) == TYPE_DICTIONARY:
 		var raw: Variant = (parsed as Dictionary).get("options", [])

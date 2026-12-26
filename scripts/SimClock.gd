@@ -57,28 +57,23 @@ func sim_days() -> float:
 	return float(d + (day - 1))
 
 
-## ⚠ 必须跑在**物理帧**（`_physics_process`）上，不能跑渲染帧（`_process`）。
-##
-## 为什么：台风本体在 `TyphoonSim._physics_process` 里推进，用的是物理帧的 delta；
-## 日期时钟如果跑渲染帧，两者就是**两个不同的时基**。正常情况两边都累计真实时间、
-## 看不出差别，但**渲染卡顿时会分家**——Godot 每帧最多跑
-## `max_physics_steps_per_frame`（默认 8）次物理步，超了就丢时间，
-## 于是物理那边慢了、渲染这边照常走，**日期会跑到台风前面**。
-## 放在同一个时基上就永远是自洽的。
-func _physics_process(delta: float) -> void:
+## 1.3.2-stage0：时钟**不再自己走 `_physics_process`**。
+## 由 `TyphoonSim._physics_process` 的固定模拟子步驱动：每个子步调用 `advance_sim_days(dt_days)`，
+## 保证日历与台风物理在同一个时基、同一批固定子步上推进（帧率只改变每帧跑几个子步）。
+## `_day_accumulator` 的单位是**模拟日**（旧版是真实秒）。
+func advance_sim_days(days: float) -> void:
 	if not running:
 		return
-
-	# 2026-12-20：「暂停时间轴」= 只暂停季节 → 日历照常推进（不再早退）。
-	# 1.3.1：「固定季节」只影响 EnvField 的月采样（不再有 sin 季节项）。
-	_day_accumulator += delta
-	var spd := seconds_per_day()
+	_day_accumulator += days
 	var guard := 0
-	while _day_accumulator >= spd and guard < 256:
-		_day_accumulator -= spd
+	while _day_accumulator >= 1.0 and guard < 256:
+		_day_accumulator -= 1.0
 		guard += 1
 		_advance_day()
 
+
+## 每渲染/物理帧最多发一次，供侧栏刷新（不再每子步发）。
+func emit_clock_ticked() -> void:
 	clock_ticked.emit()
 
 

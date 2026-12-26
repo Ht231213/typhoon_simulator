@@ -89,12 +89,22 @@ var _event_sfx_last_ms: Dictionary = {}
 ## ⑤A-1 多台风：**每场台风独立的档位音效状态**（不能用单例字段，否则多台会互相打架）
 ##   key = storm.get_instance_id() → {"prev_category","prev_kt","prev_phase","cat_hist"}
 var _sfx_state: Dictionary = {}
-## 消散渐隐中的台风（2026-12-06 用户要求）：Storm → 已渐隐秒数。
+## 消散渐隐中的台风（2026-12-06 用户要求）：Storm → 已渐隐**模拟日数**（1.3.2-stage0 起用模拟日）。
 ## 台风判散（走完路径 / 弱到 0.5kt / 出图）时**不立刻移除**，先让视图 alpha 1→0，
 ## 淡完才 _finish_storm（以前这里只有一个从没实现的占位 _pending_fadeouts）。
 var _dissolving: Dictionary = {}
-## 渐隐时长（秒）：用户要求 0.5~1 秒
-const DISSOLVE_FADE_SECONDS := 0.8
+## 渐隐时长（模拟日）：旧 0.8 真实秒 @ 4 秒/天 = 0.2 天（30Hz 下 24 子步不变）。
+## 用模拟日保证帧率/调度不影响「何时真正移除」的物理序列。
+const DISSOLVE_FADE_DAYS := 0.2
+## 1.3.2-stage0：固定内部子步（Const.SIM_SUBSTEP_DAYS=1/120 天）。每帧最多消耗 8 步；
+## 超出（掉帧/低帧率）直接丢掉剩余真实时间债务 → 慢放，绝不放大 dt。
+## 30Hz 正常风暴 1 步/帧；30Hz 空闲加速 1/15 天/帧 = 8 步/帧，正好到上限。
+const MAX_SUBSTEPS_PER_FRAME := 8
+var _sim_time_debt_days := 0.0
+## 已执行的固定模拟子步总数（测试/调试观测用；不影响物理）
+var _sim_substeps_total := 0
+## 本次子步中「被活跃热带风暴中心覆盖的海洋格」→ 该格最大的 wind_kt（全局冷水坑更新用）
+var _cool_touches: Dictionary = {}
 
 
 
@@ -135,20 +145,89 @@ func _ready() -> void:
 # ============================ 主循环 ============================
 
 func _physics_process(delta: float) -> void:
-	# 空闲加速：没有任何活跃台风时按 1 秒/天，有台风时按 4 秒/天。
+	# 空闲加速：没有任何活跃台风时按 0.5 秒/天，有台风时按 4 秒/天。
 	# ⚠ 电影模式先不加速（以后电影模式会有自己的节奏）。
 	SimClock.idle_boost = storms.is_empty() and Game.mode != Game.Mode.CINEMATIC
 
-	if paused or season_over or storms.is_empty():
+	# 暂停/风季结束：清掉时间债务（恢复不补帧）；不在暂停时推进日历或 storm。
+	if paused or season_over or not SimClock.running:
+		_sim_time_debt_days = 0.0
 		return
-	var sim_delta := SimClock.days_from_seconds(delta)
 
+	# 1.3.2-stage0：真实秒 → 模拟日只在这一步发生；下面只按固定子步消耗。
+	# seconds_per_day 改变的是「每真实秒推进多少模拟时间」，不改变每个子步的物理。
+	_sim_time_debt_days += delta / maxf(0.001, SimClock.seconds_per_day())
+	var steps := 0
+	# 子步边界用极小容差：144Hz 连续累加 1 秒 = 30 子步，浮点尾差不应少跑一步
+	while _sim_time_debt_days >= Const.SIM_SUBSTEP_DAYS - 1e-12 and steps < MAX_SUBSTEPS_PER_FRAME:
+		_step_sim_substep(Const.SIM_SUBSTEP_DAYS)
+		_sim_time_debt_days -= Const.SIM_SUBSTEP_DAYS
+		if _sim_time_debt_days < 0.0:
+			_sim_time_debt_days = 0.0
+		steps += 1
+		if paused or season_over:
+			break
+	# 掉帧/低帧率：超过本帧上限的债务直接丢弃 → 模拟慢放；不把一步放大成多步。
+	if _sim_time_debt_days >= Const.SIM_SUBSTEP_DAYS - 1e-12:
+		_sim_time_debt_days = fmod(_sim_time_debt_days, Const.SIM_SUBSTEP_DAYS)
+	# UI 刷新每个真实物理帧一次；固定子步不再各自发 clock_ticked。
+	SimClock.emit_clock_ticked()
+
+
+## 洋区**动态**：每子步按当前位置（actual_lonlat）算 `Const.basin_of`。
+## 跨区规则（用户 2026-12-26）：一旦 basin 变了 → 用**新洋区**的编号序列重新发号（旧号作废）：
+##   · 已有风暴编号(TS+) → Game.next_storm_number(新洋区)（如 01W→01C）；
+##   · 还在胚胎号（未 TS）→ Game.next_depression_number(新洋区)（如 90W→90C）；
+##   · 名称（name_committed/storm_name）保持不变；未命名的在非 W 洋区仍不命名。
+##   · 同一洋区内不重号；每次跨区都取新洋区下一个号。
+func _sync_basin(storm: Storm) -> void:
+	var ll := storm.actual_lonlat()
+	var nb := Const.basin_of(ll.y, ll.x)
+	if nb == storm.basin:
+		return
+	var old_text := storm.number_text()
+	var old_basin := storm.basin
+	storm.basin = nb
+	if storm.storm_number > 0:
+		storm.storm_number = Game.next_storm_number(nb)
+	else:
+		storm.depression_number = Game.next_depression_number(nb)
+	notice.emit("%s 进入 %s 洋区，编号改为 %s" % [old_text, old_basin, storm.number_text()])
+
+
+## 编号 / 命名（1.3.2-stage0，抽出来便于单测）：
+##   · 唯一 TS 判据 = `Const.is_tropical_storm(wind_kt)`（先 roundf：33.4 否 / 33.5 是）；
+##     编号与命名同刻发生；此前只有胚胎号 9X+洋区后缀。
+##   · 编号计数器按 storm.basin 各一套（Game.next_storm_number(basin)）。
+##   · 名字表只有 WNP（W）：其他洋区 name_committed 保持 false、不消耗 name cursor、name_label 空。
+##     （若风暴已在 W 命名后跨区：名字保留，name_committed 保持 true。）
+func _update_identity(storm: Storm) -> void:
+	if storm.storm_number <= 0 and Const.is_tropical_storm(storm.wind_kt):
+		storm.assign_storm_number(Game.next_storm_number(storm.basin))
+		notice.emit("增强为热带风暴，编号 %s" % storm.number_text())
+
+	if not storm.name_committed and Const.is_tropical_storm(storm.wind_kt):
+		if storm.basin == "W":
+			storm.storm_name = Game.commit_storm_name()    # 到这里才真正消耗一个名字
+			storm.name_committed = true
+			notice.emit("%s 获得命名：%s" % [storm.number_text(), storm.storm_name])
+
+
+## 一个固定模拟子步（1/120 天）：与旧 30Hz 的一次 `_physics_process` 等价。
+## 日历先走（可能触发 day_advanced → 自动投放/风季结算），再走本帧所有物理。
+## 无活跃风暴也要走：日历、自动投放与冷水坑恢复都要按子步推进。
+func _step_sim_substep(dt_days: float) -> void:
+	_sim_substeps_total += 1
+	SimClock.advance_sim_days(dt_days)
+	if paused or season_over:
+		return
 	# 暂停期间的待投放：容量/冷却释放后自动执行（恢复时也会立刻 flush 一次）
 	if not pending_deploys.is_empty() and can_deploy_now():
 		_flush_pending_deploys()
-	# 多台半自动路径：先汇总所有台风对的路径干扰 / 强度影响（骨架阶段公式返回 0）
+	_cool_touches.clear()
+	# 多台半自动路径：先汇总所有台风对的路径干扰 / 强度影响
 	if Game.multi_mode:
-		_step_multi_interactions(sim_delta * 24.0)
+		_step_multi_interactions(dt_days * 24.0)
 	# ⑤A-1 多台风：逐场推进。本 tick 判散的台风先收集，循环结束再统一收尾
 	#（遍历 storms 时不能直接删元素）
 	var finished: Array[Storm] = []
@@ -156,16 +235,30 @@ func _physics_process(delta: float) -> void:
 		# 渐隐中的台风：不再模拟（位置/强度/路径都冻结），只等 alpha 淡完
 		if _dissolving.has(storm):
 			continue
-		_step_storm(storm, sim_delta, finished)
-	# 合并过渡（12h）：推进衰减 / 结算结局；结束时把被吞并/崩解方塞进 finished
+		_step_storm(storm, dt_days, finished)
+	# 1.3.2-stage0：冷水坑每子步**全局更新一次**（touched=所有活跃热带风暴所在格并集；
+	# 格内强度取最大 wind_kt；非热带不计 touched；无风暴也跑 → 恢复按模拟时间进行）
+	field.update_cooling(_cool_touches, dt_days)
+	# 合并过渡（6h）：推进衰减 / 结算结局；结束时把被吞并/崩解方塞进 finished
 	if Game.multi_mode:
-		_step_merge_transitions(sim_delta * 24.0, finished)
-	# 2026-12-06：先推进消散渐隐（淡完的会在里面 _finish_storm）
-	_step_dissolving(delta)
+		_step_merge_transitions(dt_days * 24.0, finished)
+	# 2026-12-06：先推进消散渐隐（淡完的会在里面 _finish_storm）；1.3.2-stage0：按模拟日
+	_step_dissolving(dt_days)
 	for storm in finished:
 		_finish_storm(storm)
 	# 背景循环音效只跟「选中的那一场」走（多台时不会几个 bgs 叠在一起）
-	_update_background_sfx()
+	if not storms.is_empty():
+		_update_background_sfx()
+
+
+## 冷水坑全局更新的输入：每个活跃热带风暴所在 1-based 格 → 该格最大 wind_kt。
+## 只有 phase==TROPICAL 算 touched（EX/ST/TRANSITIONING 不再触发任何冷却/全图 dwell）。
+func _record_cooling_touch(cell: int, storm: Storm) -> void:
+	if int(storm.phase) != int(Storm.Phase.TROPICAL):
+		return
+	var cur: float = float(_cool_touches.get(cell, -1.0))
+	if storm.wind_kt > cur:
+		_cool_touches[cell] = storm.wind_kt
 
 
 ## 1.3.1：1° 环境场 SST（月间线性/固定季节取固定月）+ mean_sst 全局偏移 − 冷水坑降温。
@@ -216,7 +309,7 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	#   一旦形成就不会改变（除非消散）——**跨赤道不会让已存在的台风反向**。
 	#   所以 `northern` 保持「投放时按起始纬度定一次、整场不变」（见 _start_storm），
 	#   这里**不要再按当前纬度更新**：图标 / F7 圈色都跟诞生半球走。
-	#   （地转偏向力项按 1.2.0 原样：读 northern + 当前纬度，见 _wind_delta_rate ③/⑦。）
+	#   （地转偏向力项 1.3.2-stage0 起按 abs(latitude)<2 两半球对称；northern 只用于旋转方向/图标/半圈。）
 	# ③.0 自动模式「移出地图」判定的兜底：只看台风**本体**是否真的出图。
 	#    ⚠ 2026-11-22 修 BUG：以前 _extend_auto_track 把「前瞻路径点越界」直接当成台风出图，
 	#      导致台风在 50~55°N（离北界 70°N 还差 15~20°）就被当 tick 杀掉，
@@ -252,23 +345,18 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	#      因为积分时要用到本 tick 的 erc_phase。
 	_update_erc(storm, sim_delta)
 
-	# ⑥ 强度积分：参考的「计算风速增量」+「更新台风状态」。
-	#    ⚠ ΔKt 是**每个 tick 直接加的增量**，不要再乘 sim_delta、也不要再乘系数。
-	storm.wind_kt = maxf(0.0, storm.wind_kt + _wind_delta_rate(storm))
+	# ⑥ 强度积分：1.3.2-stage0 起 `_wind_delta_rate()` 统一返回 **kt/天**，这里乘 dt_days。
+	#    （旧 30Hz 每 tick ×120 的数值 = rate/120，完全等价）
+	storm.wind_kt = maxf(0.0, storm.wind_kt + _wind_delta_rate(storm) * sim_delta)
 
-	# ⑦ 编号与命名（两套独立计数、两个不同阈值）
-	if storm.storm_number <= 0 and storm.wind_kt > Const.STORM_NUMBER_THRESHOLD_KT:
-		storm.assign_storm_number(Game.next_storm_number())
-		notice.emit("增强为热带风暴，编号 %s" % storm.number_text())
-
-	if not storm.name_committed and storm.wind_kt > Const.NAMING_THRESHOLD_KT:
-		storm.storm_name = Game.commit_storm_name()    # 到这里才真正消耗一个名字
-		storm.name_committed = true
-		notice.emit("%s 增强为台风，命名 %s" % [storm.number_text(), storm.storm_name])
+	# ⑦ 洋区按当前位置动态判定（跨区换新洋区编号，名字保留）；随后按 TS 判据处理编号/命名
+	_sync_basin(storm)
+	_update_identity(storm)
 
 	# ⑧ 反馈与显示（画到**这场台风自己的视图**里）
-	# 冷水坑：风场搅起深层冷水，海温下降 → 反过来抑制台风自己。
-	field.update_cooling(storm, cell)
+	# 1.3.2-stage0：冷水坑不再由单场风暴各自 update（会清掉别的风暴格的 dwell）；
+	# 这里只登记「本子步活跃热带风暴覆盖的格 → 最大 wind_kt」，所有风暴走完后全局更新一次。
+	_record_cooling_touch(cell, storm)
 	# 把当前中心气压写进所在格，气压图层才有东西显示。
 	field.set_pressure_at(cell, storm.central_pressure)
 	view.set_live_position(pos, storm.wind_kt, storm.display_phase() as int, storm.sst_here, storm.latitude, storm.subtype_st, storm.northern)
@@ -856,27 +944,21 @@ func _wind_delta_rate(storm: Storm) -> float:
 	var sst_effect := Const.sst_effect(sst_for_effect)
 
 	# ② 风切变效应（1.3.1：shear 直接是 kt，按研究 04 号 §2.2 方案 C 重标）
-	#    ΔKt_shear = −1.5 × max(0, shear_kt − 10) kt/天 → 转成每 tick 增量（÷ TICKS_PER_DAY）
+	#    ΔKt_shear = −1.5 × max(0, shear_kt − 10) kt/天
 	var shear_effect := 0.0
 	if storm.shear > 10.0:
-		shear_effect = -1.5 * (storm.shear - 10.0) / float(Const.TICKS_PER_DAY)
+		shear_effect = -1.5 * (storm.shear - 10.0)
 
-	# ③ 地转偏向力。⚠ 2026-12-06 用户要求：**原样还原 1.2.0**（1.2.0 commit dd215c9）。
-	#    参考按**半球**分开判断（`northern` 投放时按起始纬度定一次、整场不变）：
-	#      北半球：`当前纬度 < 2`   → 效应 = −1
-	#      南半球：`−2 < 当前纬度`  → 效应 = −1
-	#    ⚠ 两支条件不对称：南半球那支对**任何北纬**都成立，所以起点在南半球的台风
-	#      北上过赤道后会一直吃 ΔKt −= Kt/20（1.2.0 原样行为，见 Constants「半球」注释）。
+	# ③ 地转偏向力（1.3.2-stage0：**两半球同规则**，对称于赤道）
+	#    原 1.2.0 的「北：lat<2 / 南：−2<lat」不对称，会让南半球过赤道后一直吃 −Kt/20。
+	#    现在统一：|latitude| < 2 → coriolis_effect = −1；其余 0。
+	#    旧按 tick 的项：效应 × Kt/20，改写成 kt/天时 × SIM_SUBSTEPS_PER_DAY（=120）。
 	var coriolis_effect := 0.0
-	if storm.northern:
-		if storm.latitude < 2.0:
-			coriolis_effect = -1.0
-	else:
-		if -2.0 < storm.latitude:
-			coriolis_effect = -1.0
+	if absf(storm.latitude) < 2.0:
+		coriolis_effect = -1.0
 
-	# ④ 主体增量。参考判的是 `类型 = -4`（温带气旋）；
-	#    本工程用 phase 表达（你决定保留双条件+渐变那套）。
+	# ④ 主体增量（1.3.2-stage0：原来每 tick 的增量 ×120 → kt/天；两次 RNG 抽取不变）
+	#    参考判的是 `类型 = -4`（温带气旋）；本工程用 phase 表达。
 	var noise := _rng.randf_range(-0.05, 1.5)
 	var delta := 0.0
 	if storm.phase != Storm.Phase.TROPICAL:
@@ -884,7 +966,8 @@ func _wind_delta_rate(storm: Storm) -> float:
 	else:
 		# 包 E 再标定（2026-12-22）：body 的海温系数 ×2.0 → ×2.4
 		delta = ((sst_effect * 2.4 + 0.5) + noise) * 0.05
-	delta += _rng.randf_range(-0.01, 0.03)
+	delta *= Const.SIM_SUBSTEPS_PER_DAY
+	delta += _rng.randf_range(-0.01, 0.03) * Const.SIM_SUBSTEPS_PER_DAY
 	delta += shear_effect
 	# ⑤ 1.3.1：旧 Scratch 季节项（e^(−1.2·ln(month−8.4))/12 − rand）已删除；
 	#    季节强度变化交给 12 个月的切变场（+ SST 12 月场）。
@@ -912,27 +995,25 @@ func _wind_delta_rate(storm: Storm) -> float:
 	#    `land_sst` 仍然在 ① 里把海温项归零，两者配合。
 	var on_land: bool = storm.landfall or storm.mountain
 
-	# ⑥.5 STC（副热带）段：峰值风缓慢减弱 −1~−2 kt/日（研究文档 11 号）
+	# ⑥.5 STC（副热带）段：峰值风缓慢减弱 −1.5 kt/日（研究文档 11 号）
 	if storm.phase == Storm.Phase.SUBTROPICAL:
-		delta -= 1.5 / float(Const.TICKS_PER_DAY)
+		delta -= 1.5
 
-	# ⑦ 科氏项（**1.2.0 原样**：按 tick 直接叠加 `效应 × Kt/20`，不是 kt/天速率）
-	delta += coriolis_effect * (storm.wind_kt / 20.0)
+	# ⑦ 科氏项：效应 × (Kt/20)，原为每 tick 增量 → ×120 换成 kt/天（见 ③ 的对称规则）
+	delta += coriolis_effect * (storm.wind_kt / 20.0) * Const.SIM_SUBSTEPS_PER_DAY
 
-	# ⑦.1 多台风强度相互影响（kt/天 → 每 tick；研究员 §3.1 公式）
-	delta += storm.intensity_interact_per_day / Const.TICKS_PER_DAY
+	# ⑦.1 多台风强度相互影响（本身即 kt/天；旧版多除了一次 TICKS_PER_DAY，改为直接加）
+	delta += storm.intensity_interact_per_day
 	# B 结局合并后的「结构重组期」：增强速率减半
 	if storm.merge_recover_h > 0.0 and delta > 0.0:
 		delta *= 0.5
 
-	# ⑧ 变性附加衰减。参考没有这一项（它只靠「类型=-4」走温和公式）；
-	#    这是你决定保留的本工程附加项，原来按「节/天」写，
-	#    现在统一成每 tick 的增量：分母用 Const.TICKS_PER_DAY（随物理帧率自动变）。
+	# ⑧ 变性附加衰减（原本就是 kt/天；1.3.2-stage0 去掉 ÷TICKS_PER_DAY，直接按 kt/天）
 	match storm.phase:
 		Storm.Phase.TRANSITIONING:
-			delta -= Const.EXTRATROPICAL_WEAKENING / float(Const.TICKS_PER_DAY)
+			delta -= Const.EXTRATROPICAL_WEAKENING
 		Storm.Phase.EXTRATROPICAL:
-			delta -= Const.EXTRATROPICAL_WEAKENING_DONE / float(Const.TICKS_PER_DAY)
+			delta -= Const.EXTRATROPICAL_WEAKENING_DONE
 		Storm.Phase.SUBTROPICAL:
 			pass   # 副热带的缓慢减弱已在 ⑥.5 处理，避免叠加两次
 		_:
@@ -967,11 +1048,10 @@ func _wind_delta_rate(storm: Storm) -> float:
 	if band > 0:
 		var cap: float = Const.shelf_cap_kt(band)
 		if storm.wind_kt > cap:
-			delta = minf(delta, 0.0) - (storm.wind_kt - cap) * Const.SHELF_EXCESS_PULL
+			delta = minf(delta, 0.0) - (storm.wind_kt - cap) * Const.SHELF_EXCESS_PULL * Const.SIM_SUBSTEPS_PER_DAY
 
 	# ⑫ 陆地指数衰减（本工程对参考 ⑥ 的改写，理由见上）。
-	#    dKt = −(Kt − Vb) / τ × 每 tick 小时数，Vb = 8 kt（真实残涡 5~10 kt；
-	#    ⚠ 旧值 26.7 是 Kaplan–DeMaria 的环境背景风常数，被误当成消散地板）。
+	#    dKt/dt = −(Kt − Vb) / τ × 24 小时/天；`land_decay_delta()` 现在直接返回 kt/天。
 	#    τ 按地形分三档：平地 18h / 1000m 山区 16h / 2500m 高山 9h。
 	#    放在 B′ 之后：这是物理衰减，不该被软限稀释。
 	if on_land:
@@ -995,9 +1075,10 @@ func _apply_erc_modifier(storm: Storm, delta: float) -> float:
 		Storm.Erc.FORMING:
 			return delta * Const.ERC_FORMING_SUPPRESS
 		Storm.Erc.COLLAPSE:
-			# 负的照样负（登陆/变性/被切变削），正的先压成 0，再叠加崩溃跌幅
-			var ticks: float = maxf(1.0, Const.ERC_COLLAPSE_DAYS * float(Const.TICKS_PER_DAY))
-			var dip_rate: float = -storm.erc_dip_kt / ticks
+			# 负的照样负（登陆/变性/被切变削），正的先压成 0，再叠加崩溃跌幅。
+			# 1.3.2-stage0：返回 kt/天，跌幅按 ERC_COLLAPSE_DAYS 天分摊（不再乘 TICKS_PER_DAY）。
+			var days: float = maxf(0.1, Const.ERC_COLLAPSE_DAYS)
+			var dip_rate: float = -storm.erc_dip_kt / days
 			return minf(delta, 0.0) + dip_rate
 		Storm.Erc.RECOVERY:
 			# 成功 → 爆发式重新增强；失败 → 结构坏了，恢复很吃力
@@ -1340,11 +1421,13 @@ var _pending_manual_waypoints := PackedVector2Array()
 
 
 func _start_storm(waypoints: PackedVector2Array) -> void:
-	# 生成时先拿「台风胚胎编号」（90–99 独立循环）；
-	# 等增强到热带风暴级再分配「热带风暴编号」（01–99W 独立循环）。
-	var storm := Storm.new(waypoints, Game.next_depression_number(), _rng.randi())
-	# 名字**先留空**。只有增强到台风级（Kt > 33）才从命名表取名，
-	# 在此之前信息栏的名称是空的，命名表游标也不会推进。
+	# 生成时先拿「胚胎编号」（90–99，按洋区独立循环）；到 TS（round≥34）才分配风暴编号。
+	var ll0 := Const.lonlat_from_uv(Const.uv_from_world(waypoints[0]))
+	var basin0 := Const.basin_of(ll0.y, ll0.x)
+	var storm := Storm.new(waypoints, Game.next_depression_number(basin0), _rng.randi())
+	storm.basin = basin0
+	# 名字**先留空**。只有 W 洋区增强到 TS（round≥34）才从 WNP 命名表取名；
+	# 其他洋区不命名、不消耗 name cursor；信息栏名称保持空。
 	storm.start_sim_day = SimClock.sim_days()
 	# 1.3.1：投放时的 SST 也来自 1° 环境场（+ mean_sst 全局偏移 − 冷水坑降温）
 	storm.sst_here = _env_sst_at(storm.current_lonlat(), Const.cell_index_from_world(waypoints[0]))
@@ -1614,20 +1697,21 @@ func is_dissolving(storm: Storm) -> bool:
 	return _dissolving.has(storm)
 
 
-## 推进渐隐：每物理帧 alpha 1→0；淡完的这一刻才 _finish_storm。
-## ⚠ 用**真实秒**（delta），不乘倍速 —— 渐隐是画面效果，不该随模拟倍速闪没。
-func _step_dissolving(delta: float) -> void:
+## 推进渐隐：每固定模拟子步 alpha 1→0；淡完的这一刻才 _finish_storm。
+## 1.3.2-stage0：改按**模拟日**计时（DISSOLVE_FADE_DAYS=0.2，旧 0.8s@4s/day 的等价），
+## 使「何时从 storms 移除」的序列不受帧率调度影响。
+func _step_dissolving(dt_days: float) -> void:
 	if _dissolving.is_empty():
 		return
 	var done: Array[Storm] = []
 	for storm in _dissolving.keys():
-		var t: float = float(_dissolving[storm]) + delta
+		var t: float = float(_dissolving[storm]) + dt_days
 		_dissolving[storm] = t
-		var a := clampf(1.0 - t / DISSOLVE_FADE_SECONDS, 0.0, 1.0)
+		var a := clampf(1.0 - t / DISSOLVE_FADE_DAYS, 0.0, 1.0)
 		var view: PathLayer = storm_views.get(storm, null)
 		if view != null and is_instance_valid(view):
 			view.set_dissolve_alpha(a)
-		if t >= DISSOLVE_FADE_SECONDS:
+		if t >= DISSOLVE_FADE_DAYS:
 			done.append(storm)
 	for storm in done:
 		_dissolving.erase(storm)
@@ -1938,7 +2022,7 @@ func cancel_storm(storm: Storm = null) -> void:
 	# 只有单场时才回退游标：这次不消耗编号 / 名称（多台下回退会撞号，用户 2026-11-22 定）
 	if was_only:
 		if storm.storm_number > 0:
-			Game.storm_cursor = storm.storm_number
+			Game.storm_cursors[storm.basin] = storm.storm_number
 		if storm.name_committed:
 			Game.rollback_storm_name()
 	# 1.3 ④：点「停止模拟」也**保留半截路径**（路径一定保留、不自动清空），
@@ -2127,10 +2211,10 @@ func debug_text() -> String:
 	out.append("===== 调试 (F3+C) =====")
 	out.append("日历：%s   年内第 %.0f 天   running=%s" % [
 		SimClock.date_text(), SimClock.sim_days(), SimClock.running])
-	out.append("速度：%.1f 秒/天（%s）   日累加器=%.3f" % [
+	out.append("速度：%.1f 秒/天（%s）   日累加器=%.4f 天   子步债务=%.4f 天" % [
 		SimClock.seconds_per_day(),
 		"空闲加速" if SimClock.idle_boost else "正常",
-		SimClock._day_accumulator])
+		SimClock._day_accumulator, _sim_time_debt_days])
 	out.append("风季：%s  已过 %.0f 天  上限 %d 天  结束=%s  停在年末=%s" % [
 		"开" if season_mode else "关",
 		_elapsed_season_days(),
@@ -2139,8 +2223,8 @@ func debug_text() -> String:
 	out.append("模式：%s   暂停=%s" % [Game.mode_label(), paused])
 	out.append("")
 	out.append("-- 编号与计数 --")
-	out.append("胚胎游标=%d  风暴游标=%d  名称游标=%d  台风总计数=%d" % [
-		Game.depression_cursor, Game.storm_cursor, Game.name_cursor, Game.storm_total])
+	out.append("胚胎游标=%s  风暴游标=%s  名称游标=%d  台风总计数=%d" % [
+		str(Game.depression_cursors), str(Game.storm_cursors), Game.name_cursor, Game.storm_total])
 	out.append("本局场次=%d  本局总ACE=%.2f" % [Game.records.size(), Game.total_ace])
 	out.append("冷却：剩余 %.1f 天（可投累计日=%.1f）  显示冷却=%s" % [
 		days_until_deploy(), next_deploy_day, _show_cooldown()])

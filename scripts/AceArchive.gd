@@ -177,12 +177,15 @@ func _rebuild_level1() -> void:
 	AceTableClass.build_header(header_host, AceTableClass.COLUMNS_SESSION)
 	var total_ace := 0.0
 	var total_storms := 0
+	var old_rule_sessions := 0
 	var rows: Array[Dictionary] = []
 	for i in _sessions.size():
 		var e: Dictionary = _sessions[i]
 		total_ace += float(e.get("total_ace", 0.0))
 		var storms: Array = e.get("storms", [])
 		total_storms += storms.size()
+		if str(e.get("rules_version", "")) != Const.RULES_VERSION:
+			old_rule_sessions += 1
 		rows.append(_session_row(i + 1, e, storms))
 	if rows.is_empty():
 		AceTableClass.build_empty(rows_box, "暂无存档记录。跑一局「风季模式」，结束后会自动写入存档。")
@@ -192,6 +195,8 @@ func _rebuild_level1() -> void:
 			_make_row_clickable(panels[i], i)
 	summary_label.text = "%s：共 %d 局 · %d 场台风    总 ACE %.2f" % [
 		_tab_label(), _sessions.size(), total_storms, total_ace]
+	if old_rule_sessions > 0:
+		summary_label.text += "    · 其中旧规则 %d 局（未重算）" % old_rule_sessions
 	hint_label.text = "存档文件：%s（双击某行查看该局台风明细 · 右上角可切换排序）" % Game.save_path_absolute()
 	table_scroll.scroll_vertical = 0
 
@@ -235,6 +240,9 @@ func _session_row(rank: int, e: Dictionary, storms: Array) -> Dictionary:
 	var mode_str := str(e.get("mode", ""))
 	# ⚠ "非风季" 里也含 "风季" 子串，必须先判「非风季」
 	var mode_text := "非风季" if mode_str.contains("非风季") else "风季"
+	# 1.3.2-stage0：旧存档无 rules_version（或版本不同）→ 明确标「旧规则」，不改它的数值
+	if str(e.get("rules_version", "")) != Const.RULES_VERSION:
+		mode_text += " ·旧规则"
 	return {
 		"rank": "%d" % rank,
 		"date": _session_date(int(e.get("saved_at", 0))),
@@ -272,6 +280,8 @@ func _rebuild_level2() -> void:
 	_clear_table()
 	_level = 2
 	heading_label.text = "%s · %s" % [_tab_label(), _session_date(int(_session.get("saved_at", 0)))]
+	if str(_session.get("rules_version", "")) != Const.RULES_VERSION:
+		heading_label.text += "（旧规则·未重算）"
 	tab_bar.visible = false
 	back_button.text = "返回上一级"
 	preview_box.visible = true

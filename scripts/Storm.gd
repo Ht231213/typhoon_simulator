@@ -12,8 +12,11 @@ extends RefCounted
 # ------------------------- 身份 -------------------------
 ## 台风胚胎编号（90–99 独立循环），生成时分配，之后固定不变
 var depression_number := 90
-## 热带风暴编号（01–99W 独立循环），达到热带风暴级时才分配，之后固定不变
+## 热带风暴编号（01–99 随洋区独立循环），达到热带风暴级时才分配，之后固定不变
 var storm_number := 0
+## 洋区后缀（W/C/B/S/P）：**动态** — 每子步按当前位置由 TyphoonSim._sync_basin 更新；
+## 跨区时用新洋区编号序列重发编号（旧号作废），名称保留。初始值 = 投放点洋区。
+var basin := "W"
 
 # ------------------------- 变性（热带气旋 → 温带气旋）-------------------------
 ## 变性阶段
@@ -135,13 +138,13 @@ var end_sim_day := 0.0
 var elapsed_days := 0.0
 
 
-## 显示用编号：
-##   未达热带风暴级 → 台风胚胎编号 9XW
-##   已达热带风暴级 → 热带风暴编号 0XW
+## 显示用编号（1.3.2-stage0）：当前洋区 basin 的后缀；跨洋区时 TyphoonSim._sync_basin 会重发号。
+##   未达热带风暴级 → 热带扰动/胚胎编号 9XW/C/B/S/P
+##   已达热带风暴级 → 热带风暴编号 0XW/C/B/S/P
 func number_text() -> String:
 	if storm_number > 0:
-		return "%02dW" % storm_number
-	return "%dW" % depression_number
+		return "%02d%s" % [storm_number, basin]
+	return "%d%s" % [depression_number, basin]
 
 
 ## 信息栏「名称：」后面显示什么。
@@ -220,7 +223,7 @@ var shear_display := 0.0
 ##   台风的旋转方向由诞生时的地转偏向力决定，一旦形成不会改变 —— 跨赤道不会让
 ##   已存在的台风反向，除非它消散）。
 ##   图标 north/south、F7 藤原圈颜色、跨半球判定都跟这个「诞生半球」走；
-##   地转偏向力项读它 + **当前纬度**（1.2.0 原样，见 TyphoonSim._wind_delta_rate ③/⑦）。
+##   地转偏向力项读**当前纬度绝对值**（abs(lat)<2，两半球对称；1.3.2-stage0 修）；northern 只给图标/旋转方向用。
 var northern := true
 ## 投放时记录下来的起始纬度（调试面板用来核对半球判得对不对）
 var start_latitude := 0.0
@@ -235,6 +238,9 @@ var min_pressure := 9999.0
 func _init(p_waypoints: PackedVector2Array, p_depression_number: int, seed_value: int = 0) -> void:
 	waypoints = p_waypoints
 	depression_number = p_depression_number
+	# 出生洋区：按第一路径点（投放位置）定一次
+	var ll0 := current_lonlat()
+	basin = Const.basin_of(ll0.y, ll0.x)
 	if seed_value != 0:
 		_rng.seed = seed_value
 	else:
@@ -378,13 +384,15 @@ func _update_pressure() -> void:
 	central_pressure = p
 
 
-## 原「更新ACE」。
-## 参考原文：`if (-1 < 巅峰强度)` —— 也就是「类型 >= 0」时才累计，
-## 对应 Kt > 33（热带扰动/热带低压/热带风暴以下一律不计）。
-## ⚠ 参考是在 glide 循环里每个路径段调一次，不是每 tick，也不是每天。
+## 更新 ACE（1.3.2-stage0）。
+## 旧版用 `peak_category >= CAT_NAMED`：20kt 的热带低压只要曾达到过 TS 仍会累加、100kt 的温带气旋
+## 也继续累加。现在只计「**当前 phase == TROPICAL 且当前是热带风暴及以上**」（用唯一阈值
+## `Const.is_tropical_storm(wind_kt)`，先 roundf 再比，33.4 不算 / 33.5 算）。
+## 累加用未取整的 `wind_kt² × 1e-4`（显示时再 `%.2f`），不再每段 roundf 到 0.01。
+## 仍在旧参考的「每个路径段 settle 时」调用（不是每 tick/每天）。
 func _update_ace() -> void:
-	if peak_category >= Const.CAT_NAMED:
-		ace += roundf(wind_kt * wind_kt / 100.0) / 100.0
+	if phase == Phase.TROPICAL and Const.is_tropical_storm(wind_kt):
+		ace += wind_kt * wind_kt * 1e-4
 
 
 ## 原「检测类型」。
@@ -604,6 +612,7 @@ func to_record() -> Game.StormRecord:
 	rec.end_day = end_sim_day
 	rec.duration_days = elapsed_days
 	rec.reached_st = reached_st
+	rec.rules_version = Const.RULES_VERSION
 	return rec
 
 

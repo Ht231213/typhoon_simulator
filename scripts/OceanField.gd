@@ -17,12 +17,12 @@ var land_mask := PackedByteArray()       # 1 = 陆地，0 = 海洋
 # ------------------------- 冷水坑 -------------------------
 ## 原始观测海温（℃）。冷水坑只能往下改，回升时以它为上限。
 var sst_base := PackedFloat32Array()
-## 每一格累计停留了多少个 tick（参考里的「计时」）
-var dwell_ticks := PackedFloat32Array()
-## 本 tick 的降温强度系数（0..1.8），供调试显示
+## 每一格累计停留了多少**模拟日**（1.3.2-stage0 起；旧名 dwell_ticks 是 30Hz tick）
+var dwell_days := PackedFloat32Array()
+## 当前子的降温强度系数（0..1.8），供调试显示
 var cooling_rates := PackedFloat32Array()
-## tick 计数，用来把降温/回升降到指定频率（见 COOLING_APPLY_INTERVAL_TICKS）
-var _tick_counter := 0
+## 模拟日累加器：每达到 COOLING_APPLY_INTERVAL_DAYS 才做一次降温/回升（按模拟时间，不按帧）
+var _apply_accum_days := 0.0
 
 var show_pressure := false               # false 画海温，true 画气压
 var show_grid_lines := false             # 是否画格子线（调试用）
@@ -149,7 +149,7 @@ func _ready() -> void:
 	sst_base.resize(Const.CELL_COUNT)
 	pressure.resize(Const.CELL_COUNT)
 	land_mask.resize(Const.CELL_COUNT)
-	dwell_ticks.resize(Const.CELL_COUNT)
+	dwell_days.resize(Const.CELL_COUNT)
 	cooling_rates.resize(Const.CELL_COUNT)
 	pressure.fill(Const.BASE_PRESSURE)
 	reset_sst()
@@ -160,8 +160,9 @@ func reset_sst() -> void:
 	for i in Const.CELL_COUNT:
 		sst_base[i] = Const.BASE_SST[i]
 		sst[i] = Const.BASE_SST[i]
-		dwell_ticks[i] = 0.0
+		dwell_days[i] = 0.0
 		cooling_rates[i] = 0.0
+	_apply_accum_days = 0.0
 	queue_redraw()
 
 
@@ -205,7 +206,7 @@ static func cooling_factor(kt: float) -> float:
 	return 1.8
 
 
-## 参考的停留阈值：`round((240 * 34) / round(Kt))` 个 tick。
+## 参考的停留阈值：`round((240 * 34) / round(Kt))` 个旧 30Hz tick（保留供旧显示/对照）
 static func dwell_required_ticks(kt: float) -> float:
 	var k := roundf(kt)
 	if k <= 0.0:
@@ -213,46 +214,53 @@ static func dwell_required_ticks(kt: float) -> float:
 	return roundf(Const.COOLING_DWELL_NUMERATOR / k)
 
 
-## 每 tick 调用一次。storm 是当前台风（可为 null），storm_cell 是它所在格（1-based）。
-##
-## ⚠ 照抄参考带来的副作用（**未改**，但你要知道）：
-##   参考的归零条件是 `not(碰到) and not(类型 = -4)`。
-##   一旦台风变成温带气旋（类型 = −4），这个条件永远为假，
-##   于是**所有**格子的「计时」都不再归零，整张地图会逐格开始降温。
-##   这看起来像参考工程的疏漏，但你说过不要改运算，所以原样保留。
-func update_cooling(storm: Storm, storm_cell: int) -> void:
-	var kt := 0.0
-	var non_tropical := false
-	if storm != null:
-		kt = storm.wind_kt
-		non_tropical = storm.phase != Storm.Phase.TROPICAL
-	var threshold := dwell_required_ticks(kt)
-	var factor := cooling_factor(kt)
+## 1.3.2-stage0：停留阈值换算成模拟日（旧 tick 数 / 固定 120 子步每天）。
+static func dwell_required_days(kt: float) -> float:
+	var k := roundf(kt)
+	if k <= 0.0:
+		return INF
+	return roundf(Const.COOLING_DWELL_NUMERATOR / k) / Const.SIM_SUBSTEPS_PER_DAY
 
-	# ⚠ 降温/回升不是每个 tick 都执行，见 Constants.COOLING_APPLY_INTERVAL_TICKS 的注释。
-	#   起始等待时间不变，只把「降温本身」的频率降下来。
-	_tick_counter += 1
-	var apply_now := _tick_counter % int(Const.COOLING_APPLY_INTERVAL_TICKS) == 0
+
+## 1.3.2-stage0：每固定子步由 TyphoonSim 全局调用**一次**。
+## touches: {1-based 格号: 覆盖该格的风暴中最大的 wind_kt}
+##   · 只把活跃 phase==TROPICAL 的风暴所在格放进 touches（非热带/无风暴 → 全部未 touched）；
+##   · touched：dwell_days += dt_days；dwell 越过该格 kt 的阈值后 cooling_rates = factor；
+##     降温仍只在模拟日累加器达到 COOLING_APPLY_INTERVAL_DAYS 时执行（旧默认 0.125 天）；
+##   · 未 touched：dwell 清零；每次应用间隔向 sst_base 回升 +WARM_RECOVERY_STEP（不越界）。
+## 多台风：格内冷却强度/停留阈值取「覆盖该格的最强风暴（max wind_kt）」——不叠加，factor 本身≤1.8；
+## 结果与风暴数组顺序无关。旧版非热带 storm_cell 导致全图 dwell 增长的问题已删除。
+func update_cooling(touches: Dictionary, dt_days: float) -> void:
+	_apply_accum_days += dt_days
+	var apply_now := false
+	# 1e-12 容差：15 × (1/120 天) 在二进制累加后可能略小于 0.125，否则第 15 子步不应用
+	while _apply_accum_days >= Const.COOLING_APPLY_INTERVAL_DAYS - 1e-12:
+		_apply_accum_days -= Const.COOLING_APPLY_INTERVAL_DAYS
+		if _apply_accum_days < 0.0:
+			_apply_accum_days = 0.0
+		apply_now = true
 
 	for i in Const.CELL_COUNT:
 		cooling_rates[i] = 0.0
 		if land_mask[i] == 1:
+			dwell_days[i] = 0.0
 			continue
 
-		var touching := storm_cell == i + 1
-
-		if not touching and not non_tropical:
-			# 参考：计时归零，然后「离开后回升」（每帧 +0.05 直到回到原始值）
-			dwell_ticks[i] = 0.0
-			if apply_now and sst[i] < sst_base[i]:
-				sst[i] = minf(sst_base[i], sst[i] + Const.WARM_RECOVERY_STEP)
+		if touches.has(i + 1):
+			var kt := float(touches[i + 1])
+			dwell_days[i] += dt_days
+			var threshold := dwell_required_days(kt)
+			var factor := cooling_factor(kt)
+			if threshold < dwell_days[i]:
+				cooling_rates[i] = factor
+				if apply_now and sst[i] > Const.COOLING_SST_FLOOR:
+					sst[i] -= Const.COOLING_STEP * factor
 			continue
 
-		dwell_ticks[i] += 1.0
-		if threshold < dwell_ticks[i]:
-			cooling_rates[i] = factor
-			if apply_now and sst[i] > Const.COOLING_SST_FLOOR:
-				sst[i] -= Const.COOLING_STEP * factor
+		# 不接触：dwell 归零，离开/无风暴/只有非热带风暴都按恢复规律走
+		dwell_days[i] = 0.0
+		if apply_now and sst[i] < sst_base[i]:
+			sst[i] = minf(sst_base[i], sst[i] + Const.WARM_RECOVERY_STEP)
 
 	queue_redraw()
 

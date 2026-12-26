@@ -16,6 +16,8 @@ extends Node
 # 背景：参考工程用 `wait(0.01)` 推进强度循环，名义 100 Hz，
 # 但 Scratch / TurboWarp 默认只有 30 fps，`wait(0.01)` 实际约 1 帧 —— 真实速率是 30 次/秒。
 # 按 100 Hz 照搬会把每模拟日的增量放大 3.33 倍。（用户 2026-10-15 指出）
+# ⚠ 1.3.2-stage0：物理已改为固定内部子步 SIM_SUBSTEP_DAYS=1/120 天，不随 physics_ticks_per_second 变；
+#   下面的 TICKS_PER_SECOND/TICKS_PER_DAY/HOURS_PER_TICK 仅供旧调试显示（新物理不再读）。
 const SIM_CONFIG_RES_PATH := "res://config/simulation.cfg"
 const SIM_CONFIG_EXE_NAME := "simulation.cfg"
 
@@ -31,6 +33,10 @@ var SIM_HOURS_PER_REAL_SECOND := 6.0
 ## 下面几个由上面的值派生，见 `_sync_tick_rate()`
 var TICKS_PER_SECOND := 30
 var TICKS_PER_DAY := 120
+## 1.3.2-stage0：物理固定内部子步 = 1/120 模拟日（原 30Hz 一步）；与引擎帧率、
+## seconds_per_day、physics_ticks_per_second 无关。旧 per-tick 系数换算时 ×120。
+const SIM_SUBSTEP_DAYS := 1.0 / 120.0
+const SIM_SUBSTEPS_PER_DAY := 120.0
 
 ## 真正生效的配置文件路径（启动时会打到控制台）
 var sim_config_source := "（内置默认值）"
@@ -319,6 +325,8 @@ func _sync_tick_rate() -> void:
 	HOURS_PER_TICK = 24.0 / float(TICKS_PER_DAY)
 	COOLING_APPLY_INTERVAL_TICKS = maxi(1, int(round(
 		COOLING_APPLY_INTERVAL_SECONDS * float(TICKS_PER_SECOND))))
+	# 物理按模拟日计；固定参考 4 秒/天（旧默认）折算，不被 fps/seconds_per_day 改动影响
+	COOLING_APPLY_INTERVAL_DAYS = clampf(COOLING_APPLY_INTERVAL_SECONDS / 4.0, 0.0001, 100.0)
 
 # ============================ 地图与网格 ============================
 ## 地图逻辑尺寸（世界坐标）。WPAC.png 原始是 3000x2400，比例 1.25，这里按比例缩小。
@@ -833,22 +841,23 @@ func super_typhoon_damping(wind_kt: float) -> float:
 # 2500m 那档专门用来复现「穿过台湾中央山脉 / 吕宋高山」的急降。
 var LAND_DECAY_BG_KT := 0.0
 
-var LAND_DECAY_TAU_PLAIN := 10.0
-var LAND_DECAY_TAU_MOUNTAIN := 9.0
-var LAND_DECAY_TAU_MOUNTAIN2500 := 5.0
+var LAND_DECAY_TAU_PLAIN := 18.0
+var LAND_DECAY_TAU_MOUNTAIN := 16.0
+var LAND_DECAY_TAU_MOUNTAIN2500 := 9.0
 
-## 每个 tick 代表多少模拟小时（由 TICKS_PER_DAY 反推，见 _sync_tick_rate）
+## 旧 HOURS_PER_TICK（1.3.2-stage0 起物理已不用；land_decay_delta 改为 kt/天 = *24）
 var HOURS_PER_TICK := 0.2
 
 
-## 陆地衰减的「每 tick 应扣多少」（正数 = 减弱）。
-## 指数式：dKt = −(Kt − Vb) / τ × 每 tick 小时数。
+## 陆地衰减的「每模拟日应扣多少」（正数 = 减弱）。
+## 指数式：dKt/dt = −(Kt − Vb) / τ [kt/小时] × 24 小时/天。
+## 旧版返回「每 tick」用 HOURS_PER_TICK；1.3.2-stage0 改为 kt/天（默认30Hz ×120 等价）。
 ## 低于背景强度时不扣（不然内陆残涡会被"越弱越涨"拉回 Vb，不合物理）。
 func land_decay_delta(wind_kt: float, tau_hours: float) -> float:
 	var excess: float = maxf(0.0, wind_kt - LAND_DECAY_BG_KT)
 	if excess <= 0.0 or tau_hours <= 0.0:
 		return 0.0
-	return -(excess / tau_hours) * HOURS_PER_TICK
+	return -(excess / tau_hours) * 24.0
 
 ## 原始地面气压（全部为标准大气压）
 const BASE_PRESSURE := 1013.0
@@ -977,8 +986,12 @@ const COOLING_STEP := 0.05
 # ⚠ 现在按**秒**表达，不再写死 tick 数 —— 换物理帧率时自动换算（见 _sync_tick_rate）。
 #   想更快/更慢就改 `config/simulation.cfg` 里的 cooling_apply_interval_seconds。
 var COOLING_APPLY_INTERVAL_SECONDS := 0.5
-## 实际间隔（tick），由 `_sync_tick_rate()` 按上面的秒数 × 物理帧率算出
+## 实际间隔（tick）——1.3.2-stage0 起物理已不用它，保留仅作旧调试显示
 var COOLING_APPLY_INTERVAL_TICKS := 15
+## 1.3.2-stage0：降温/回升应用的固定模拟日间隔 = COOLING_APPLY_INTERVAL_SECONDS / 4.0
+## （以旧默认 4 秒/天为参考；默认 0.5s → 0.125 天 = 15 个 1/120 子步）。
+## 不再随 physics_ticks_per_second / seconds_per_day / 帧率改变。
+var COOLING_APPLY_INTERVAL_DAYS := 0.125
 
 ## 低于这个海温就不再继续降温（参考：`if (item 对应海区 of 基础海温数据 > 20)`）
 const COOLING_SST_FLOOR := 20.0
@@ -1016,21 +1029,40 @@ const DEPRESSION_NUMBER_END := 99
 ## 热带风暴编号：01W → 99W 循环，只给达到热带风暴级及以上的用
 const STORM_NUMBER_START := 1
 const STORM_NUMBER_END := 99
-## 达到这个强度（节）就换上【热带风暴编号】。Kt > 30 即算热带风暴级。
-const STORM_NUMBER_THRESHOLD_KT := 30.0
-## 达到这个强度（节）才从命名表取名、并开始计入 ACE。Kt > 33 即台风级。
-const NAMING_THRESHOLD_KT := 33.0
+## 1.3.2-stage0：旧的 30kt 编号门槛（STORM_NUMBER_THRESHOLD_KT）与 33kt 命名门槛
+## （NAMING_THRESHOLD_KT）退役；编号/命名统一在 `is_tropical_storm(kt)`（TS，round≥34）时触发。
+## 此前只显示 90–99 胚胎号（90–99 独立循环，按洋区）。
+
+## 1.3.2-stage0：规则版本标记。旧存档没有 rules_version 字段 → 按「旧规则」展示，不静默重算。
+const RULES_VERSION := "1.3.2-stage0"
+
+## 洋区后缀（用户追加需求）：**动态** —— 每子步按当前位置算；跨区时用新洋区序列重发编号
+## （旧号作废），名称保留。地图约 90–190E / 10S–70N（纬度≥0 北半球；经度按东经 0–360，内部先 fposmod）。
+##   lat≥0: lon<100 → B(北印度洋/孟加拉湾)；100≤lon<180 → W(西北太平洋)；lon≥180 → C(中北太平洋)
+##   lat<0 : lon<135 → S(南印度洋)；lon≥135 → P(南太平洋)
+const BASIN_IDS := ["W", "C", "B", "S", "P"]
+
+static func basin_of(lat: float, lon: float) -> String:
+	var x := fposmod(lon, 360.0)
+	if lat >= 0.0:
+		if x < 100.0:
+			return "B"
+		if x < 180.0:
+			return "W"
+		return "C"
+	if x < 135.0:
+		return "S"
+	return "P"
 
 # ============================ 强度分级 ============================
-# 严格对齐参考「台风中心.md → 检测类型」里的「类型」变量。
-# ⚠ 参考用的是**顺序 if**（后面的覆盖前面），且都是**严格大于号**，不是 elif 链。
-#
+# 1.3.1-beta.3 对齐 15 档图标后：扰动 20–24 / 热带低压 25–33 / 热带风暴 34–63 / C1 64+ / C2 83+ ...
+# 2026-12-22 藤原重做、1.3.2-stage0 阈值统一：一律先 `roundf(kt)` 再按这张表比较。
 #   类型 −4  纬度 > 西风带纬度        → 温带气旋
 #   类型 −3  round(Kt) < 19          → 参考里没有名称
-#   类型 −2  19 < round(Kt) < 31     → 热带扰动（此时才有热带扰动编号）
-#   类型 −1  30 < round(Kt)          → 热带低压
-#   类型  0  33 < round(Kt)          → 热带风暴（此时才命名）
-#   类型  1..5  63/82/95/112/136 <   → C1..C5
+#   类型 −2  19 < round(Kt) < 25     → 热带扰动
+#   类型 −1  25 ≤ round(Kt) ≤ 33     → 热带低压
+#   类型  0  34 ≤ round(Kt) ≤ 63     → 热带风暴（编号/命名/ACE 统一门槛）
+#   类型  1..5  64/83/96/113/137 ≤   → C1..C5
 const CAT_UNKNOWN := -10          ## 初始值，还没测过强度
 const CAT_SUBTROPICAL := -5       ## 副热带气旋（变性中途的显示子状态，用户 2026-11-07）
 const CAT_EXTRATROPICAL := -4     ## 温带气旋（纬度越过西风带）
@@ -1071,6 +1103,12 @@ static func category_from_wind(kt: float) -> int:
 		if 136.0 < k:
 			t = CAT_C5
 	return t
+
+
+## 1.3.2-stage0：**唯一**热带风暴判据。先 roundf(kt)，再与同一张 category 表比较：
+## 33.4 → TD(不通过)，33.5 → TS(通过)；编号/命名/ACE/战报显示全部调用它。
+static func is_tropical_storm(kt: float) -> bool:
+	return category_from_wind(kt) >= CAT_NAMED
 
 
 ## ------------------------- 图标「形态」15 档（1.2.0 新增）-------------------------

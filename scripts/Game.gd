@@ -74,6 +74,8 @@ class StormRecord extends RefCounted:
 	var path_image := ""
 	## 本局是否出现过副热带子状态（列表显示 ST 用）
 	var reached_st := false
+	## 1.3.2-stage0：生成该记录的规则版本。旧存档没有此字段 → 视为「旧规则」（不重算）。
+	var rules_version := ""
 
 	func to_dict() -> Dictionary:
 		return {
@@ -81,12 +83,13 @@ class StormRecord extends RefCounted:
 			"number": number_text,
 			"peak_kt": snappedf(peak_wind_kt, 0.01),
 			"min_pressure": snappedf(min_pressure, 0.1),
-			"ace": snappedf(ace, 0.01),
+			"ace": snappedf(ace, 0.0001),
 			"start_day": snappedf(start_day, 0.01),
 			"end_day": snappedf(end_day, 0.01),
 			"duration_days": snappedf(duration_days, 0.01),
 			"path_image": path_image,
 			"reached_st": reached_st,
+			"rules_version": rules_version,
 		}
 
 ## 本局所有已结束的台风
@@ -105,19 +108,27 @@ var session_active := false
 ## 本局存档条目的唯一时间戳（每场台风结束时原地更新这一条，不重复追加）
 var _session_saved_at := 0
 
-# ---- 编号计数器（两套独立计数，各自循环）----
-## 台风胚胎编号：90 → 99 → 90
-var depression_cursor := Const.DEPRESSION_NUMBER_START
-## 热带风暴编号：1 → 99 → 1
-var storm_cursor := Const.STORM_NUMBER_START
+# ---- 编号计数器（两套独立计数，各自循环；1.3.2-stage0 起**按洋区分开**）----
+## 台风胚胎编号：90 → 99 → 90（每个洋区各一套，如 90W / 90C）
+var depression_cursors: Dictionary = {}
+## 热带风暴编号：1 → 99 → 1（每个洋区各一套；01W 与 01C 互不影响）
+var storm_cursors: Dictionary = {}
+
+
+## 每个洋区各自的编号游标重置到起点
+func _reset_basin_cursors() -> void:
+	depression_cursors.clear()
+	storm_cursors.clear()
+	for b in Const.BASIN_IDS:
+		depression_cursors[b] = Const.DEPRESSION_NUMBER_START
+		storm_cursors[b] = Const.STORM_NUMBER_START
 
 
 func begin_session() -> void:
 	records.clear()
 	total_ace = 0.0
 	name_cursor = Const.NAME_CURSOR_START
-	depression_cursor = Const.DEPRESSION_NUMBER_START
-	storm_cursor = Const.STORM_NUMBER_START
+	_reset_basin_cursors()
 	session_active = true
 	# 每局有自己的存档条目时间戳；避免和旧存档里同秒条目撞车
 	_session_saved_at = int(Time.get_unix_time_from_system())
@@ -130,37 +141,42 @@ func begin_session() -> void:
 		_session_saved_at += 1
 
 
-## 取下一个台风胚胎编号（90–99 循环）
-func next_depression_number() -> int:
-	var value := depression_cursor
-	depression_cursor += 1
-	if depression_cursor > Const.DEPRESSION_NUMBER_END:
-		depression_cursor = Const.DEPRESSION_NUMBER_START
+## 取下一个台风胚胎编号（90–99 循环；按洋区各一套）
+func next_depression_number(basin: String = "W") -> int:
+	if not depression_cursors.has(basin):
+		depression_cursors[basin] = Const.DEPRESSION_NUMBER_START
+	var value := int(depression_cursors[basin])
+	depression_cursors[basin] = value + 1
+	if int(depression_cursors[basin]) > Const.DEPRESSION_NUMBER_END:
+		depression_cursors[basin] = Const.DEPRESSION_NUMBER_START
 	return value
 
 
-## 取下一个热带风暴编号（1–99 循环）
-func next_storm_number() -> int:
-	var value := storm_cursor
-	storm_cursor += 1
-	if storm_cursor > Const.STORM_NUMBER_END:
-		storm_cursor = Const.STORM_NUMBER_START
+## 取下一个热带风暴编号（1–99 循环；按洋区各一套）
+func next_storm_number(basin: String = "W") -> int:
+	if not storm_cursors.has(basin):
+		storm_cursors[basin] = Const.STORM_NUMBER_START
+	var value := int(storm_cursors[basin])
+	storm_cursors[basin] = value + 1
+	if int(storm_cursors[basin]) > Const.STORM_NUMBER_END:
+		storm_cursors[basin] = Const.STORM_NUMBER_START
 	return value
 
 
 ## 记录一场「正常结束」的台风：累计 ACE + 存入战报列表。
 ## 台风总计数由 TyphoonSim 在结束时 +1（与编号系统分开管理）。
 ## 本次要显示的台风列表。
-## 默认只列「达到热带风暴级及以上」（峰值 >= 30 kt）的场次；
+## 默认只列「热带风暴级及以上」（1.3.2-stage0 起用统一 TS 判据 `Const.is_tropical_storm`，
+## 先 roundf 再比：33.4 / 33.5 是分界，不再用旧的 >=30kt 口径）；
 ## 打开「记录热带扰动和低压」（GameSettings.record_disturbances）后，
-## **连 <30 kt 的热带扰动/热带低压也一并列出**。
-## ⚠ 只影响列表显示，不影响 ACE 排行榜（ACE 本身就只在台风级及以上累计）。
+## 连未达 TS 的热带扰动/热带低压也一并列出。
+## ⚠ 只影响列表显示，不影响 ACE 排行榜（ACE 现在只在当前 phase==TROPICAL 且 TS+ 时累计）。
 func visible_records() -> Array[StormRecord]:
 	if GameSettings.record_disturbances:
 		return records
 	var out: Array[StormRecord] = []
 	for r in records:
-		if r.peak_wind_kt >= Const.STORM_NUMBER_THRESHOLD_KT:
+		if Const.is_tropical_storm(r.peak_wind_kt):
 			out.append(r)
 	return out
 
@@ -251,7 +267,8 @@ func persist_session_progress() -> bool:
 	var entry := {
 		"saved_at": _session_saved_at,
 		"mode": mode_label(),
-		"total_ace": snappedf(total_ace, 0.01),
+		"rules_version": Const.RULES_VERSION,
+		"total_ace": snappedf(total_ace, 0.0001),
 		"storm_count": records.size(),
 		"storms": storms,
 	}
