@@ -1,7 +1,7 @@
 ﻿param(
     [string]$Godot = $env:GODOT
 )
-# 1.3.2-stage0 headless 测试一键运行：
+# 1.3.1-beta.3 headless 测试一键运行：
 #   pwsh -File tools/test.ps1
 #   pwsh -File tools/test.ps1 -Godot "C:\path\to\godot.exe"
 # 退出码：0 全过；非 0 有失败/脚本错误。

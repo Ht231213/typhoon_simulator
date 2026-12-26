@@ -74,7 +74,7 @@ class StormRecord extends RefCounted:
 	var path_image := ""
 	## 本局是否出现过副热带子状态（列表显示 ST 用）
 	var reached_st := false
-	## 1.3.2-stage0：生成该记录的规则版本。旧存档没有此字段 → 视为「旧规则」（不重算）。
+	## 1.3.1-beta.3：生成该记录的规则版本。旧存档没有此字段 → 视为「旧规则」（不重算）。
 	var rules_version := ""
 
 	func to_dict() -> Dictionary:
@@ -108,7 +108,7 @@ var session_active := false
 ## 本局存档条目的唯一时间戳（每场台风结束时原地更新这一条，不重复追加）
 var _session_saved_at := 0
 
-# ---- 编号计数器（两套独立计数，各自循环；1.3.2-stage0 起**按洋区分开**）----
+# ---- 编号计数器（两套独立计数，各自循环；1.3.1-beta.3 起**按洋区分开**）----
 ## 台风胚胎编号：90 → 99 → 90（每个洋区各一套，如 90W / 90C）
 var depression_cursors: Dictionary = {}
 ## 热带风暴编号：1 → 99 → 1（每个洋区各一套；01W 与 01C 互不影响）
@@ -166,7 +166,7 @@ func next_storm_number(basin: String = "W") -> int:
 ## 记录一场「正常结束」的台风：累计 ACE + 存入战报列表。
 ## 台风总计数由 TyphoonSim 在结束时 +1（与编号系统分开管理）。
 ## 本次要显示的台风列表。
-## 默认只列「热带风暴级及以上」（1.3.2-stage0 起用统一 TS 判据 `Const.is_tropical_storm`，
+## 默认只列「热带风暴级及以上」（1.3.1-beta.3 起用统一 TS 判据 `Const.is_tropical_storm`，
 ## 先 roundf 再比：33.4 / 33.5 是分界，不再用旧的 >=30kt 口径）；
 ## 打开「记录热带扰动和低压」（GameSettings.record_disturbances）后，
 ## 连未达 TS 的热带扰动/热带低压也一并列出。

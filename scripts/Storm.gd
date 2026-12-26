@@ -138,7 +138,7 @@ var end_sim_day := 0.0
 var elapsed_days := 0.0
 
 
-## 显示用编号（1.3.2-stage0）：当前洋区 basin 的后缀；跨洋区时 TyphoonSim._sync_basin 会重发号。
+## 显示用编号（1.3.1-beta.3）：当前洋区 basin 的后缀；跨洋区时 TyphoonSim._sync_basin 会重发号。
 ##   未达热带风暴级 → 热带扰动/胚胎编号 9XW/C/B/S/P
 ##   已达热带风暴级 → 热带风暴编号 0XW/C/B/S/P
 func number_text() -> String:
@@ -223,7 +223,7 @@ var shear_display := 0.0
 ##   台风的旋转方向由诞生时的地转偏向力决定，一旦形成不会改变 —— 跨赤道不会让
 ##   已存在的台风反向，除非它消散）。
 ##   图标 north/south、F7 藤原圈颜色、跨半球判定都跟这个「诞生半球」走；
-##   地转偏向力项读**当前纬度绝对值**（abs(lat)<2，两半球对称；1.3.2-stage0 修）；northern 只给图标/旋转方向用。
+##   地转偏向力项读**当前纬度绝对值**（abs(lat)<2，两半球对称；1.3.1-beta.3 修）；northern 只给图标/旋转方向用。
 var northern := true
 ## 投放时记录下来的起始纬度（调试面板用来核对半球判得对不对）
 var start_latitude := 0.0
@@ -384,7 +384,7 @@ func _update_pressure() -> void:
 	central_pressure = p
 
 
-## 更新 ACE（1.3.2-stage0）。
+## 更新 ACE（1.3.1-beta.3）。
 ## 旧版用 `peak_category >= CAT_NAMED`：20kt 的热带低压只要曾达到过 TS 仍会累加、100kt 的温带气旋
 ## 也继续累加。现在只计「**当前 phase == TROPICAL 且当前是热带风暴及以上**」（用唯一阈值
 ## `Const.is_tropical_storm(wind_kt)`，先 roundf 再比，33.4 不算 / 33.5 算）。

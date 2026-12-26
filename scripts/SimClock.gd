@@ -57,7 +57,7 @@ func sim_days() -> float:
 	return float(d + (day - 1))
 
 
-## 1.3.2-stage0：时钟**不再自己走 `_physics_process`**。
+## 1.3.1-beta.3：时钟**不再自己走 `_physics_process`**。
 ## 由 `TyphoonSim._physics_process` 的固定模拟子步驱动：每个子步调用 `advance_sim_days(dt_days)`，
 ## 保证日历与台风物理在同一个时基、同一批固定子步上推进（帧率只改变每帧跑几个子步）。
 ## `_day_accumulator` 的单位是**模拟日**（旧版是真实秒）。

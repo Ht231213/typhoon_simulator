@@ -1,6 +1,6 @@
 # 台风模拟器 Typhoon Simulator
 
-**版本 1.3.2-stage0** · Godot 4.7.2 · 由 Scratch / TurboWarp 工程移植重制
+**版本 1.3.1-beta.3** · Godot 4.7.2 · 由 Scratch / TurboWarp 工程移植重制
 
 一个把「西北太平洋台风」做成可玩模拟器的游戏：你自己画台风路径，然后看它在海温、风切变、地形和季节里怎么发展、怎么登陆、怎么消散。
 
@@ -8,7 +8,7 @@
 
 ## 快速开始
 
-1. 解压 `Typhoon1.3.2.zip`，运行 `typhoon1.3.2.exe`
+1. 解压 `Typhoon1.3.1-beta.3.zip`，运行 `typhoon1.3.1-beta.3.exe`
 2. 首次启动会在 exe 同目录**自动创建** `resources/` 文件夹
 3. 解压 `SMCY1.3.zip` 资源包 → 把里面的文件放进 `resources/SMCY1.3/`
    （zip 里直接是包内文件：`pack.json`、`mainicon/`、`landfall/` …）
@@ -18,8 +18,8 @@
 
 ```
 游戏目录/
-├─ typhoon1.3.2.exe
-├─ typhoon1.3.2.pck
+├─ typhoon1.3.1-beta.3.exe
+├─ typhoon1.3.1-beta.3.pck
 ├─ resources/            ← 首次启动自动创建
 │   └─ SMCY1.3/
 ├─ config/               ← 设计参数（simulation.cfg 等）
@@ -32,7 +32,7 @@
 
 1. 安装 **Godot 4.7.2**（标准版）；在工程目录 `project.godot` 打开，或命令行 `godot --path <工程目录>`。
 2. 运行 headless 测试：`powershell -ExecutionPolicy Bypass -File tools/test.ps1`（PowerShell 7 可用 `pwsh -File tools/test.ps1`）；默认用 `G:\typhoon\godot.exe`，可用 `-Godot <路径>` 或 `GODOT` 环境变量覆盖。测试源在 `tests/headless/`，已被 `.gitignore` 明确放行。
-3. 导出：Godot 编辑器 → 项目 → 导出；预设输出名跟 `project.godot` 版本（当前 `1.3.2-stage0`，发布文件 `Typhoon1.3.2.html` / `typhoon1.3.2.zip`）。
+3. 导出：Godot 编辑器 → 项目 → 导出；预设输出名跟 `project.godot` 版本（当前 `1.3.1-beta.3`，发布文件 `Typhoon1.3.1-beta.3.html` / `typhoon1.3.1-beta.3.zip`）。
 
 **文档**
 
@@ -94,7 +94,7 @@
 | **海温** | 1° 月气候态场（12 个月，月间线性插值）＋ 海温偏移（默认 0，−10~+70℃）；26.5℃ 为基准，越高增强越快 |
 | **风切变** | 1° 月气候态场（12 个月）＋ 每格 AR(1) 天气扰动（σ≈4 kt，逐日）；kt 尺度：−1.5×max(0, shear−10) kt/天 |
 | **季节** | 由 12 个月环境场自带：SST 峰 8 月、10–20°N 切变 10 月最低（旧的全局季节项已删） |
-| **科氏力** | 两半球同规则：当前 `|纬度| < 2°` 会被快速削弱（1.3.2-stage0 修正旧南半球不对称） |
+| **科氏力** | 两半球同规则：当前 `|纬度| < 2°` 会被快速削弱（1.3.1-beta.3 修正旧南半球不对称） |
 | **MPI 软自限** | 越接近该海温的理论上限，增强越慢，但不会硬顶 |
 | **眼壁置换 ERC** | 超过 100 kt 后周期性发生；风切变太大 / 海温太低会失败 |
 | **冷水坑** | 强台风搅冷下方海面，离开后缓慢恢复 |
@@ -184,7 +184,7 @@
 
 1. **物理帧率 100 → 30 Hz**（Scratch 实际 30 fps，按 100 Hz 照搬会放大 3.33 倍）
 2. **海温效应断崖 → 平滑门限**
-3. **陆地减弱 → 指数式**（趋向 0 kt 背景强度；1.3.2-stage0 前的文档写的 ~27 kt 是历史误值）
+3. **陆地减弱 → 指数式**（趋向 0 kt 背景强度；1.3.1-beta.3 前的文档写的 ~27 kt 是历史误值）
 4. **陆地判定 → 像素级掩膜**（原版只填了高纬三行陆地，低纬陆地照样增强）
 5. **新增浅海热库上限**（原版没有水深概念）
 6. **地图经纬映射修正**

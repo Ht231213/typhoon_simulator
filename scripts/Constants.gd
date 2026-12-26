@@ -16,7 +16,7 @@ extends Node
 # 背景：参考工程用 `wait(0.01)` 推进强度循环，名义 100 Hz，
 # 但 Scratch / TurboWarp 默认只有 30 fps，`wait(0.01)` 实际约 1 帧 —— 真实速率是 30 次/秒。
 # 按 100 Hz 照搬会把每模拟日的增量放大 3.33 倍。（用户 2026-10-15 指出）
-# ⚠ 1.3.2-stage0：物理已改为固定内部子步 SIM_SUBSTEP_DAYS=1/120 天，不随 physics_ticks_per_second 变；
+# ⚠ 1.3.1-beta.3：物理已改为固定内部子步 SIM_SUBSTEP_DAYS=1/120 天，不随 physics_ticks_per_second 变；
 #   下面的 TICKS_PER_SECOND/TICKS_PER_DAY/HOURS_PER_TICK 仅供旧调试显示（新物理不再读）。
 const SIM_CONFIG_RES_PATH := "res://config/simulation.cfg"
 const SIM_CONFIG_EXE_NAME := "simulation.cfg"
@@ -33,7 +33,7 @@ var SIM_HOURS_PER_REAL_SECOND := 6.0
 ## 下面几个由上面的值派生，见 `_sync_tick_rate()`
 var TICKS_PER_SECOND := 30
 var TICKS_PER_DAY := 120
-## 1.3.2-stage0：物理固定内部子步 = 1/120 模拟日（原 30Hz 一步）；与引擎帧率、
+## 1.3.1-beta.3：物理固定内部子步 = 1/120 模拟日（原 30Hz 一步）；与引擎帧率、
 ## seconds_per_day、physics_ticks_per_second 无关。旧 per-tick 系数换算时 ×120。
 const SIM_SUBSTEP_DAYS := 1.0 / 120.0
 const SIM_SUBSTEPS_PER_DAY := 120.0
@@ -845,13 +845,13 @@ var LAND_DECAY_TAU_PLAIN := 18.0
 var LAND_DECAY_TAU_MOUNTAIN := 16.0
 var LAND_DECAY_TAU_MOUNTAIN2500 := 9.0
 
-## 旧 HOURS_PER_TICK（1.3.2-stage0 起物理已不用；land_decay_delta 改为 kt/天 = *24）
+## 旧 HOURS_PER_TICK（1.3.1-beta.3 起物理已不用；land_decay_delta 改为 kt/天 = *24）
 var HOURS_PER_TICK := 0.2
 
 
 ## 陆地衰减的「每模拟日应扣多少」（正数 = 减弱）。
 ## 指数式：dKt/dt = −(Kt − Vb) / τ [kt/小时] × 24 小时/天。
-## 旧版返回「每 tick」用 HOURS_PER_TICK；1.3.2-stage0 改为 kt/天（默认30Hz ×120 等价）。
+## 旧版返回「每 tick」用 HOURS_PER_TICK；1.3.1-beta.3 改为 kt/天（默认30Hz ×120 等价）。
 ## 低于背景强度时不扣（不然内陆残涡会被"越弱越涨"拉回 Vb，不合物理）。
 func land_decay_delta(wind_kt: float, tau_hours: float) -> float:
 	var excess: float = maxf(0.0, wind_kt - LAND_DECAY_BG_KT)
@@ -986,9 +986,9 @@ const COOLING_STEP := 0.05
 # ⚠ 现在按**秒**表达，不再写死 tick 数 —— 换物理帧率时自动换算（见 _sync_tick_rate）。
 #   想更快/更慢就改 `config/simulation.cfg` 里的 cooling_apply_interval_seconds。
 var COOLING_APPLY_INTERVAL_SECONDS := 0.5
-## 实际间隔（tick）——1.3.2-stage0 起物理已不用它，保留仅作旧调试显示
+## 实际间隔（tick）——1.3.1-beta.3 起物理已不用它，保留仅作旧调试显示
 var COOLING_APPLY_INTERVAL_TICKS := 15
-## 1.3.2-stage0：降温/回升应用的固定模拟日间隔 = COOLING_APPLY_INTERVAL_SECONDS / 4.0
+## 1.3.1-beta.3：降温/回升应用的固定模拟日间隔 = COOLING_APPLY_INTERVAL_SECONDS / 4.0
 ## （以旧默认 4 秒/天为参考；默认 0.5s → 0.125 天 = 15 个 1/120 子步）。
 ## 不再随 physics_ticks_per_second / seconds_per_day / 帧率改变。
 var COOLING_APPLY_INTERVAL_DAYS := 0.125
@@ -1029,12 +1029,12 @@ const DEPRESSION_NUMBER_END := 99
 ## 热带风暴编号：01W → 99W 循环，只给达到热带风暴级及以上的用
 const STORM_NUMBER_START := 1
 const STORM_NUMBER_END := 99
-## 1.3.2-stage0：旧的 30kt 编号门槛（STORM_NUMBER_THRESHOLD_KT）与 33kt 命名门槛
+## 1.3.1-beta.3：旧的 30kt 编号门槛（STORM_NUMBER_THRESHOLD_KT）与 33kt 命名门槛
 ## （NAMING_THRESHOLD_KT）退役；编号/命名统一在 `is_tropical_storm(kt)`（TS，round≥34）时触发。
 ## 此前只显示 90–99 胚胎号（90–99 独立循环，按洋区）。
 
-## 1.3.2-stage0：规则版本标记。旧存档没有 rules_version 字段 → 按「旧规则」展示，不静默重算。
-const RULES_VERSION := "1.3.2-stage0"
+## 1.3.1-beta.3：规则版本标记。旧存档没有 rules_version 字段 → 按「旧规则」展示，不静默重算。
+const RULES_VERSION := "1.3.1-beta.3"
 
 ## 洋区后缀（用户追加需求）：**动态** —— 每子步按当前位置算；跨区时用新洋区序列重发编号
 ## （旧号作废），名称保留。地图约 90–190E / 10S–70N（纬度≥0 北半球；经度按东经 0–360，内部先 fposmod）。
@@ -1056,7 +1056,7 @@ static func basin_of(lat: float, lon: float) -> String:
 
 # ============================ 强度分级 ============================
 # 1.3.1-beta.3 对齐 15 档图标后：扰动 20–24 / 热带低压 25–33 / 热带风暴 34–63 / C1 64+ / C2 83+ ...
-# 2026-12-22 藤原重做、1.3.2-stage0 阈值统一：一律先 `roundf(kt)` 再按这张表比较。
+# 2026-12-22 藤原重做、1.3.1-beta.3 阈值统一：一律先 `roundf(kt)` 再按这张表比较。
 #   类型 −4  纬度 > 西风带纬度        → 温带气旋
 #   类型 −3  round(Kt) < 19          → 参考里没有名称
 #   类型 −2  19 < round(Kt) < 25     → 热带扰动
@@ -1105,7 +1105,7 @@ static func category_from_wind(kt: float) -> int:
 	return t
 
 
-## 1.3.2-stage0：**唯一**热带风暴判据。先 roundf(kt)，再与同一张 category 表比较：
+## 1.3.1-beta.3：**唯一**热带风暴判据。先 roundf(kt)，再与同一张 category 表比较：
 ## 33.4 → TD(不通过)，33.5 → TS(通过)；编号/命名/ACE/战报显示全部调用它。
 static func is_tropical_storm(kt: float) -> bool:
 	return category_from_wind(kt) >= CAT_NAMED

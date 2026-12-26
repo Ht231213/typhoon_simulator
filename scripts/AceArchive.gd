@@ -240,7 +240,7 @@ func _session_row(rank: int, e: Dictionary, storms: Array) -> Dictionary:
 	var mode_str := str(e.get("mode", ""))
 	# ⚠ "非风季" 里也含 "风季" 子串，必须先判「非风季」
 	var mode_text := "非风季" if mode_str.contains("非风季") else "风季"
-	# 1.3.2-stage0：旧存档无 rules_version（或版本不同）→ 明确标「旧规则」，不改它的数值
+	# 1.3.1-beta.3：旧存档无 rules_version（或版本不同）→ 明确标「旧规则」，不改它的数值
 	if str(e.get("rules_version", "")) != Const.RULES_VERSION:
 		mode_text += " ·旧规则"
 	return {

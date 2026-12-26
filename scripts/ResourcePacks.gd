@@ -138,7 +138,7 @@ static func load_options(pack: String) -> Array[Dictionary]:
 
 static func parse_options_text(text: String) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	# 1.3.2-stage0：空 options.json（或纯空白）直接当没有选项，不喂给 JSON.parse_string
+	# 1.3.1-beta.3：空 options.json（或纯空白）直接当没有选项，不喂给 JSON.parse_string
 	# （否则每次启动都报 JSON ERROR: Unexpected EOF）。
 	if text.strip_edges() == "":
 		return out

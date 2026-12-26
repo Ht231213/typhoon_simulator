@@ -17,7 +17,7 @@ var land_mask := PackedByteArray()       # 1 = 陆地，0 = 海洋
 # ------------------------- 冷水坑 -------------------------
 ## 原始观测海温（℃）。冷水坑只能往下改，回升时以它为上限。
 var sst_base := PackedFloat32Array()
-## 每一格累计停留了多少**模拟日**（1.3.2-stage0 起；旧名 dwell_ticks 是 30Hz tick）
+## 每一格累计停留了多少**模拟日**（1.3.1-beta.3 起；旧名 dwell_ticks 是 30Hz tick）
 var dwell_days := PackedFloat32Array()
 ## 当前子的降温强度系数（0..1.8），供调试显示
 var cooling_rates := PackedFloat32Array()
@@ -214,7 +214,7 @@ static func dwell_required_ticks(kt: float) -> float:
 	return roundf(Const.COOLING_DWELL_NUMERATOR / k)
 
 
-## 1.3.2-stage0：停留阈值换算成模拟日（旧 tick 数 / 固定 120 子步每天）。
+## 1.3.1-beta.3：停留阈值换算成模拟日（旧 tick 数 / 固定 120 子步每天）。
 static func dwell_required_days(kt: float) -> float:
 	var k := roundf(kt)
 	if k <= 0.0:
@@ -222,7 +222,7 @@ static func dwell_required_days(kt: float) -> float:
 	return roundf(Const.COOLING_DWELL_NUMERATOR / k) / Const.SIM_SUBSTEPS_PER_DAY
 
 
-## 1.3.2-stage0：每固定子步由 TyphoonSim 全局调用**一次**。
+## 1.3.1-beta.3：每固定子步由 TyphoonSim 全局调用**一次**。
 ## touches: {1-based 格号: 覆盖该格的风暴中最大的 wind_kt}
 ##   · 只把活跃 phase==TROPICAL 的风暴所在格放进 touches（非热带/无风暴 → 全部未 touched）；
 ##   · touched：dwell_days += dt_days；dwell 越过该格 kt 的阈值后 cooling_rates = factor；

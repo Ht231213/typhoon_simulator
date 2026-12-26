@@ -89,14 +89,14 @@ var _event_sfx_last_ms: Dictionary = {}
 ## ⑤A-1 多台风：**每场台风独立的档位音效状态**（不能用单例字段，否则多台会互相打架）
 ##   key = storm.get_instance_id() → {"prev_category","prev_kt","prev_phase","cat_hist"}
 var _sfx_state: Dictionary = {}
-## 消散渐隐中的台风（2026-12-06 用户要求）：Storm → 已渐隐**模拟日数**（1.3.2-stage0 起用模拟日）。
+## 消散渐隐中的台风（2026-12-06 用户要求）：Storm → 已渐隐**模拟日数**（1.3.1-beta.3 起用模拟日）。
 ## 台风判散（走完路径 / 弱到 0.5kt / 出图）时**不立刻移除**，先让视图 alpha 1→0，
 ## 淡完才 _finish_storm（以前这里只有一个从没实现的占位 _pending_fadeouts）。
 var _dissolving: Dictionary = {}
 ## 渐隐时长（模拟日）：旧 0.8 真实秒 @ 4 秒/天 = 0.2 天（30Hz 下 24 子步不变）。
 ## 用模拟日保证帧率/调度不影响「何时真正移除」的物理序列。
 const DISSOLVE_FADE_DAYS := 0.2
-## 1.3.2-stage0：固定内部子步（Const.SIM_SUBSTEP_DAYS=1/120 天）。每帧最多消耗 8 步；
+## 1.3.1-beta.3：固定内部子步（Const.SIM_SUBSTEP_DAYS=1/120 天）。每帧最多消耗 8 步；
 ## 超出（掉帧/低帧率）直接丢掉剩余真实时间债务 → 慢放，绝不放大 dt。
 ## 30Hz 正常风暴 1 步/帧；30Hz 空闲加速 1/15 天/帧 = 8 步/帧，正好到上限。
 const MAX_SUBSTEPS_PER_FRAME := 8
@@ -154,7 +154,7 @@ func _physics_process(delta: float) -> void:
 		_sim_time_debt_days = 0.0
 		return
 
-	# 1.3.2-stage0：真实秒 → 模拟日只在这一步发生；下面只按固定子步消耗。
+	# 1.3.1-beta.3：真实秒 → 模拟日只在这一步发生；下面只按固定子步消耗。
 	# seconds_per_day 改变的是「每真实秒推进多少模拟时间」，不改变每个子步的物理。
 	_sim_time_debt_days += delta / maxf(0.001, SimClock.seconds_per_day())
 	var steps := 0
@@ -195,7 +195,7 @@ func _sync_basin(storm: Storm) -> void:
 	notice.emit("%s 进入 %s 洋区，编号改为 %s" % [old_text, old_basin, storm.number_text()])
 
 
-## 编号 / 命名（1.3.2-stage0，抽出来便于单测）：
+## 编号 / 命名（1.3.1-beta.3，抽出来便于单测）：
 ##   · 唯一 TS 判据 = `Const.is_tropical_storm(wind_kt)`（先 roundf：33.4 否 / 33.5 是）；
 ##     编号与命名同刻发生；此前只有胚胎号 9X+洋区后缀。
 ##   · 编号计数器按 storm.basin 各一套（Game.next_storm_number(basin)）。
@@ -236,13 +236,13 @@ func _step_sim_substep(dt_days: float) -> void:
 		if _dissolving.has(storm):
 			continue
 		_step_storm(storm, dt_days, finished)
-	# 1.3.2-stage0：冷水坑每子步**全局更新一次**（touched=所有活跃热带风暴所在格并集；
+	# 1.3.1-beta.3：冷水坑每子步**全局更新一次**（touched=所有活跃热带风暴所在格并集；
 	# 格内强度取最大 wind_kt；非热带不计 touched；无风暴也跑 → 恢复按模拟时间进行）
 	field.update_cooling(_cool_touches, dt_days)
 	# 合并过渡（6h）：推进衰减 / 结算结局；结束时把被吞并/崩解方塞进 finished
 	if Game.multi_mode:
 		_step_merge_transitions(dt_days * 24.0, finished)
-	# 2026-12-06：先推进消散渐隐（淡完的会在里面 _finish_storm）；1.3.2-stage0：按模拟日
+	# 2026-12-06：先推进消散渐隐（淡完的会在里面 _finish_storm）；1.3.1-beta.3：按模拟日
 	_step_dissolving(dt_days)
 	for storm in finished:
 		_finish_storm(storm)
@@ -309,7 +309,7 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	#   一旦形成就不会改变（除非消散）——**跨赤道不会让已存在的台风反向**。
 	#   所以 `northern` 保持「投放时按起始纬度定一次、整场不变」（见 _start_storm），
 	#   这里**不要再按当前纬度更新**：图标 / F7 圈色都跟诞生半球走。
-	#   （地转偏向力项 1.3.2-stage0 起按 abs(latitude)<2 两半球对称；northern 只用于旋转方向/图标/半圈。）
+	#   （地转偏向力项 1.3.1-beta.3 起按 abs(latitude)<2 两半球对称；northern 只用于旋转方向/图标/半圈。）
 	# ③.0 自动模式「移出地图」判定的兜底：只看台风**本体**是否真的出图。
 	#    ⚠ 2026-11-22 修 BUG：以前 _extend_auto_track 把「前瞻路径点越界」直接当成台风出图，
 	#      导致台风在 50~55°N（离北界 70°N 还差 15~20°）就被当 tick 杀掉，
@@ -345,7 +345,7 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	#      因为积分时要用到本 tick 的 erc_phase。
 	_update_erc(storm, sim_delta)
 
-	# ⑥ 强度积分：1.3.2-stage0 起 `_wind_delta_rate()` 统一返回 **kt/天**，这里乘 dt_days。
+	# ⑥ 强度积分：1.3.1-beta.3 起 `_wind_delta_rate()` 统一返回 **kt/天**，这里乘 dt_days。
 	#    （旧 30Hz 每 tick ×120 的数值 = rate/120，完全等价）
 	storm.wind_kt = maxf(0.0, storm.wind_kt + _wind_delta_rate(storm) * sim_delta)
 
@@ -354,7 +354,7 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	_update_identity(storm)
 
 	# ⑧ 反馈与显示（画到**这场台风自己的视图**里）
-	# 1.3.2-stage0：冷水坑不再由单场风暴各自 update（会清掉别的风暴格的 dwell）；
+	# 1.3.1-beta.3：冷水坑不再由单场风暴各自 update（会清掉别的风暴格的 dwell）；
 	# 这里只登记「本子步活跃热带风暴覆盖的格 → 最大 wind_kt」，所有风暴走完后全局更新一次。
 	_record_cooling_touch(cell, storm)
 	# 把当前中心气压写进所在格，气压图层才有东西显示。
@@ -949,7 +949,7 @@ func _wind_delta_rate(storm: Storm) -> float:
 	if storm.shear > 10.0:
 		shear_effect = -1.5 * (storm.shear - 10.0)
 
-	# ③ 地转偏向力（1.3.2-stage0：**两半球同规则**，对称于赤道）
+	# ③ 地转偏向力（1.3.1-beta.3：**两半球同规则**，对称于赤道）
 	#    原 1.2.0 的「北：lat<2 / 南：−2<lat」不对称，会让南半球过赤道后一直吃 −Kt/20。
 	#    现在统一：|latitude| < 2 → coriolis_effect = −1；其余 0。
 	#    旧按 tick 的项：效应 × Kt/20，改写成 kt/天时 × SIM_SUBSTEPS_PER_DAY（=120）。
@@ -957,7 +957,7 @@ func _wind_delta_rate(storm: Storm) -> float:
 	if absf(storm.latitude) < 2.0:
 		coriolis_effect = -1.0
 
-	# ④ 主体增量（1.3.2-stage0：原来每 tick 的增量 ×120 → kt/天；两次 RNG 抽取不变）
+	# ④ 主体增量（1.3.1-beta.3：原来每 tick 的增量 ×120 → kt/天；两次 RNG 抽取不变）
 	#    参考判的是 `类型 = -4`（温带气旋）；本工程用 phase 表达。
 	var noise := _rng.randf_range(-0.05, 1.5)
 	var delta := 0.0
@@ -1008,7 +1008,7 @@ func _wind_delta_rate(storm: Storm) -> float:
 	if storm.merge_recover_h > 0.0 and delta > 0.0:
 		delta *= 0.5
 
-	# ⑧ 变性附加衰减（原本就是 kt/天；1.3.2-stage0 去掉 ÷TICKS_PER_DAY，直接按 kt/天）
+	# ⑧ 变性附加衰减（原本就是 kt/天；1.3.1-beta.3 去掉 ÷TICKS_PER_DAY，直接按 kt/天）
 	match storm.phase:
 		Storm.Phase.TRANSITIONING:
 			delta -= Const.EXTRATROPICAL_WEAKENING
@@ -1076,7 +1076,7 @@ func _apply_erc_modifier(storm: Storm, delta: float) -> float:
 			return delta * Const.ERC_FORMING_SUPPRESS
 		Storm.Erc.COLLAPSE:
 			# 负的照样负（登陆/变性/被切变削），正的先压成 0，再叠加崩溃跌幅。
-			# 1.3.2-stage0：返回 kt/天，跌幅按 ERC_COLLAPSE_DAYS 天分摊（不再乘 TICKS_PER_DAY）。
+			# 1.3.1-beta.3：返回 kt/天，跌幅按 ERC_COLLAPSE_DAYS 天分摊（不再乘 TICKS_PER_DAY）。
 			var days: float = maxf(0.1, Const.ERC_COLLAPSE_DAYS)
 			var dip_rate: float = -storm.erc_dip_kt / days
 			return minf(delta, 0.0) + dip_rate
@@ -1698,7 +1698,7 @@ func is_dissolving(storm: Storm) -> bool:
 
 
 ## 推进渐隐：每固定模拟子步 alpha 1→0；淡完的这一刻才 _finish_storm。
-## 1.3.2-stage0：改按**模拟日**计时（DISSOLVE_FADE_DAYS=0.2，旧 0.8s@4s/day 的等价），
+## 1.3.1-beta.3：改按**模拟日**计时（DISSOLVE_FADE_DAYS=0.2，旧 0.8s@4s/day 的等价），
 ## 使「何时从 storms 移除」的序列不受帧率调度影响。
 func _step_dissolving(dt_days: float) -> void:
 	if _dissolving.is_empty():
