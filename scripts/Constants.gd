@@ -77,7 +77,9 @@ const ORG_SST_MIN := 26.0
 const ORG_SST_FULL := 29.0
 const ORG_SHEAR_START := 12.0
 const ORG_SHEAR_FULL := 40.0
-const ORG_SHEAR_DECAY_PER_DAY := 0.55
+## 1.3.1-beta.4 平衡重标（研究 24）：日回放后 6–10 月 10–20N 切变均值 17.9→24.7 kt，
+## r 的切变 sink 需从旧统计的 0.55 降到 0.30（只改这一个 sink 值，growth/floor/ref 不动）。
+const ORG_SHEAR_DECAY_PER_DAY := 0.30
 const ORG_LAND_DECAY_PER_DAY := 0.70
 const ORG_MOUNTAIN_DECAY_PER_DAY := 1.50
 const ORG_FLOOR := 0.30
@@ -87,8 +89,8 @@ const ORG_F_MAX := 1.00
 ## dry = clamp((60 − RH600)/20, 0, 1)；r -= 0.20/day × dry。
 const ORG_DRY_RH_START := 60.0
 const ORG_DRY_RH_FULL := 40.0
-## var（默认 0.20）便于纯 2a ODE 回归时临时置 0 隔离干空气项；正常游戏恒为默认 0.20。
-var ORG_DRY_DECAY_PER_DAY := 0.20
+## var（默认 0.10；研究 24 从 0.20 降）便于纯 2a ODE 回归时临时置 0 隔离干空气项。
+var ORG_DRY_DECAY_PER_DAY := 0.10
 ## 切变直接项（§2.7 去重）：旧 −1.5 → 新 −0.7 kt/天/kt。sim cfg [organize] shear_direct_kt_day_per_kt
 var SHEAR_DIRECT_KT_DAY_PER_KT := 0.7
 var ORGANIZE_ENABLED := true

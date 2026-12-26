@@ -265,7 +265,8 @@ func _test_rh_organize_and_landtemp() -> void:
 	_close(Const.organize_dry_factor(20.0), 1.0, 1e-12, "dry(RH20)=1 cap")
 	_close(Const.organize_dry_factor(80.0), 0.0, 1e-12, "dry(RH80)=0")
 	_close(Const.organize_dry_factor(50.0), 0.5, 1e-12, "dry(RH50)=0.5")
-	_close(Const.ORG_DRY_DECAY_PER_DAY, 0.20, 1e-12, "ORG_DRY_DECAY_PER_DAY=0.20")
+	_close(Const.ORG_DRY_DECAY_PER_DAY, 0.10, 1e-12, "ORG_DRY_DECAY_PER_DAY=0.10 (研究24 重标)")
+	_close(Const.ORG_SHEAR_DECAY_PER_DAY, 0.30, 1e-12, "ORG_SHEAR_DECAY_PER_DAY=0.30 (研究24 重标)")
 	var gr: Node = await _new_game("1201")
 	var sim = gr.sim
 	GameSettings.pause_timeline = true
@@ -286,16 +287,16 @@ func _test_rh_organize_and_landtemp() -> void:
 	sim._update_organize(s, 1.0)
 	var sv := 1.0 / (1.0 + 80.0 / 120.0)
 	var fs := (20.0 - 12.0) / 28.0
-	var base: float = 0.8 * (1.0 - 0.5) * 1.0 * sv - 0.55 * fs
-	var want_rate: float = base - 0.20 * dry_at
-	_close(s.organize_rate_per_day, want_rate, 1e-9, "dr/dt includes −0.20×dry(RH600) (RH=%.2f dry=%.3f)" % [rh_at, dry_at])
+	var base: float = 0.8 * (1.0 - 0.5) * 1.0 * sv - Const.ORG_SHEAR_DECAY_PER_DAY * fs
+	var want_rate: float = base - Const.ORG_DRY_DECAY_PER_DAY * dry_at
+	_close(s.organize_rate_per_day, want_rate, 1e-9, "dr/dt includes −0.10×dry(RH600) (RH=%.2f dry=%.3f)" % [rh_at, dry_at])
 	_close(s.organize, 0.5 + want_rate, 1e-9, "r evolves with dry term")
 	# dry=0 normal tropical point: no subtraction
 	GameSettings.season_fixed_month = 7
 	var wet: Storm = _mk_at(135.0, 15.0, 80.0, 29.0, 20.0)
 	var rh_wet: float = EnvFieldClass.rh600(15.0, 135.0, 6.0)
 	sim._update_organize(wet, 1.0)
-	var want_wet: float = base - 0.20 * Const.organize_dry_factor(rh_wet)
+	var want_wet: float = base - Const.ORG_DRY_DECAY_PER_DAY * Const.organize_dry_factor(rh_wet)
 	_close(wet.organize_rate_per_day, want_wet, 1e-9, "Jul warm pool RH600=%.1f dry=%.3f" % [rh_wet, Const.organize_dry_factor(rh_wet)])
 	# organize_enabled=false → complete old model, no dry either
 	var prev_enabled: bool = Const.ORGANIZE_ENABLED

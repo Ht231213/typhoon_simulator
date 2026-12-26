@@ -120,7 +120,7 @@
 ### 环流完整度 r、眼径/暖心显示与双眼壁文案（1.3.1-beta.3 stage2a）
 
 - **环流完整度 r（organize，0~1）**：每场风暴初生按 SST+噪声设 r0（0.38~0.66），每固定子步在 `_update_shear` 之后、强度积分之前演化：
-  `dr/dt=0.80·(1−r)·S_sst·S_v−0.55·f_shear−land`（`land`=陆地 0.70 / 山区 1.50 /天）。
+  `dr/dt=0.80·(1−r)·S_sst·S_v−0.30·f_shear−land`（`land`=陆地 0.70 / 山区 1.50 /天；切变 sink 0.55→0.30 为研究24 的日回放后平衡重标）。
   强度乘子 `f(r)=clamp((r−0.30)/0.55,0,1)` 只乘 `delta>0 且 phase==TROPICAL` 的正增长；负项/非热带不乘。`_wind_delta_detail()` 里有单独 `organize` mul 步骤（before/after/factor），Sidebar/DebugPanel/强度诊断显示「环流完整度 xx%」。
 - **去重**：切变直接项系数由 −1.5 → **−0.7 kt/天/kt**（`[organize] shear_direct_kt_day_per_kt=0.7`）。
 - **A/B 开关**：`config/simulation.cfg` 的 `[organize] organize_enabled=true` 默认开启（短别名 `enabled` 兼容）；设 `organize_enabled=false` 时完整回到 stage1 旧模型（不演化 r、f=1，且切变直接项用旧系数 1.5）。常量 `ORG_*` 在 `Constants.gd`。`organize_rng` 是每场风暴独立子流；快照保存 `organize` / `organize_rate_per_day` / `organize_rng`（旧快照缺字段时给 r=0.5 并由 seed 重派生）。
@@ -139,9 +139,9 @@
 - **数据**：`assets/env/daily_2018/` 六场 int16 `.bin`（u200/u850/v200/v850/rh600/tland）+ `manifest.json`；365×33×41、[day][lat][lon]、90–190E/10S–70N、2.5°；6 场共 5.93 MB。`[day][lat][lon]`；scale/offset/vmin/vmax 全在 manifest。`export_presets.cfg` include_filter 已包含。
 - **回放**：`F=clim_month+(D_daily2018−mean_month_2018)`（NCEP 1981–2010 LTM + 2018 同月距平）；**u/v 各自加距平再按向量差**重建切变 ×1.94384；`doy_f=month_frac/12×365`，线性插值、12→0 环绕；固定季节（pause_timeline）用该月气候态；无随机。
 - **AR(1) 已退役**：切变不再叠天气噪声；旧 `environment.noise` 只留快照 schema 兼容（新快照为空、不推进）。`EnvField.shear` / `rh600` / `land_t` 走逐日表。
-- **RH600→r**：`dry=clamp((60−RH600)/20,0,1)`；`r -= 0.20/day × dry`（`ORG_DRY_*` 常量；`organize_enabled=false` 时仍完整旧模型）。F3+D 显示 RH600/dry。
+- **RH600→r**：`dry=clamp((60−RH600)/20,0,1)`；`r -= 0.10/day × dry`（研究24 从 0.20 重标；`ORG_DRY_*` 常量；`organize_enabled=false` 时仍完整旧模型）。F3+D 显示 RH600/dry。
 - **陆面温度**：`EnvField.land_t`（air.sig995→℃）只在 F3 探针显示；不喂 sst_effect / MPI / r，`LAND_SST=10` 与 land_decay 不动。
-- 回归：日回放本身（organize 关）年均 TS 增多、C1 减少、ACE −7%；organize 开+RH600 干空气使平均峰值 47.2→39.7、ACE 66.0→43.5、C1 7.2→2.8（干空气显著抑制组织度）。详细数见探针日志。
+- 回归（研究24 重标 0.30/0.10 后）：organize 开 5 种子 mean peak **45.9**、ACE **61.6**、C1 **6.4**、C3 **0.2**、peak max **100.1**、受控10月峰值 **154.8**；organize 关不变（mean 48.2、ACE 69.5；对照 2a/2c 47.9/74.7）。详细数见探针日志。
 
 ---
 

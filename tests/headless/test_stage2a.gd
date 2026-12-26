@@ -230,7 +230,7 @@ func _test_organize_ode() -> void:
 	sim._update_organize(s, 1.0)
 	var sv := 1.0 / (1.0 + 80.0 / 120.0)
 	var fs := (20.0 - 12.0) / 28.0
-	var drdt := 0.8 * (1.0 - 0.5) * 1.0 * sv - 0.55 * fs
+	var drdt := 0.8 * (1.0 - 0.5) * 1.0 * sv - Const.ORG_SHEAR_DECAY_PER_DAY * fs
 	_close(s.organize_rate_per_day, drdt, 1e-12, "dr/dt formula at V80/SST29/shear20")
 	_close(s.organize, 0.5 + drdt, 1e-12, "r += dr/dt·dt (1 day)")
 	# 平衡 r_eq：同条件迭代 80 天 → 0.672619...
@@ -238,7 +238,7 @@ func _test_organize_ode() -> void:
 	s.organize = 0.5
 	for i in 80:
 		sim._update_organize(s, 1.0)
-	_close(s.organize, 1.0 - (0.55 * fs) / (0.8 * sv), 1e-6, "r_eq at V80/SST29/shear20 ≈0.6726")
+	_close(s.organize, 1.0 - (Const.ORG_SHEAR_DECAY_PER_DAY * fs) / (0.8 * sv), 1e-6, "r_eq at V80/SST29/shear20 ≈0.6429 (sink 0.30)")
 	# 高界夹取
 	s = _mk(0.0, 29.0, 0.0, 15.0)
 	s.organize = 0.99
@@ -250,7 +250,7 @@ func _test_organize_ode() -> void:
 	s.organize = 0.2
 	sim._update_organize(s, 1.0)
 	_close(s.organize, 0.0, 1e-12, "r clamps to 0.0")
-	_close(s.organize_rate_per_day, -0.55, 1e-12, "cold SST + shear 40 → −0.55/day")
+	_close(s.organize_rate_per_day, -Const.ORG_SHEAR_DECAY_PER_DAY, 1e-12, "cold SST + shear 40 → −0.30/day")
 	# 陆地 / 山区（land=0.70 / 1.50；差 0.80/天）
 	s = _mk(10.0, 29.0, 5.0, 15.0, 0, true, false)
 	s.organize = 0.2
