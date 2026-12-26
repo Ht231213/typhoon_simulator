@@ -110,11 +110,22 @@
 
 ### 可复现性、实验预设、局中快照与强度诊断（1.3.1-beta.3）
 
-- **主种子**：开始模拟面板（标题「开始模拟」）新增「主种子」输入框 +「随机」按钮。留空 = 每局随机；填十进制非负整数 = 固定复现。实际主种子显示在右侧「模拟状态」。主种子按事件拆成独立子流：环境噪声 / 合并 / 投放 + 每场风暴的强度 / 变性 / ERC 子流；每场风暴有自己的 seed（记录与快照都保存）。
+- **主种子**：开始模拟面板（标题「开始模拟」）新增「主种子」输入框 +「随机」按钮。留空 = 每局随机；填十进制非负整数 = 固定复现。实际主种子显示在右侧「模拟状态」。主种子按事件拆成独立子流：环境噪声 / 合并 / 投放 + 每场风暴的强度 / 变性 / ERC / 组织子流；每场风暴有自己的 seed（记录与快照都保存）。
 - **实验预设**：开始模拟面板「导入预设…」；暂停菜单「导出实验预设…」。JSON 带 `format_version`、`rules_version`、seed、起始日期、mean_sst、固定季节状态、模式/自动/风季与路径点（lonlat + 精确世界坐标）。版本不匹配/字段越界明确拒绝。
 - **局中快照**：暂停菜单「保存进度 / 读取进度」；标题画面「读取进度」。固定单槽 `saves/snapshot.json`；`format_version=1`、`rules_version`；保存日历与小数日、全部活跃风暴模型状态、海洋 sst/dwell、EnvField AR(1) 噪声、各洋区命名/编号游标、pair/merge/dissolving 引用、best_track、全部种子/RNG state（十进制字符串）。读档用 `Game.pending_snapshot` + 重载 GameRoot 重建视图；不保存暂停/粒子/tween。
 - **原子存档**：`scripts/AtomicJson.gd` 统一 `.tmp → 重新读取校验 → .bak → 原子替换`；`ace_records.json`、快照、预设都走它。坏主档时保留 `.bak` 并报错到 UI（能读 `.bak` 会读取并提示），不再静默当空档。
 - **强度诊断**：`TyphoonSim._wind_delta_detail()` 是唯一模型实现（总速率 + 加法分项 + 有序乘法/条件步骤的 before/after）；`_wind_delta_rate()` 只返回 total。选中台风的侧栏显示一行倾向摘要；**F3+D** 打开完整「强度倾向 · 为什么增强/减弱」窗口（只读缓存，不重算、不抽 RNG）。
+
+### 环流完整度 r、眼径/暖心显示与双眼壁文案（1.3.1-beta.3 stage2a）
+
+- **环流完整度 r（organize，0~1）**：每场风暴初生按 SST+噪声设 r0（0.38~0.66），每固定子步在 `_update_shear` 之后、强度积分之前演化：
+  `dr/dt=0.80·(1−r)·S_sst·S_v−0.55·f_shear−land`（`land`=陆地 0.70 / 山区 1.50 /天）。
+  强度乘子 `f(r)=clamp((r−0.30)/0.55,0,1)` 只乘 `delta>0 且 phase==TROPICAL` 的正增长；负项/非热带不乘。`_wind_delta_detail()` 里有单独 `organize` mul 步骤（before/after/factor），Sidebar/DebugPanel/强度诊断显示「环流完整度 xx%」。
+- **去重**：切变直接项系数由 −1.5 → **−0.7 kt/天/kt**（`[organize] shear_direct_kt_day_per_kt=0.7`）。
+- **A/B 开关**：`config/simulation.cfg` 的 `[organize] organize_enabled=true` 默认开启（短别名 `enabled` 兼容）；设 `organize_enabled=false` 时完整回到 stage1 旧模型（不演化 r、f=1，且切变直接项用旧系数 1.5）。常量 `ORG_*` 在 `Constants.gd`。`organize_rng` 是每场风暴独立子流；快照保存 `organize` / `organize_rate_per_day` / `organize_rng`（旧快照缺字段时给 r=0.5 并由 seed 重派生）。
+- **眼径（只显示）**：`RMW=Const.rmw_km_from_kt(kt,lat)`，`R_eye=clamp(0.8·RMW,8,50)`，`eye_open=smoothstep(45,65,kt)`，`D_eye=2·R_eye·eye_open`；Sidebar/DebugPanel 显示 km，「<45kt 无眼」。注意文档里 60kt 的 59.3km 是未乘 `eye_open` 的 potential D_eye；乘 `eye_open`(60)=0.84375 后实际显示约 **50.0 km**（100kt→43.1，140kt→31.4）。
+- **暖心（只显示）**：`wind_kt` 分段基值（<34:0.1kt；TS 4K；C1 8K；C2 10K；C3/C4 12K；C5+ 14K）× phase 系数（TROPICAL 1.0 / TRANSITIONING 0.7 / SUBTROPICAL 0.4 / EX 0→显示「冷心」）；Sidebar/DebugPanel 显示。
+- **ERC 文案**：`erc_text()` 改为「双眼壁（外眼墙生成）」「双眼壁（内眼墙崩溃）」「双眼壁（新眼墙接管）」「双眼壁（结构崩溃后勉强恢复）」。
 
 ---
 

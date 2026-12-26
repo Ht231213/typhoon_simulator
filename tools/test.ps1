@@ -15,7 +15,7 @@ if (-not (Test-Path -LiteralPath $Godot)) {
 }
 $logDir = Join-Path (Split-Path -Parent $root) 'temp'
 if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Path $logDir | Out-Null }
-$scenes = @('tests\headless\test_stage0.tscn', 'tests\headless\test_stage1.tscn')
+$scenes = @('tests\headless\test_stage0.tscn', 'tests\headless\test_stage1.tscn', 'tests\headless\test_stage2a.tscn')
 $allOk = $true
 foreach ($rel in $scenes) {
     $scene = Join-Path $root $rel
@@ -27,9 +27,9 @@ foreach ($rel in $scenes) {
     $code = $LASTEXITCODE
     $text = @(Get-Content -LiteralPath $log -Encoding UTF8)
     $errors = @($text | Select-String -Pattern 'SCRIPT ERROR|Parse Error')
-    $summary = @($text | Select-String -Pattern '^STAGE[01] SUMMARY')
+    $summary = @($text | Select-String -Pattern '^STAGE[0-9A-Z]+ SUMMARY')
     $failed = @($text | Select-String -Pattern '^FAILED:|^FAIL:')
-    $text | Select-String -Pattern '^STAGE[01] (START|SUMMARY)|^TEST |^FAIL' | ForEach-Object { Write-Host $_.Line }
+    $text | Select-String -Pattern '^STAGE[0-9A-Z]+ (START|SUMMARY)|^TEST |^FAIL' | ForEach-Object { Write-Host $_.Line }
     if ($errors.Count -gt 0) {
         Write-Host "SCRIPT ERRORS ($($errors.Count)):"
         $errors | Select-Object -First 12 | ForEach-Object { Write-Host $_.Line }

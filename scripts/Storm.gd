@@ -88,10 +88,53 @@ var erc_fail_count := 0
 func erc_text() -> String:
 	var tail := "（已失败）" if erc_failed and erc_phase != Erc.NONE else ""
 	match erc_phase:
-		Erc.FORMING:  return "外眼墙生成"
-		Erc.COLLAPSE: return "内眼墙崩溃" + tail
-		Erc.RECOVERY: return ("结构崩溃后勉强恢复" if erc_failed else "新眼墙接管") + tail
+		Erc.FORMING:  return "双眼壁（外眼墙生成）"
+		Erc.COLLAPSE: return "双眼壁（内眼墙崩溃）" + tail
+		Erc.RECOVERY: return ("双眼壁（结构崩溃后勉强恢复）" if erc_failed else "双眼壁（新眼墙接管）") + tail
 	return "无"
+
+
+## 暖心（只做显示，研究 21 §2.3）：wind_kt 分段基值 × phase 系数。
+func warm_core_k() -> float:
+	var base := Const.warm_core_k_base(wind_kt)
+	match phase:
+		Phase.TROPICAL: return base
+		Phase.TRANSITIONING: return base * 0.7
+		Phase.SUBTROPICAL: return base * 0.4
+		_: return 0.0
+
+
+func warm_core_text() -> String:
+	if phase == Phase.EXTRATROPICAL:
+		return "冷心"
+	var wk := warm_core_k()
+	if wk <= 0.001:
+		return "冷心"
+	return "暖心 +%.1f K" % wk
+
+
+## 眼径（只做显示，研究 21 §3.2）：D_eye = 2·clamp(0.8·RMW,8,50)·smoothstep(45,65,kt)。
+func eye_diameter_km() -> float:
+	return Const.eye_diameter_km(wind_kt, latitude)
+
+
+func eye_diameter_text() -> String:
+	var d := eye_diameter_km()
+	if d < 1.0:
+		return "无眼"
+	return "%.0f km" % d
+
+
+func organize_text() -> String:
+	return "%.0f%%" % (organize * 100.0)
+
+
+func organize_trend_text() -> String:
+	if organize_rate_per_day > 0.02:
+		return "↑"
+	if organize_rate_per_day < -0.02:
+		return "↓"
+	return "→"
 
 ## 是否已经不属于热带气旋了（变性中 + 已变性）
 func is_non_tropical() -> bool:
@@ -166,6 +209,11 @@ var seed := 0
 var intensity_rng := RandomNumberGenerator.new()
 var transition_rng := RandomNumberGenerator.new()
 var erc_rng := RandomNumberGenerator.new()
+## 1.3.1-beta.3 stage2a：环流完整度 r（0~1）。初生在 TyphoonSim._start_storm 按 Const.organize_initial_r 设。
+## 演化见 TyphoonSim._update_organize；只乘正增长且 phase==TROPICAL。organize_rate_per_day 仅用于显示趋势。
+var organize := 0.5
+var organize_rate_per_day := 0.0
+var organize_rng := RandomNumberGenerator.new()
 ## 本 tick 的强度倾向诊断缓存（_step_storm 写入；UI 只读，不重算、不抽 RNG）
 var last_intensity_diag: Dictionary = {}
 
@@ -259,9 +307,12 @@ func _init(p_waypoints: PackedVector2Array, p_depression_number: int, seed_value
 	intensity_rng = RandomNumberGenerator.new()
 	transition_rng = RandomNumberGenerator.new()
 	erc_rng = RandomNumberGenerator.new()
+	organize_rng = RandomNumberGenerator.new()
 	intensity_rng.seed = int(streams["intensity"])
 	transition_rng.seed = int(streams["transition"])
 	erc_rng.seed = int(streams["erc"])
+	if streams.has("organize"):
+		organize_rng.seed = int(streams["organize"])
 
 
 ## 达到热带风暴级时调用，分配热带风暴编号
@@ -641,6 +692,7 @@ func to_state_dict(idx_map: Dictionary = {}) -> Dictionary:
 		"erc_phase": int(erc_phase), "erc_days": erc_days, "erc_wait_days": erc_wait_days,
 		"erc_dip_kt": erc_dip_kt, "erc_failed": erc_failed, "erc_count": erc_count,
 		"erc_fail_count": erc_fail_count,
+		"organize": organize, "organize_rate_per_day": organize_rate_per_day,
 		"storm_name": storm_name, "name_committed": name_committed,
 		"start_sim_day": start_sim_day, "end_sim_day": end_sim_day, "elapsed_days": elapsed_days,
 		"waypoints": wps, "segment": segment, "segment_progress": segment_progress,
@@ -648,6 +700,7 @@ func to_state_dict(idx_map: Dictionary = {}) -> Dictionary:
 		"seed": str(seed), "intensity_rng": SeedStreams.rng_to_dict(intensity_rng),
 		"transition_rng": SeedStreams.rng_to_dict(transition_rng),
 		"erc_rng": SeedStreams.rng_to_dict(erc_rng),
+		"organize_rng": SeedStreams.rng_to_dict(organize_rng),
 		"drift_mode": int(drift_mode), "drift_offset": [drift_offset.x, drift_offset.y],
 		"drift_vel": [drift_vel.x, drift_vel.y], "drift_calm_h": drift_calm_h,
 		"interference": [interference.x, interference.y],
@@ -703,6 +756,13 @@ func from_state_dict(d: Dictionary) -> bool:
 	for k in nums:
 		if not _state_num(d, k):
 			return false
+	# 2a 新增字段：老快照（stage1）没有 → 用默认 r=0.5、趋势 0，organize_rng 由 seed 重派生
+	var has_organize := d.has("organize")
+	if has_organize and not _state_num(d, "organize"):
+		return false
+	if d.has("organize_rate_per_day") and not _state_num(d, "organize_rate_per_day"):
+		return false
+	var has_organize_rng := d.has("organize_rng")
 	for k in ["out_of_map", "reached_st", "cold_core_dissipate", "reverting", "erc_failed",
 			"name_committed", "landfall", "mountain", "northern", "_entered_new_cell"]:
 		if typeof(d.get(k, null)) != TYPE_BOOL:
@@ -731,12 +791,17 @@ func from_state_dict(d: Dictionary) -> bool:
 			or not SeedStreams.rng_from_dict(transition_rng, d.get("transition_rng")) \
 			or not SeedStreams.rng_from_dict(erc_rng, d.get("erc_rng")):
 		return false
+	if has_organize_rng:
+		if not SeedStreams.rng_from_dict(organize_rng, d.get("organize_rng")):
+			return false
 	if not (typeof(d.get("merge_partner_idx", null)) in [TYPE_INT, TYPE_FLOAT]) \
 			or not (typeof(d.get("merge_survivor_idx", null)) in [TYPE_INT, TYPE_FLOAT]):
 		return false
 	# --- commit（上面全部通过后才改字段）---
 	waypoints = wps
 	seed = sd
+	if not has_organize_rng:
+		organize_rng.seed = SeedStreams.derive(sd, "organize", 0)
 	depression_number = int(d["depression_number"])
 	storm_number = int(d["storm_number"])
 	basin = str(d["basin"])
@@ -759,6 +824,8 @@ func from_state_dict(d: Dictionary) -> bool:
 	erc_failed = bool(d["erc_failed"])
 	erc_count = int(d["erc_count"])
 	erc_fail_count = int(d["erc_fail_count"])
+	organize = clampf(float(d.get("organize", 0.5)), 0.0, 1.0)
+	organize_rate_per_day = float(d.get("organize_rate_per_day", 0.0))
 	storm_name = str(d["storm_name"])
 	name_committed = bool(d["name_committed"])
 	start_sim_day = float(d["start_sim_day"])

@@ -51,6 +51,9 @@ const FIELDS: Array[Dictionary] = [
 	{"key": "phase", "label": "变性阶段", "step": 1.0},
 	{"key": "peak", "label": "巅峰风速", "step": 5.0},
 	{"key": "erc", "label": "眼壁置换", "step": 0.0},
+	{"key": "organize", "label": "环流完整度 r", "step": 0.0},
+	{"key": "warm_core", "label": "暖心", "step": 0.0},
+	{"key": "eye_d", "label": "眼径（显示）", "step": 0.0},
 	{"key": "ace", "label": "ACE", "step": 1.0},
 	{"key": "seg", "label": "路径段", "step": 1.0},
 	{"key": "prog", "label": "段内进度", "step": 0.1},
@@ -309,6 +312,18 @@ func _get_val(key: String) -> String:
 				s.erc_text(), s.erc_days, s.erc_dip_kt,
 				sim._erc_fail_chance(s) * 100.0 if sim != null else 0.0,
 				s.erc_count, s.erc_fail_count]
+		"organize":
+			if s == null:
+				return "—"
+			return "%.1f%%（f(r)=%.3f，dr/dt=%+.3f/天）%s" % [
+				s.organize * 100.0, Const.organize_efficiency(s.organize), s.organize_rate_per_day,
+				"" if Const.ORGANIZE_ENABLED else "  [已关闭]"]
+		"warm_core":
+			return s.warm_core_text() if s != null else "—"
+		"eye_d":
+			if s == null:
+				return "—"
+			return "%s（RMW %.1f km）" % [s.eye_diameter_text(), Const.rmw_km_from_kt(s.wind_kt, s.latitude)]
 		"ace":
 			return "%.2f" % s.ace if s != null else "—"
 		"seg":

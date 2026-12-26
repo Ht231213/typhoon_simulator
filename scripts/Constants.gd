@@ -59,6 +59,76 @@ var EXPORT_BEST_TRACK_DIR := ""
 ## ⚠ 只限制「作弊」面板；其它显示类调试（F3+T 海温 / F3+W 风切变 / F4 / F5 / R / F7 等）不受影响。
 var ALLOW_DEBUG_CHEATS := false
 
+# ============================ 环流完整度 r（organize）v1（1.3.1-beta.3 stage2a）============================
+## 文档：docs/模拟核心设计-环流完整度r与后续.md §2.6。
+## 状态变量在 Storm.organize（0~1）；强度乘子 f(r)=clamp((r−0.30)/0.55,0,1) 只乘正增长且 phase==TROPICAL。
+## sim cfg [organize] enabled=false → 完整旧模型（也使用旧切变直接系数 1.5）做 A/B 对照。
+const ORG_GEN_BASE := 0.50
+const ORG_GEN_SST_GAIN := 0.10
+const ORG_GEN_NOISE := 0.06
+const ORG_GEN_MIN := 0.38
+const ORG_GEN_MAX := 0.66
+const ORG_GEN_SST_LOW := 26.5
+const ORG_GEN_SST_HIGH := 30.5
+const ORG_GROW_PER_DAY := 0.80
+const ORG_V_HALF := 120.0
+const ORG_V_CAP := 170.0
+const ORG_SST_MIN := 26.0
+const ORG_SST_FULL := 29.0
+const ORG_SHEAR_START := 12.0
+const ORG_SHEAR_FULL := 40.0
+const ORG_SHEAR_DECAY_PER_DAY := 0.55
+const ORG_LAND_DECAY_PER_DAY := 0.70
+const ORG_MOUNTAIN_DECAY_PER_DAY := 1.50
+const ORG_FLOOR := 0.30
+const ORG_REF := 0.85
+const ORG_F_MAX := 1.00
+## 切变直接项（§2.7 去重）：旧 −1.5 → 新 −0.7 kt/天/kt。sim cfg [organize] shear_direct_kt_day_per_kt
+var SHEAR_DIRECT_KT_DAY_PER_KT := 0.7
+var ORGANIZE_ENABLED := true
+const LEGACY_SHEAR_DIRECT_KT_DAY_PER_KT := 1.5
+
+
+## r0：初生 0.38~0.66（SST 越高初始组织度略高）；noise 由该风暴 organize_rng 抽 U(−0.06,+0.06)。
+static func organize_initial_r(sst: float, noise: float) -> float:
+	return clampf(ORG_GEN_BASE + ORG_GEN_SST_GAIN * smoothstep(ORG_GEN_SST_LOW, ORG_GEN_SST_HIGH, sst) + noise,
+		ORG_GEN_MIN, ORG_GEN_MAX)
+
+
+## 强度效率乘子 f(r)：r≤0.30 → 0；r≥0.85 → 1。
+static func organize_efficiency(r: float) -> float:
+	return clampf((r - ORG_FLOOR) / (ORG_REF - ORG_FLOOR), 0.0, ORG_F_MAX)
+
+
+# ============================ 暖心 / 眼径（只做显示，研究 21 §2.3 / §3.2）============================
+## 暖心基准（K）：<34 = clamp(0.1·kt,0,4)；TS 4；C1 8；C2 10；C3/C4 12；C5+ 14。
+static func warm_core_k_base(kt: float) -> float:
+	if kt < 34.0:
+		return clampf(0.1 * kt, 0.0, 4.0)
+	if kt < 64.0:
+		return 4.0
+	if kt < 83.0:
+		return 8.0
+	if kt < 96.0:
+		return 10.0
+	if kt < 137.0:
+		return 12.0
+	return 14.0
+
+
+## 眼径（显示，km）：RMW=rmw_km_from_kt；R_eye=clamp(0.8·RMW,8,50)；D_eye=2·R_eye·smoothstep(45,65,kt)。
+static func eye_radius_km(kt: float, lat: float) -> float:
+	return clampf(0.8 * rmw_km_from_kt(kt, lat), 8.0, 50.0)
+
+
+static func eye_open_factor(kt: float) -> float:
+	return smoothstep(45.0, 65.0, kt)
+
+
+static func eye_diameter_km(kt: float, lat: float) -> float:
+	return 2.0 * eye_radius_km(kt, lat) * eye_open_factor(kt)
+
+
 
 func _ready() -> void:
 	_load_sim_config()
@@ -234,6 +304,18 @@ func _load_sim_config() -> void:
 		"debug", "allow_debug_cheats", ALLOW_DEBUG_CHEATS)
 	if ALLOW_DEBUG_CHEATS:
 		print("[Const] 调试作弊面板（F6）已允许（[debug] allow_debug_cheats=true）")
+	# 2a：环流完整度 r 开关 + 切变直接项系数（[organize] 段；exe 同目录可覆盖）
+	# 规范键 organize_enabled；旧短键 enabled 作为同义兼容
+	var org_enabled_default := _cfg_bool_in(base, base_ok, over, over_ok,
+		"organize", "enabled", ORGANIZE_ENABLED)
+	ORGANIZE_ENABLED = _cfg_bool_in(base, base_ok, over, over_ok,
+		"organize", "organize_enabled", org_enabled_default)
+	SHEAR_DIRECT_KT_DAY_PER_KT = clampf(_cfg_num_in(base, base_ok, over, over_ok,
+		"organize", "shear_direct_kt_day_per_kt", SHEAR_DIRECT_KT_DAY_PER_KT), 0.0, 5.0)
+	print("[Const] 环流完整度 r=%s；切变直接项系数=%.2f kt/天/kt%s" % [
+		"开" if ORGANIZE_ENABLED else "关（旧模型 A/B：切变直接项用 %.2f）" % LEGACY_SHEAR_DIRECT_KT_DAY_PER_KT,
+		SHEAR_DIRECT_KT_DAY_PER_KT,
+		"" if ORGANIZE_ENABLED else "（enabled=false 时忽略新系数）"])
 
 	# 夹到合理范围，避免配置文件写错把游戏搞崩
 	physics_ticks_per_second = clampi(physics_ticks_per_second, 1, 1000)

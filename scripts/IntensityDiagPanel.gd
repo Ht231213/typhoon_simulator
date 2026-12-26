@@ -98,7 +98,11 @@ func _refresh() -> void:
 		_summary.text = "等待下一个模拟子步的强度倾向…"
 		_detail.text = ""
 		return
-	_summary.text = sim.intensity_summary_text(s)
+	var org_txt := "环流完整度 %.0f%%（f(r)=%.2f）" % [
+		s.organize * 100.0, Const.organize_efficiency(s.organize)]
+	if not Const.ORGANIZE_ENABLED:
+		org_txt += " [机制关闭]"
+	_summary.text = org_txt + "\n" + sim.intensity_summary_text(s)
 	_detail.text = _diag_text(s, s.last_intensity_diag)
 
 
@@ -117,6 +121,12 @@ func _diag_text(s: Storm, d: Dictionary) -> String:
 		int(inp.get("shelf_band", 0)), float(inp.get("shelf_cap", 0.0)),
 		str(inp.get("landfall", false)), str(inp.get("mountain", false)),
 		float(inp.get("tau_hours", 0.0))])
+	var org_r := float(inp.get("organize", s.organize))
+	lines.append("环流完整度 r=%.1f%%   f(r)=%.3f   dr/dt=%+.3f/天   开关=%s   暖心=%s   眼径=%s（RMW %.1f km）" % [
+		org_r * 100.0, float(inp.get("organize_efficiency", Const.organize_efficiency(org_r))),
+		float(inp.get("organize_rate_per_day", s.organize_rate_per_day)),
+		"开" if bool(inp.get("organize_enabled", Const.ORGANIZE_ENABLED)) else "关",
+		s.warm_core_text(), s.eye_diameter_text(), Const.rmw_km_from_kt(s.wind_kt, s.latitude)])
 	lines.append("")
 	lines.append("── 原始加法项（kt/天；带符号；按模型实际顺序）──")
 	for tv in (d.get("terms", []) as Array):

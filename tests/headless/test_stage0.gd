@@ -164,6 +164,9 @@ func _sst_sum(field) -> float:
 # ============================ ① baseline rate / clock ============================
 
 func _test_wind_rates_match_legacy_baseline() -> void:
+	# stage2a：旧固定速率基线属于 stage1 模型 → 关闭 organize 开关（旧切变系数+不乘 f(r)）做完整 A/B
+	var prev_organize_enabled: bool = Const.ORGANIZE_ENABLED
+	Const.ORGANIZE_ENABLED = false
 	var gr: Node = await _new_game()
 	var sim = gr.sim
 	var cases: Array = [
@@ -186,6 +189,7 @@ func _test_wind_rates_match_legacy_baseline() -> void:
 		_close(r, want, 0.0002, "legacy per-tick ×120 → kt/day: %s" % str(c[0]))
 		_ok(s.intensity_rng.state == -7241164485835012184, "RNG draw order/state matches baseline: %s" % str(c[0]))
 	await _free_game(gr)
+	Const.ORGANIZE_ENABLED = prev_organize_enabled
 
 
 func _test_coriolis_symmetry() -> void:
@@ -486,6 +490,9 @@ func _state_of(gr: Node, s: Storm) -> Dictionary:
 		"storm_intensity_rng": s.intensity_rng.state,
 		"storm_transition_rng": s.transition_rng.state,
 		"storm_erc_rng": s.erc_rng.state,
+		"organize_rng": s.organize_rng.state,
+		"organize": s.organize,
+		"organize_rate_per_day": s.organize_rate_per_day,
 		"env_noise_rng": gr.sim.streams.env_noise_rng.state,
 		"merge_rng": gr.sim.streams.merge_rng.state,
 		"spawn_rng": gr.sim.streams.spawn_rng.state,
@@ -505,9 +512,11 @@ func _compare_state(a: Dictionary, b: Dictionary, tag: String) -> void:
 	_ok(int(a["total_days"]) == int(b["total_days"]), tag + " total_days equal")
 	for k in ["wind", "lat", "lon", "sst", "shear", "ace", "day_accum", "sst_sum", "seg_progress"]:
 		_close(float(a[k]), float(b[k]), 1e-8, tag + " " + str(k))
-	for k in ["storm_intensity_rng", "storm_transition_rng", "storm_erc_rng", "env_noise_rng",
+	for k in ["storm_intensity_rng", "storm_transition_rng", "storm_erc_rng", "organize_rng", "env_noise_rng",
 			"merge_rng", "spawn_rng", "segment", "storm_number", "name_cursor"]:
 		_ok(str(a[k]) == str(b[k]), tag + " %s equal (got %s vs %s)" % [k, str(a[k]), str(b[k])])
+	_close(float(a["organize"]), float(b["organize"]), 1e-9, tag + " organize")
+	_close(float(a["organize_rate_per_day"]), float(b["organize_rate_per_day"]), 1e-9, tag + " organize_rate_per_day")
 	_ok(bool(a["name_committed"]) == bool(b["name_committed"]), tag + " name_committed equal")
 
 
@@ -543,6 +552,9 @@ func _test_dropframe_debt() -> void:
 
 func _test_30hz_legacy_path() -> void:
 	print("TEST 30Hz legacy path baseline")
+	# stage2a：该基线是 stage1 模型（organize 关 + 旧切变系数 1.5）的整段回放
+	var prev_organize_enabled: bool = Const.ORGANIZE_ENABLED
+	Const.ORGANIZE_ENABLED = false
 	_setup_seeded_path_env()
 	var gr: Node = await _new_game()
 	var s: Storm = _deploy_controlled(gr)
@@ -561,6 +573,7 @@ func _test_30hz_legacy_path() -> void:
 		dwell_days_sum += v
 	_close(dwell_days_sum * 120.0, BASE_DWELL_TICKS_SUM, 0.05, "30Hz baseline dwell (days×120 vs old ticks)")
 	await _free_game(gr)
+	Const.ORGANIZE_ENABLED = prev_organize_enabled
 
 
 # ============================ ③ cooling ============================

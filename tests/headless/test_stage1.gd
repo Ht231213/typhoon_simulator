@@ -462,7 +462,7 @@ func _test_diagnostics() -> void:
 	var sh: Storm = _mk_storm(100.0, 29.0, 20.0, 15.0)
 	sh.intensity_rng.seed = 42
 	var dsh: Dictionary = sim._wind_delta_detail(sh)
-	_close(float(_find_term(dsh, "shear").get("value", 0.0)), -15.0, 1e-9, "shear 20 → −15 kt/day")
+	_close(float(_find_term(dsh, "shear").get("value", 0.0)), -7.0, 1e-9, "shear 20 → −7 kt/day (stage2a coef 0.7)")
 	var co: Storm = _mk_storm(100.0, 29.0, 10.0, 1.0)
 	co.intensity_rng.seed = 42
 	_ok(float(_find_term(sim._wind_delta_detail(co), "coriolis").get("value", 0.0)) < 0.0, "coriolis inside |lat|<2 negative")

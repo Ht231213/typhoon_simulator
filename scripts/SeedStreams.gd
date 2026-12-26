@@ -4,7 +4,7 @@ extends RefCounted
 ## · master_seed：每局一个（玩家输入或自动随机）。
 ## · 会话级子流：env_noise_rng（1° 风切变 AR(1) 噪声）、merge_rng（合并/甩飞/平局）、
 ##   spawn_rng（自动投放间隔/偏移/新风暴 seed 生成）。
-## · 每场风暴再由 storm.seed 派生自己的 intensity_rng / transition_rng / erc_rng
+## · 每场风暴再由 storm.seed 派生自己的 intensity_rng / transition_rng / erc_rng / organize_rng
 ##   （见 storm_stream_seeds），所以一场风暴多抽一次不会让别的风暴/子系统错位。
 ## · 派生用固定 FNV-1a + 32位 mix，跨运行/跨平台确定；不依赖引擎随机 hash 种子。
 ## · 64 位 seed/state 在 JSON 里一律写成十进制字符串（ser_* helpers）。
@@ -49,12 +49,13 @@ static func _fnv1a(text: String) -> int:
 	return h
 
 
-## 一场风暴的 3 个独立子流 seed（由 storm.seed 派生）
+## 一场风暴的 4 个独立子流 seed（由 storm.seed 派生；organize 为 2a 新增，老快照缺省时由 seed 重派生）
 static func storm_stream_seeds(storm_seed: int) -> Dictionary:
 	return {
 		"intensity": derive(storm_seed, "intensity", 0),
 		"transition": derive(storm_seed, "transition", 0),
 		"erc": derive(storm_seed, "erc", 0),
+		"organize": derive(storm_seed, "organize", 0),
 	}
 
 

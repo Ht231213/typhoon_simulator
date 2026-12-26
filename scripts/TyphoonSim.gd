@@ -406,6 +406,9 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	# ⑤ 风切变演进（参考里的西风带脚本）
 	_update_shear(storm)
 
+	# ⑤.0 环流完整度 r（stage2a，研究 14 §2）：在风切变之后、强度积分之前每子步推进。
+	_update_organize(storm, sim_delta)
+
 	# ⑤.1 眼壁置换状态机。必须排在强度积分**之前**，
 	#      因为积分时要用到本 tick 的 erc_phase。
 	_update_erc(storm, sim_delta)
@@ -1035,10 +1038,12 @@ func _wind_delta_detail(storm: Storm) -> Dictionary:
 	_diag_term(terms, "jitter", "随机抖动（强度子流）", t_jitter, true)
 	_diag_step(steps, "jitter", "随机抖动", "add", before, delta)
 
-	# ② 风切变效应：−1.5 × max(0, shear−10) kt/天
+	# ② 风切变效应：新 −0.7 × max(0, shear−10) kt/天（stage2a §2.7 去重；旧 −1.5 用于 enabled=false A/B）
+	var shear_direct_coef := Const.SHEAR_DIRECT_KT_DAY_PER_KT if Const.ORGANIZE_ENABLED \
+		else Const.LEGACY_SHEAR_DIRECT_KT_DAY_PER_KT
 	var shear_effect := 0.0
 	if storm.shear > 10.0:
-		shear_effect = -1.5 * (storm.shear - 10.0)
+		shear_effect = -shear_direct_coef * (storm.shear - 10.0)
 	before = delta
 	delta += shear_effect
 	_diag_term(terms, "shear", "风切变", shear_effect, shear_effect != 0.0)
@@ -1136,6 +1141,18 @@ func _wind_delta_detail(storm: Storm) -> Dictionary:
 	else:
 		_diag_term(terms, "erc_dip", "ERC 内眼墙崩溃跌幅", 0.0, false)
 
+	# ⑩.5 环流完整度 r：只乘 delta>0 且 phase==TROPICAL；负项/非热带不乘。
+	# 关闭 ORGANIZE_ENABLED 时 applied=false/factor=1 → 完整旧模型（同时切变直接项回退旧系数）。
+	var organize_factor := 1.0
+	var organize_applied := Const.ORGANIZE_ENABLED and tropical and delta > 0.0
+	if organize_applied:
+		organize_factor = Const.organize_efficiency(storm.organize)
+	before = delta
+	delta *= organize_factor
+	_diag_step(steps, "organize", "环流完整度 f(r)（只乘正增长）", "mul", before, delta,
+		{"factor": organize_factor, "applied": organize_applied,
+			"organize": storm.organize, "enabled": Const.ORGANIZE_ENABLED})
+
 	# ⑪ 浅海热库上限（超过上限禁止增强 + 按超出量往下拽）
 	var band: int = field.shelf_band_at_world(storm.actual_world_position())
 	var shelf_cap := 0.0
@@ -1197,6 +1214,11 @@ func _wind_delta_detail(storm: Storm) -> Dictionary:
 			"phase": int(storm.phase),
 			"erc_phase": int(storm.erc_phase),
 			"erc_failed": storm.erc_failed,
+			"organize": storm.organize,
+			"organize_efficiency": Const.organize_efficiency(storm.organize),
+			"organize_rate_per_day": storm.organize_rate_per_day,
+			"organize_enabled": Const.ORGANIZE_ENABLED,
+			"shear_direct_coef": shear_direct_coef,
 			"mpi": mpi_val,
 			"mpi_divisor": mpi_divisor,
 			"shelf_band": band,
@@ -1271,6 +1293,8 @@ func intensity_summary_text(storm: Storm) -> String:
 			parts.append("低风缩放 ×%.2f" % float(st.get("factor", 1.0)))
 		elif sid == "merge_recover":
 			parts.append("合并恢复期 ×%.2f" % float(st.get("factor", 1.0)))
+		elif sid == "organize" and float(st.get("factor", 1.0)) < 0.995:
+			parts.append("环流完整度 ×%.2f" % float(st.get("factor", 1.0)))
 		elif sid == "erc":
 			if str(st.get("kind", "")) == "collapse":
 				parts.append("ERC 崩溃 %.1f" % float(st.get("dip", 0.0)))
@@ -1416,6 +1440,27 @@ func _update_shear(storm: Storm) -> void:
 	var mf := EnvField.current_month_frac()
 	storm.shear = maxf(0.0, EnvField.shear(ll.y, ll.x, mf) + EnvField.shear_noise(ll.y, ll.x))
 	storm.shear_display = storm.shear
+
+
+## 环流完整度 r（stage2a，设计文档《模拟核心设计-环流完整度r与后续》§2.4）。
+## dr/dt = 0.80·(1−r)·S_sst·S_v − 0.55·f_shear − land；r = clamp(r + dr/dt·dt_days, 0, 1)
+## 放在 _update_shear 之后、强度积分之前。organize_enabled=false 时不演化（旧模型 A/B）。
+func _update_organize(storm: Storm, dt_days: float) -> void:
+	if not Const.ORGANIZE_ENABLED:
+		storm.organize_rate_per_day = 0.0
+		return
+	var s_sst := smoothstep(Const.ORG_SST_MIN, Const.ORG_SST_FULL, storm.sst_here)
+	var s_v := 1.0 / (1.0 + minf(storm.wind_kt, Const.ORG_V_CAP) / Const.ORG_V_HALF)
+	var f_shear := clampf((storm.shear - Const.ORG_SHEAR_START) / (Const.ORG_SHEAR_FULL - Const.ORG_SHEAR_START), 0.0, 1.0)
+	var land := 0.0
+	if storm.mountain:
+		land = Const.ORG_MOUNTAIN_DECAY_PER_DAY
+	elif storm.landfall:
+		land = Const.ORG_LAND_DECAY_PER_DAY
+	var drdt := Const.ORG_GROW_PER_DAY * (1.0 - storm.organize) * s_sst * s_v \
+		- Const.ORG_SHEAR_DECAY_PER_DAY * f_shear - land
+	storm.organize = clampf(storm.organize + drdt * dt_days, 0.0, 1.0)
+	storm.organize_rate_per_day = drdt
 
 
 ## 变性阶段变化时给一句提示
@@ -1669,6 +1714,10 @@ func _start_storm(waypoints: PackedVector2Array) -> void:
 	# 1.3.1：投放时的 SST 也来自 1° 环境场（+ mean_sst 全局偏移 − 冷水坑降温）
 	storm.sst_here = _env_sst_at(storm.current_lonlat(), Const.cell_index_from_world(waypoints[0]))
 	storm.latitude = storm.current_lonlat().y
+	# stage2a：初生环流完整度 r0（§2.3）；噪声抽该风暴自己的 organize_rng 子流。
+	storm.organize = Const.organize_initial_r(storm.sst_here,
+		storm.organize_rng.randf_range(-Const.ORG_GEN_NOISE, Const.ORG_GEN_NOISE))
+	storm.organize_rate_per_day = 0.0
 	# 半球：**投放时按起始纬度定一次，之后整场不变**（用户 2026-12-06 确认：
 	# 台风的旋转方向诞生时就由地转偏向力决定了，跨赤道不会反向，除非消散）。
 	# 图标 north/south、F7 圈色都跟这个诞生半球走；地转偏向力另按 1.2.0 规则读它 + 当前纬度。
@@ -2405,6 +2454,8 @@ func status_lines() -> PackedStringArray:
 	# 参考里没有「海温决定的强度上限」，所以这里也不显示「上限」了
 	# （没有再夹任何上限，台风可以一路涨上去）
 	out.append("海温：%.1f ℃    风切：%.1f" % [s.sst_here, s.shear_display])
+	out.append("环流完整度：%s %s    暖心：%s    眼径：%s" % [
+		s.organize_text(), s.organize_trend_text(), s.warm_core_text(), s.eye_diameter_text()])
 	var diag_sum := intensity_summary_text(s)
 	if diag_sum != "":
 		out.append("倾向：" + diag_sum)
@@ -2491,6 +2542,9 @@ func debug_text() -> String:
 		out.append("海温=%.2f  风切=%.1f（内部刻度 %.0f）  纬度=%.2f  半球=%s" % [
 			s.sst_here, s.shear_display, s.shear, s.latitude,
 			"N" if s.northern else "S"])
+		out.append("环流完整度=%.1f%%（dr/dt=%+.2f/天，开关=%s）  暖心=%s  眼径=%s" % [
+			s.organize * 100.0, s.organize_rate_per_day, str(Const.ORGANIZE_ENABLED),
+			s.warm_core_text(), s.eye_diameter_text()])
 		out.append("眼壁置换=%s  已进行 %.2f 天  本次目标跌 %.0f kt  累计 %d 次  下次还需 %.2f 天" % [
 			s.erc_text(), s.erc_days, s.erc_dip_kt, s.erc_count, s.erc_wait_days])
 		out.append("MPI(B′软限)=%.0f kt  当前自限倍数=1/%.2f" % [

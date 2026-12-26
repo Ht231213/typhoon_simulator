@@ -6,9 +6,18 @@
 - PowerShell 7：`pwsh -File tools/test.ps1`
 - 指定 Godot：`... -Godot "C:\path\godot.exe"`，或设环境变量 `GODOT`。
 
-测试入口（`tools/test.ps1` 依次跑两个场景；runner 退出码：0=全过，非0=有失败或脚本错误）：
-- `test_stage0.gd` / `test_stage0.tscn`：265+ checks（含后续追加的洋区集成/兼容检查，当前 285）
+测试入口（`tools/test.ps1` 依次跑三个场景；runner 退出码：0=全过，非0=有失败或脚本错误）：
+- `test_stage0.gd` / `test_stage0.tscn`：285 checks + stage2a 状态检查，当前 300
 - `test_stage1.gd` / `test_stage1.tscn`：116 checks（种子子流/预设/快照/原子写/诊断）
+- `test_stage2a.gd` / `test_stage2a.tscn`：97 checks（organize r ODE/边界/乘子/开关 A/B、眼径、暖心、ERC 双眼壁文案、side UI）
+合计 `300 + 116 + 97 = 513 checks`。
+
+### stage2a 覆盖
+
+- r0 公式/夹取、`_update_organize` 方程（V80/SST29/shear20 平衡 0.6726）、上下界、陆地 −0.70/山区 −1.50、0.5→0.85 ≈1.9 天。
+- `_wind_delta_detail` 的 organize mul 步骤：f(r) 只在 `delta>0 且 TROPICAL` 乘；负 delta/非热带不乘；`organize_enabled=false` 完整回到旧率基线（trop100 20.923137、trop60 −2.134395、旧切变系数 1.5）；新系数 shear20 → −7。
+- 眼径 100/140/60/40/45/65 kt、R_eye clamp；暖心分段与 4 phase 系数/冷心；ERC 四种文案；Sidebar/DebugPanel/强度诊断显示。
+- 快照新增 organize/organize_rate_per_day/organize_rng 由 stage1 snapshot roundtrip 覆盖（续跑 120 子步仍逐状态相等；老快照缺字段默认 r=0.5 并由 seed 重派生）。
 
 ### stage0 覆盖
 

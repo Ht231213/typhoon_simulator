@@ -20,7 +20,14 @@ const IconPacksLoader := preload("res://scripts/ResourcePacks.gd")
 
 
 ## 游戏目录：打包版 = exe 所在目录；编辑器 = 工程根
+## 测试/探针用：非空时覆盖游戏目录（saves/ 与 settings.cfg 都跟随）。
+## 默认空 → 保持原逻辑；整年数值探针把它指到 temp 目录，避免碰真实存档。
+static var game_dir_override := ""
+
+
 static func game_dir() -> String:
+	if game_dir_override != "":
+		return game_dir_override
 	if OS.has_feature("editor"):
 		return ProjectSettings.globalize_path("res://")
 	return OS.get_executable_path().get_base_dir()
