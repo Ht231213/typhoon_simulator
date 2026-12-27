@@ -2,7 +2,8 @@ extends Node
 ## 可调模拟参数（2026-11-29）：config/simulation.cfg 的 [fujiwhara]/[merge]/[path] 等段。
 ## ⚠ 2026-12-06：`[equator]` 段已删除 —— 跨赤道惩罚按用户要求还原成 1.2.0 的硬编码科氏项
 ##（`TyphoonSim._wind_delta_rate` ③/⑦，没有可调参数）。
-## 物理/藤原/合并参数改了要**下一局生效**；图标方案/窗口/音量走 GameSettings，立即生效。
+## 物理/藤原/合并参数改了要**重启游戏生效**（本自动加载只在启动 `_ready` 时 reload；运行中/下一局都不会重载）；
+## 图标方案/窗口/音量走 GameSettings，立即生效。
 ## 这里只保存“值”；使用方读取 Config.f(group,key,默认值)。Constants.gd 仍是代码默认值来源。
 
 const CONFIG_RES := "res://config/simulation.cfg"
@@ -161,7 +162,7 @@ func f(group: String, key: String, fallback: float) -> float:
 	return fallback
 
 
-## 把当前默认值写回 config/simulation.cfg（不重启，物理参数下一局生效）
+## 把当前默认值写回 config/simulation.cfg（只写文件；不 reload，需重启游戏后生效）
 func reset_to_defaults() -> bool:
 	# 默认模板不存在时，用当前 cfg 作模板（保住已有 [timing]/[ocean]/... 段）
 	var base := ""
@@ -186,7 +187,7 @@ func reset_to_defaults() -> bool:
 		for key in (defaults[group] as Dictionary).keys():
 			lines.append("%s=%.6f" % [key, float(defaults[group][key])])
 	lines.append("")
-	lines.append("; 物理参数改动下一局生效；窗口/音量/图标方案由 GameSettings 管理，不在本文件")
+	lines.append("; 物理参数改动需重启游戏生效；窗口/音量/图标方案由 GameSettings 管理，不在本文件")
 	var text := "\n".join(lines) + "\n"
 	# 只写 exe 同目录/config/simulation.cfg（导出版可写）；res:// 只读，不写
 	var user := user_config_path()
@@ -196,6 +197,5 @@ func reset_to_defaults() -> bool:
 		return false
 	f.store_string(text)
 	f.close()
-	# 不 reload：当前局继续用旧值，下一局 TyphoonSim._ready() 重新读取
+	# 不 reload：当前进程继续用旧值；GameConfig 只在启动 _ready() 重新读取（重启游戏生效）
 	return true
-

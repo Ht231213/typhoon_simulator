@@ -168,6 +168,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	var sw := _game_node("ShortcutWindow")
 	if sw != null and sw is CanvasLayer and (sw as CanvasLayer).visible:
 		return
+	# 1.3.1-beta.5：F3+D 强度倾向诊断开着时，ESC 交给它自己关（IntensityDiagPanel._unhandled_input），
+	# 不要同时弹暂停菜单；关完后 _is_map_modal_open 变 false，滚轮/快捷键自动恢复。
+	var diag := _game_node("IntensityDiagPanel")
+	if diag != null and diag is CanvasLayer and (diag as CanvasLayer).visible:
+		return
 	if root.visible:
 		resume()
 	else:

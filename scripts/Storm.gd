@@ -15,9 +15,14 @@ const SeedStreams := preload("res://scripts/SeedStreams.gd")
 var depression_number := 90
 ## 热带风暴编号（01–99 随洋区独立循环），达到热带风暴级时才分配，之后固定不变
 var storm_number := 0
-## 洋区后缀（W/C/B/S/P）：**动态** — 每子步按当前位置由 TyphoonSim._sync_basin 更新；
-## 跨区时用新洋区编号序列重发编号（旧号作废），名称保留。初始值 = 投放点洋区。
+## 当前所在洋区（W/C/B/S/P）：**动态** — 每子步按当前位置由 TyphoonSim._sync_basin 更新；
+## 供物理/统计等使用。跨区**不改编号**（ATCF 式，研究 26）。
 var basin := "W"
+## 1.3.1-beta.5 修复版（研究 26 / ATCF 式）：**领号时的洋区**。`number_text()` 的字母后缀永远用它：
+##   · 出生时 = 投放点洋区（9X 胚胎号冻结，跨区也不变）；
+##   · 增强为 TS 时在「当时所在洋区」领正式号，随后 id_basin = 当时 basin，终身不变（跨区不换号）。
+## 快照 v2 保存；老快照（v1）没有 → 默认 = 当时的 storm.basin。
+var id_basin := "W"
 
 # ------------------------- 变性（热带气旋 → 温带气旋）-------------------------
 ## 变性阶段
@@ -184,13 +189,13 @@ var end_sim_day := 0.0
 var elapsed_days := 0.0
 
 
-## 显示用编号（1.3.1-beta.3）：当前洋区 basin 的后缀；跨洋区时 TyphoonSim._sync_basin 会重发号。
-##   未达热带风暴级 → 热带扰动/胚胎编号 9XW/C/B/S/P
-##   已达热带风暴级 → 热带风暴编号 0XW/C/B/S/P
+## 显示用编号（ATCF 式，研究 26）：字母后缀用**领号时的洋区 id_basin**；跨区不换号。
+##   未达热带风暴级 → 热带扰动/胚胎编号 9XW/C/B/S/P（出生洋区领，冻结）
+##   已达热带风暴级 → 热带风暴编号 0XW/C/B/S/P（达到 TS 时的所在洋区领，冻结）
 func number_text() -> String:
 	if storm_number > 0:
-		return "%02d%s" % [storm_number, basin]
-	return "%d%s" % [depression_number, basin]
+		return "%02d%s" % [storm_number, id_basin]
+	return "%d%s" % [depression_number, id_basin]
 
 
 ## 信息栏「名称：」后面显示什么。
@@ -303,6 +308,7 @@ func _init(p_waypoints: PackedVector2Array, p_depression_number: int, seed_value
 	# 出生洋区：按第一路径点（投放位置）定一次
 	var ll0 := current_lonlat()
 	basin = Const.basin_of(ll0.y, ll0.x)
+	id_basin = basin
 	if seed_value != 0:
 		seed = seed_value
 	else:
@@ -716,7 +722,7 @@ func to_state_dict(idx_map: Dictionary = {}) -> Dictionary:
 	if merge_survivor != null and is_instance_valid(merge_survivor):
 		ms = int(idx_map.get(merge_survivor.get_instance_id(), -1))
 	return {
-		"depression_number": depression_number, "storm_number": storm_number, "basin": basin,
+		"depression_number": depression_number, "storm_number": storm_number, "basin": basin, "id_basin": id_basin,
 		"phase": int(phase), "out_of_map": out_of_map,
 		"phase_eval_days": phase_eval_days, "ec_to_tc_attempts": ec_to_tc_attempts,
 		"reached_st": reached_st, "transition_days": transition_days,
@@ -810,6 +816,9 @@ func from_state_dict(d: Dictionary) -> bool:
 	for k in ["basin", "storm_name"]:
 		if typeof(d.get(k, null)) != TYPE_STRING:
 			return false
+	# 1.3.1-beta.5 修复版（快照 v2）：领号时的洋区；老快照（v1）没有 → 默认 = basin（见下方 commit）。
+	if d.has("id_basin") and typeof(d.get("id_basin", null)) != TYPE_STRING:
+		return false
 	var wps_raw: Variant = d.get("waypoints", null)
 	if typeof(wps_raw) != TYPE_ARRAY or (wps_raw as Array).size() < 2:
 		return false
@@ -845,6 +854,7 @@ func from_state_dict(d: Dictionary) -> bool:
 	depression_number = int(d["depression_number"])
 	storm_number = int(d["storm_number"])
 	basin = str(d["basin"])
+	id_basin = str(d.get("id_basin", basin))
 	phase = int(d["phase"]) as Phase
 	out_of_map = bool(d["out_of_map"])
 	phase_eval_days = float(d["phase_eval_days"])

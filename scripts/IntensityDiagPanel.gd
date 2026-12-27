@@ -72,6 +72,20 @@ func toggle() -> void:
 		_refresh()
 
 
+## 1.3.1-beta.5：ESC 关闭 F3+D 窗口（之前没有 _unhandled_input → ESC 关不掉）。
+## 本节点 process_mode=ALWAYS，即使 get_tree().paused 也能收到并关闭。
+func close() -> void:
+	visible = false
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not visible:
+		return
+	if event.is_action_pressed("ui_cancel"):
+		close()
+		get_viewport().set_input_as_handled()
+
+
 func _on_toggle_expanded() -> void:
 	_expanded = not _expanded
 	_scroll.visible = _expanded

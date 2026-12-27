@@ -330,6 +330,10 @@ func _test_snapshot_roundtrip() -> void:
 	_ok(bool(TyphoonSimClass.validate_snapshot(snap).get("ok", false)), "created snapshot validates")
 	_close(float(snap["clock"]["day_accumulator"]), SimClock._day_accumulator, 1e-12, "snapshot has fractional day")
 	_ok((snap["storms"] as Array).size() == 1, "snapshot has one storm")
+	_ok(int(snap.get("format_version", 0)) == 2, "new snapshot format_version = 2 (beta.5)")
+	var sd0: Dictionary = snap["storms"][0]
+	_ok(sd0.has("wrong_hemi_days") and sd0.has("wrong_hemi_penalty_applied"), "v2 storm carries wrong_hemi fields")
+	_ok(sd0.has("id_basin") and typeof(sd0["id_basin"]) == TYPE_STRING, "v2 storm carries id_basin (ATCF)")
 	_ok((snap["storms"][0] as Dictionary).has("seed") and typeof((snap["storms"][0] as Dictionary)["seed"]) == TYPE_STRING, "snapshot storm seed string")
 	_ok(typeof(snap["master_seed"]) == TYPE_STRING and str(snap["master_seed"]) == "555", "snapshot master seed")
 	_ok((snap["best_track"] as Dictionary).has("active") and ((snap["best_track"]["active"] as Array).size()) == 1, "snapshot stores best_track active")
@@ -406,6 +410,25 @@ func _test_snapshot_roundtrip() -> void:
 	_ok(not bool(ar2.get("ok", false)), "apply_snapshot rejects missing storm field")
 	_ok(c.sim.storms.size() == before_n and c.sim.storms[0].wind_kt == before_wind, "missing-field apply doesn't mutate current sim")
 	await _free_game(c)
+	# 快照 v1 兼容（beta.5 修复版起 format_version=2）：v1 没有 id_basin / wrong_hemi_* → 读入给默认值
+	var snap_v1: Dictionary = snap.duplicate(true)
+	snap_v1["format_version"] = 1
+	for sv in (snap_v1["storms"] as Array):
+		(sv as Dictionary).erase("wrong_hemi_days")
+		(sv as Dictionary).erase("wrong_hemi_penalty_applied")
+		(sv as Dictionary).erase("id_basin")
+	_ok(bool(TyphoonSimClass.validate_snapshot(snap_v1).get("ok", false)), "v1 snapshot still validates")
+	var bad_fv: Dictionary = snap.duplicate(true)
+	bad_fv["format_version"] = 99
+	_ok(not bool(TyphoonSimClass.validate_snapshot(bad_fv).get("ok", false)), "snapshot format_version 99 rejected")
+	var e: Node = await _spawn_game()
+	var ev1: Dictionary = e.sim.apply_snapshot(snap_v1)
+	_ok(bool(ev1.get("ok", false)), "v1 snapshot applies: " + str(ev1.get("error", "")))
+	if e.sim.storms.size() == 1:
+		var es: Storm = e.sim.storms[0]
+		_ok(es.wrong_hemi_days == 0.0 and not es.wrong_hemi_penalty_applied, "v1 snapshot → wrong_hemi defaults 0/false")
+		_ok(es.id_basin == es.basin, "v1 snapshot → id_basin defaults to current basin")
+	await _free_game(e)
 	# 标题/暂停读取路径：Game.pending_snapshot + 重载 GameRoot，由 TyphoonSim._ready 自动应用
 	Game.pending_snapshot = snap.duplicate(true)
 	Game.pending_snapshot_warning = ""

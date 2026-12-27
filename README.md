@@ -104,7 +104,7 @@
 | **变性** | B 指数触发变性中 → 结束须过 SC gate（SST≥21、10≤shear≤30、0.20≤r≤0.75、\|lat\|≤45）才可能落副热带（12%），否则温带（EX）；EC→SC 也须过 gate 且仅 2%/6h×mult（≤×2.5） |
 | **跨半球** | 旋转方向与所在半球相反（北生风暴到 <−0.5° / 南生到 >+0.5°）：r→0 禁正增长、一次性 −30 kt；累计 ≥0.5 天或 \|lat\|≥1° 直接消散；northern 不翻、不重编号 |
 | **多台风 藤原效应** | 同半球互旋 + 强度压制 + 近距合并；跨半球不互旋、改为弱径向排斥（F7 可看影响圈：北红南蓝） |
-| **洋区编号/命名** | 位置动态判洋区 W/C/B/S/P（编号后缀）；TROPICAL/变性中/SC 且 ≥15 kt 跨区用新洋区序列重发号（如 01W→01C）、名字保留；未命名 TD 换新洋区 9X；EX/残余(<15kt)/跨赤道不重号（basin 也保持旧值）；命名只给 W，其他洋区不命名 |
+| **洋区编号/命名** | **跨区不换号**（研究 26 / ATCF 式）：洋区 W/C/B/S/P 随当前位置更新（`basin`）；TS 号在达到 TS 时所在洋区领、后缀终身固定（`id_basin`；01W 跨到 C 仍 01W）；9X 胚胎号冻结在出生洋区；名字保留；EX/残余/跨赤道不换号；命名只给 W；编号游标只在领号时消耗 |
 | **超顶超阻尼** | 超过 170 kt 后正增长额外除以 `1+(Kt−170)/170` |
 | **气压** | 三段式；≥183.87 kt 后用 Atkinson–Holliday 经验式延续（349 kt → 579 hPa） |
 
@@ -114,7 +114,7 @@
 
 - **主种子**：开始模拟面板（标题「开始模拟」）新增「主种子」输入框 +「随机」按钮。留空 = 每局随机；填十进制非负整数 = 固定复现。实际主种子显示在右侧「模拟状态」。主种子按事件拆成独立子流：环境噪声 / 合并 / 投放 + 每场风暴的强度 / 变性 / ERC / 组织子流；每场风暴有自己的 seed（记录与快照都保存）。
 - **实验预设**：开始模拟面板「导入预设…」；暂停菜单「导出实验预设…」。JSON 带 `format_version`、`rules_version`、seed、起始日期、mean_sst、固定季节状态、模式/自动/风季与路径点（lonlat + 精确世界坐标）。版本不匹配/字段越界明确拒绝。
-- **局中快照**：暂停菜单「保存进度 / 读取进度」；标题画面「读取进度」。固定单槽 `saves/snapshot.json`；`format_version=1`、`rules_version`；保存日历与小数日、全部活跃风暴模型状态、海洋 sst/dwell、各洋区命名/编号游标、pair/merge/dissolving 引用、best_track、全部种子/RNG state（十进制字符串）。读档用 `Game.pending_snapshot` + 重载 GameRoot 重建视图；不保存暂停/粒子/tween。stage2b 后旧 `environment.noise` 仅留快照兼容（新快照为空、不推进）。
+- **局中快照**：暂停菜单「保存进度 / 读取进度」；开始模拟面板「读取进度」（标题画面不再有）。固定单槽 `saves/snapshot.json`；`format_version=2`（读档接受 1 和 2；v1 缺的字段默认 `id_basin=basin`、`wrong_hemi_*=0/false`）、`rules_version`；保存日历与小数日、全部活跃风暴模型状态（含 `id_basin`）、海洋 sst/dwell、各洋区命名/编号游标、pair/merge/dissolving 引用、best_track、全部种子/RNG state（十进制字符串）。读档用 `Game.pending_snapshot` + 重载 GameRoot 重建视图；不保存暂停/粒子/tween。stage2b 后旧 `environment.noise` 仅留快照兼容（新快照为空、不推进）。
 - **原子存档**：`scripts/AtomicJson.gd` 统一 `.tmp → 重新读取校验 → .bak → 原子替换`；`ace_records.json`、快照、预设都走它。主档损坏/缺失且有合法 `.bak` → 把 `.bak` 复制回主档修复（原 `.bak` 保留）并向 UI 提示「加载备用档…」；主档与 `.bak` 都坏 → 提示「存档损坏」；保存时若旧主档损坏 → 不把坏档当备份（保留原 `.bak`）直接落新档；不再静默当空档。
 - **强度诊断**：`TyphoonSim._wind_delta_detail()` 是唯一模型实现（总速率 + 加法分项 + 有序乘法/条件步骤的 before/after）；`_wind_delta_rate()` 只返回 total。选中台风的侧栏显示一行倾向摘要；**F3+D** 打开完整「强度倾向 · 为什么增强/减弱」窗口（只读缓存，不重算、不抽 RNG）。
 
@@ -134,9 +134,17 @@
 
 - **A 跨半球硬规则**：`wrong_hemi = (northern and lat<−0.5) or (not northern and lat>0.5)`；一旦成立 r→0 禁正增长、一次性 −30 kt、`wrong_hemi_days` 累计 ≥0.5 天或 `|lat|≥1°` → 直接消散（既有消散/残涡流程）；不重编号、`northern` 不翻。快照新增 `wrong_hemi_days`/`wrong_hemi_penalty_applied`（旧档默认 0/false）。
 - **B SC gate**：SST≥21 且 10≤shear≤30 且 0.20≤r≤0.75 且 |lat|≤45。变性结束 gate 通过 → SC 12% 否则 EC（SST<21 必 EC）；EC→SC 须过 gate 且 2%/6h×min(mult,2.5)（否则 0）；SC→TC 另需 r≥0.50；SC 在 SST<21 或 r<0.15 时确定性转 EC；非 TROPICAL 时 r 慢衰减（−0.15/天）。
-- **C 洋区编号**：EXTRATROPICAL 或 <15 kt 残余不重发号（basin 也保持旧值）；错误半球/跨赤道不重号；TROPICAL/TRANSITIONING/SUBTROPICAL 且 ≥15 kt 按新洋区换号（名字保留）；未命名 TD 换新洋区 9X。
+- **C 洋区编号**：原研究25「跨区换号」已被研究 26 更正为 **ATCF 式：跨区不换号**（TS 号终身固定；9X 冻结在出生洋区；`basin` 随位置更新，显示后缀用 `id_basin`）；详见下一节「beta.5 修复版」。
 - **D/E 之外**：D 眼径见上；E1 改名「环流组织度」。E2–E5（辐合辐散/陆温/单台/三维温度场/gradual 暖心）**未做**（按 lead/研究员：以后版本再说）。
 - **bug 批次**：F3 探针文案简化（删 LAND_SST 行与「回放」字样，海洋不显示陆温行）；读档图标不可见根因修复（`TyphoonSim._ready` 延后应用快照，避免 MapLayer setup 期间 `add_child` 失败产生孤儿 StormView）；风季结算面板改为模态（tree paused、关浮层、ESC 不叠暂停菜单）；地图滚轮在模态/浮层打开时不缩放；MusicManager 跟随 `icon_pack` 切换重选/静音并保留暂停态；AtomicJson 读坏主档用 `.bak` 修复并保留备份、保存可覆盖坏主档。细节见 [docs/台风模拟公式.md](docs/台风模拟公式.md)「1.3.1-beta.4 研究25…与测试反馈修复」。
+
+### 1.3.1-beta.5 修复版（2026-12-27）
+
+- **滚轮 / 快捷键守卫（D2 回归）**：`_is_map_modal_open()` 不再包含 F3 海温探针（CellInspector 只是鼠标悬浮提示，`mouse_filter=IGNORE`）→ 探针开着时滚轮缩放、F3 前缀/组合键、F4–F7、R、+/− 等快捷键全部照常，单按 F3 仍可关探针。其它模态（F6 DebugPanel、F3+D、F3+Q、日期框、风季结算、ESC 暂停/设置、PauseLayer root/_settings、`get_tree().paused`）开着时滚轮不缩放，且 `GameRoot._unhandled_input` 在 F3 前缀/组合键、F4–F7、R、+/− 之前直接 return（不处理快捷键；**不吞 ESC**，各面板自己的 `_unhandled_input` 仍能关）。
+- **F3+D ESC**：`IntensityDiagPanel` 新增 `_unhandled_input`：可见时 ESC → `close()` + `set_input_as_handled()`；`PauseLayer` 的 ESC 守卫加 `intensity_diag`（它开着时 ESC 只关它，不弹暂停菜单）。关完后 `_is_map_modal_open` 变 false，滚轮/快捷键立即恢复。
+- **跨洋区编号（研究 26 / ATCF 式）**：跨区**不换号**。`Storm.id_basin` = 领号时的洋区：TS 号在达到 TS 时所在洋区领、字母后缀终身固定（01W 跨到 C 仍 01W）；<TS 的 9X 胚胎号冻结在出生洋区（90W 跨区仍 90W），到 TS 时在当时所在洋区领正式号。`Storm.basin` 仍按当前位置每子步更新（物理/统计用）。`number_text()` 用 `id_basin`；EX/残余/错误半球同样只更新 basin、不换号；`cancel_storm` 回退游标也按 `id_basin`。名字跨区保留。
+- **快照 format_version 1 → 2**：新快照写 v2（含 `id_basin`）；`validate_snapshot` 接受 1 和 2；v1 旧档读入时缺的字段给默认值（`id_basin = basin`、`wrong_hemi_* = 0/false`）。ace_records 结构不变。
+- **config 注释修订**：`config/simulation.cfg` 与 `config/simulation_defaults.cfg` 同步改注释（两份保持一致）：修正旧帧率依赖/单位（固定 1/120 日子步）、旧名（环流组织度）、`land_sst=10` 与 `Vb=0` 的当前口径；标清代码真正读的键与「已废弃、不再读」的键（`[intensity]` 整段、`[path]` 整段、`[fujiwhara]` 的 `strength_*`/`abandon_px`、`[merge]` 多数旧键、`[organize]`/`[physics]` 生效键说明）；不改数值/键名。
 
 ### D26 上半层暖水厚度（1.3.1-beta.4 stage2c）
 
@@ -195,9 +203,11 @@
 | `F7` | 藤原 / 影响圈显示（北红南蓝） |
 | `Ctrl+Z` / `Ctrl+Y` | 路径点 撤销 / 重做 |
 | `+` / `−`（含小键盘） | 缩放 |
-| `Esc` | 暂停菜单（快捷键窗口开着时先关窗口） |
+| `Esc` | 关闭当前浮层 / 暂停菜单（F3+D、F6 调试、F3+Q 快捷键、风季结算各自由自己的 ESC 先关；F3 探针不挡快捷键） |
 
 > `F3+…` = F3 按住时再按对应键（同时按住判断，没有等待时间）。`F3+T` 只切海温色块，不开关探针。
+>
+> **模态守卫**：F6 调试面板 / F3+D / F3+Q / 日期框 / 风季结算 / ESC 暂停 / 设置 / `paused` 开着时，滚轮缩放与 F3 前缀/组合键、F4–F7、R、+/− 等快捷键全部不处理（各面板自己的 ESC/关闭键仍有效）。**F3 海温探针不算模态**：只是鼠标悬浮提示，开着时滚轮与快捷键照常。
 
 ---
 
@@ -215,12 +225,17 @@
 `config/simulation.cfg` 分这些段：
 
 ```
-[timing] [ocean] [intensity] [export] [debug] [fujiwhara] [merge] [path] [physics]
+[timing] [ocean] [intensity] [export] [debug] [fujiwhara] [merge] [path] [physics] [organize]
 ```
 
 另有 `config/simulation_defaults.cfg`（重置模板）和 `config/sst.txt`（192 格基准海温，12 行 × 16 列）。
 
-导出成 exe 后想改参数：把 `config/` 放到 exe 同目录即可覆盖。
+`[intensity]` 已废弃、不再读（超顶超抑制读 `[physics] super_typhoon_start/ramp`）；`[path]` 整段与部分旧键标了「已废弃、不再读」，文件内注释写明了每个键是否生效。
+
+导出成 exe 后覆盖方式（当前实现，按段不同）：
+
+- `[timing]/[ocean]/[physics]/[export]/[debug]/[organize]`：`Constants` 读打包的内置文件；导出后要把本文件复制为 **exe 同目录** `simulation.cfg` 才能覆盖。
+- `[fujiwhara]/[merge]/[path]`：`GameConfig` 读 exe 同目录 `config/simulation.cfg`（首次启动自动释放）；旧版放在 exe 同目录的 `simulation.cfg` 也兼容。
 
 ---
 

@@ -363,7 +363,8 @@ func _test_basins() -> void:
 	_ok(Const.basin_of(-0.1, 134.9) == "S" and Const.basin_of(-0.1, 135.0) == "P", "south boundary 135")
 	_ok(Const.basin_of(15.0, 180.0) == "C", "lon 180 boundary → C")
 
-	# 动态洋区：跨区重发新洋区号，旧号作废；名字保留；每次跨区都取新号
+	# 动态洋区（研究 26 / ATCF 式）：跨区只更新 basin、**编号不换**（TS 号终身固定）；名字保留；
+	# 不消耗新洋区的编号游标；9X 胚胎号冻结在出生洋区，到 TS 时在「当时所在洋区」领正式号。
 	var gr: Node = await _new_game()
 	var sim = gr.sim
 	Game.begin_session()
@@ -378,6 +379,8 @@ func _test_basins() -> void:
 	var first_num: int = w.storm_number
 	var first_name: String = w.storm_name
 	var name_cursor_before: int = Game.name_cursor
+	var w_cursor_after_ts: int = int(Game.storm_cursors.get("W", 0))
+	var c_cursor_before: int = int(Game.storm_cursors.get("C", 0))
 	_ok(w.number_text() == "01W" and w.name_committed, "W named TS 01W")
 
 	# 移到 185E（C）
@@ -385,35 +388,65 @@ func _test_basins() -> void:
 	w.waypoints[1] = Const.world_from_uv(Const.uv_from_lonlat(186.0, 15.0))
 	sim._sync_basin(w)
 	_ok(w.basin == "C", "moved to 185E → basin C")
-	_ok(w.storm_number == 1 and w.number_text() == "01C", "W→C gets C's 01C (old 01W invalid)")
-	_ok(w.number_text() != str(first_num).pad_zeros(2) + "W" and w.number_text().ends_with("C"), "old 01W suffix invalid after W→C")
+	_ok(w.storm_number == 1 and w.number_text() == "01W", "W→C keeps 01W (ATCF: cross-basin keeps number)")
+	_ok(w.id_basin == "W", "id_basin stays W after crossing")
 	_ok(w.storm_name == first_name and w.name_committed, "name preserved across W→C")
 	_ok(Game.name_cursor == name_cursor_before, "crossing does not consume name cursor")
-	# 同区再次 sync 不应再换号
+	_ok(int(Game.storm_cursors.get("C", 0)) == c_cursor_before, "crossing does not consume C storm-number cursor")
+	# 同区再次 sync 不变
 	sim._sync_basin(w)
-	_ok(w.number_text() == "01C", "same-basin resync keeps 01C")
-	# 移回 W → 取 W 下一个号（不是旧 01W）
+	_ok(w.number_text() == "01W" and w.basin == "C", "same-basin resync keeps C / 01W")
+	# 移回 W → 仍 01W（不领新号；W 游标保持）
 	w.waypoints[0] = Const.world_from_uv(Const.uv_from_lonlat(150.0, 15.0))
 	w.waypoints[1] = Const.world_from_uv(Const.uv_from_lonlat(151.0, 15.0))
 	sim._sync_basin(w)
-	_ok(w.basin == "W" and w.storm_number == 2 and w.number_text() == "02W", "C→W gets next W number 02W")
+	_ok(w.basin == "W" and w.storm_number == 1 and w.number_text() == "01W", "C→W still 01W (no new number)")
 	_ok(w.storm_name == first_name and w.name_committed, "name preserved across C→W")
 	_ok(Game.name_cursor == name_cursor_before, "C→W does not rename")
+	_ok(int(Game.storm_cursors.get("W", 0)) == w_cursor_after_ts, "C→W does not advance W storm-number cursor")
+	_ok(int(Game.storm_cursors.get("C", 0)) == c_cursor_before, "C→W does not advance C storm-number cursor")
+	# 180° 来回多次：编号始终 01W，游标不动
+	for round_i in 3:
+		w.waypoints[0] = Const.world_from_uv(Const.uv_from_lonlat(185.0, 15.0))
+		w.waypoints[1] = Const.world_from_uv(Const.uv_from_lonlat(186.0, 15.0))
+		sim._sync_basin(w)
+		_ok(w.basin == "C" and w.number_text() == "01W", "round trip #%d W→C keeps 01W" % round_i)
+		w.waypoints[0] = Const.world_from_uv(Const.uv_from_lonlat(150.0, 15.0))
+		w.waypoints[1] = Const.world_from_uv(Const.uv_from_lonlat(151.0, 15.0))
+		sim._sync_basin(w)
+		_ok(w.basin == "W" and w.number_text() == "01W", "round trip #%d C→W keeps 01W" % round_i)
+	_ok(w.storm_number == first_num and w.id_basin == "W", "storm number / id_basin frozen after repeat crossings")
+	_ok(int(Game.storm_cursors.get("W", 0)) == w_cursor_after_ts and int(Game.storm_cursors.get("C", 0)) == c_cursor_before,
+		"repeated 180° crossings never consume W/C storm-number cursors")
 
-	# 胚胎（未 TS）跨区也重取新洋区胚胎号：90W → 90C
-	var e: Storm = Storm.new(wp_w, Game.next_depression_number("W"), 6)
-	_ok(e.basin == "W" and e.number_text().ends_with("W") and not e.name_committed, "embryo W")
+	# 胚胎（未 TS）跨区不换号：9X 冻结在出生洋区（90W 跨到 C 仍 90W）；到 TS 才在当时所在洋区领正式号
+	var e: Storm = Storm.new(PackedVector2Array([
+		Const.world_from_uv(Const.uv_from_lonlat(150.0, 15.0)),
+		Const.world_from_uv(Const.uv_from_lonlat(151.0, 15.0))]), Game.next_depression_number("W"), 6)
+	var e_num: String = e.number_text()
+	_ok(e.basin == "W" and e_num.ends_with("W") and not e.name_committed, "embryo W (%s)" % e_num)
 	e.waypoints[0] = Const.world_from_uv(Const.uv_from_lonlat(185.0, 15.0))
 	e.waypoints[1] = Const.world_from_uv(Const.uv_from_lonlat(186.0, 15.0))
 	sim._sync_basin(e)
-	_ok(e.basin == "C" and e.storm_number == 0 and e.number_text().ends_with("C"), "embryo W→C renumbers with C depression sequence")
-	_ok(e.depression_number == Const.DEPRESSION_NUMBER_START, "C embryo gets its own 90 (90W→90C)")
+	_ok(e.basin == "C" and e.storm_number == 0 and e.number_text() == e_num, "embryo W→C keeps 9XW number (%s)" % e_num)
+	_ok(e.id_basin == "W" and e.depression_number == int(e_num.trim_suffix("W")), "embryo id_basin/number frozen in W")
 	_ok(not e.name_committed and e.name_label() == "", "embryo in C remains unnamed")
+	# 在 C 增强为 TS → 在「当时所在洋区 C」领正式号（后缀 C），之后跨回 W 仍保持 C 号
+	e.wind_kt = 40.0
+	sim._update_identity(e)
+	_ok(e.storm_number > 0 and e.number_text().ends_with("C") and e.id_basin == "C",
+		"embryo becomes TS in C → gets C storm number (%s)" % e.number_text())
+	var e_ts_num: String = e.number_text()
+	e.waypoints[0] = Const.world_from_uv(Const.uv_from_lonlat(150.0, 15.0))
+	e.waypoints[1] = Const.world_from_uv(Const.uv_from_lonlat(151.0, 15.0))
+	sim._sync_basin(e)
+	_ok(e.basin == "W" and e.number_text() == e_ts_num and e.id_basin == "C",
+		"TS with C number crosses to W: stays %s" % e_ts_num)
 	await _free_game(gr)
 
 
 ## 真实 `_step_storm` 每 tick 调用 _sync_basin 的集成验证：
-## 179E→182E 的 W 风暴跨 180 后编号后缀变 C、名字不变。
+## 179E→182E 的 W 风暴跨 180 后 basin 变 C，但编号仍 01W（ATCF：跨区不换号）、名字不变。
 func _test_basin_crossing_inside_step_storm() -> void:
 	print("TEST basin crossing inside _step_storm")
 	_setup_seeded_path_env()
@@ -438,7 +471,8 @@ func _test_basin_crossing_inside_step_storm() -> void:
 		if s.basin == "C":
 			crossed = true
 			_ok(s.name_committed and s.storm_name == name_before, "name kept after crossing W→C inside _step_storm")
-			_ok(s.number_text().ends_with("C"), "number suffix switches to C inside _step_storm (got %s)" % s.number_text())
+			_ok(s.number_text() == w_number and s.number_text().ends_with("W"),
+				"number stays 01W after crossing inside _step_storm (got %s)" % s.number_text())
 			_ok(w_number.ends_with("W"), "had W number before crossing (%s)" % w_number)
 			break
 	_ok(crossed, "storm actually crossed 180E during _step_storm loop")
@@ -712,6 +746,8 @@ func _test_config_single_source_and_cleanup() -> void:
 	var dcfg := ConfigFile.new()
 	var derr := dcfg.load("res://config/simulation_defaults.cfg")
 	_ok(derr == OK, "load simulation_defaults.cfg")
+	_ok(FileAccess.get_file_as_string("res://config/simulation.cfg") == FileAccess.get_file_as_string("res://config/simulation_defaults.cfg"),
+		"simulation.cfg and simulation_defaults.cfg stay identical")
 	_ok(not dcfg.has_section_key("ocean", "land_decay_tau_plain"), "defaults: no stale [ocean] tau")
 	_ok(not FileAccess.file_exists("res://debug.log"), "debug.log removed from project")
 	var gi := FileAccess.get_file_as_string("res://.gitignore")

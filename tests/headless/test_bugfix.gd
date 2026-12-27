@@ -1,5 +1,5 @@
 extends Node
-## 1.3.1-beta.4 BUG 批次回归：探针文案 / 结算模态 / 滚轮守卫 / Music pack 切换。
+## 1.3.1-beta.4/5 BUG 批次回归：探针文案 / 结算模态 / 滚轮+快捷键守卫 / F3+D ESC / Music pack 切换。
 ## 眼径阈值与读档图标在 stage2a / stage1 测试里覆盖。
 const EnvFieldClass := preload("res://scripts/EnvField.gd")
 const ResourcePacksClass := preload("res://scripts/ResourcePacks.gd")
@@ -29,6 +29,7 @@ func _ready() -> void:
 	print("BUGFIX START tmp=%s" % _tmp_dir)
 	await _test_probe_text()
 	await _test_results_modal()
+	await _test_intensity_diag_esc()
 	await _test_wheel_guards()
 	_test_music_pack_switch()
 	GameSettings.master_seed_text = _orig_master
@@ -123,6 +124,19 @@ func _check_wheel_blocked(gr: Node, pos: Vector2, tag: String) -> void:
 	_ok(not handled and gr._zoom_target == before, tag + " blocks wheel zoom")
 
 
+func _key_event(kc: Key, pressed := true) -> InputEventKey:
+	var ev := InputEventKey.new()
+	ev.keycode = kc
+	ev.pressed = pressed
+	return ev
+
+
+func _check_shortcuts_blocked(gr: Node, tag: String) -> void:
+	var before: float = gr._zoom_target
+	gr._unhandled_input(_key_event(KEY_EQUAL))
+	_ok(gr._zoom_target == before, tag + " blocks _unhandled_input shortcuts (zoom key)")
+
+
 func _test_results_modal() -> void:
 	print("TEST BUG4 results modal blocks behind UI")
 	var gr: Node = await _new_game("1302")
@@ -154,6 +168,55 @@ func _test_results_modal() -> void:
 	await _free_game(gr)
 
 
+## 1.3.1-beta.5：F3+D 强度倾向窗口 ESC 关闭；PauseLayer 不抢 ESC；关完后守卫解除。
+func _test_intensity_diag_esc() -> void:
+	print("TEST beta.5 F3+D ESC close + modal guards")
+	var gr: Node = await _new_game("1304")
+	var pos: Vector2 = gr.map_area.get_global_rect().get_center()
+	gr.intensity_diag.toggle()
+	_ok(gr.intensity_diag.visible, "F3+D window opens")
+	_ok(gr._is_map_modal_open(), "F3+D open counts as modal")
+	_check_shortcuts_blocked(gr, "F3+D")
+	_check_wheel_blocked(gr, pos, "F3+D")
+	# PauseLayer 的 ESC 守卫：F3+D 开着时 ESC 只归 F3+D 管，不弹暂停菜单
+	var pl = gr.get_node("PauseLayer")
+	var esc := InputEventAction.new()
+	esc.action = "ui_cancel"
+	esc.pressed = true
+	pl._unhandled_input(esc)
+	_ok(not pl.root.visible, "PauseLayer ESC guard leaves F3+D in charge (no pause menu)")
+	_ok(gr.intensity_diag.visible, "F3+D still visible until its own ESC handler runs")
+	# F3+D 自己的 _unhandled_input：ESC → 关闭 + set_input_as_handled
+	gr.intensity_diag._unhandled_input(esc)
+	_ok(not gr.intensity_diag.visible, "ESC closes F3+D window")
+	_ok(not gr._is_map_modal_open(), "after ESC closes F3+D: no modal")
+	var before: float = gr._zoom_target
+	var handled: bool = gr._handle_wheel_zoom(_wheel_event(pos))
+	_ok(handled and gr._zoom_target > before, "wheel zoom restored after ESC closes F3+D")
+	gr._zoom_target = before
+	gr._unhandled_input(_key_event(KEY_EQUAL))
+	_ok(gr._zoom_target > before, "keyboard shortcut restored after ESC closes F3+D")
+	# 重新打开：GameRoot 的快捷键（含缩放键）必须被模态守卫挡住，窗口不被误关
+	gr._zoom_target = before
+	gr.intensity_diag.toggle()
+	gr._unhandled_input(_key_event(KEY_EQUAL))
+	_ok(gr._zoom_target == before and gr.intensity_diag.visible, "F3+D open: zoom-key shortcut blocked")
+	gr.intensity_diag.close()
+	# 端到端：真实 Input 分发（不直接调处理函数）验证 ESC 先到 F3+D、不被 GameRoot 吞掉、不误开暂停菜单
+	gr.intensity_diag.toggle()
+	_ok(gr.intensity_diag.visible and gr._is_map_modal_open(), "F3+D reopened for real-input ESC test")
+	var esc_key := InputEventKey.new()
+	esc_key.keycode = KEY_ESCAPE
+	esc_key.physical_keycode = KEY_ESCAPE
+	esc_key.pressed = true
+	Input.parse_input_event(esc_key)
+	await _frames(2)
+	_ok(not gr.intensity_diag.visible, "injected ESC closes F3+D via real input dispatch")
+	_ok(not pl.root.visible and not get_tree().paused, "injected ESC does not open pause menu while F3+D was open")
+	_ok(not gr._is_map_modal_open(), "after injected ESC closes F3+D: modal cleared")
+	await _free_game(gr)
+
+
 func _test_wheel_guards() -> void:
 	print("TEST BUG5 wheel zoom guards")
 	var gr: Node = await _new_game("1303")
@@ -170,31 +233,44 @@ func _test_wheel_guards() -> void:
 	gr.debug_panel.open()
 	_ok(gr._is_map_modal_open(), "F6 DebugPanel open → modal")
 	_check_wheel_blocked(gr, pos, "F6 DebugPanel")
+	_check_shortcuts_blocked(gr, "F6 DebugPanel")
 	gr.debug_panel.close()
-	# F3 CellInspector
+	# F3 CellInspector 探针（beta.5 D2 回归）：**不是模态**，滚轮与快捷键照常；F3 仍可关探针
 	gr.cell_probe.open()
-	_ok(gr._is_map_modal_open(), "F3 probe open → modal")
-	_check_wheel_blocked(gr, pos, "F3 probe")
-	gr.cell_probe.close()
+	_ok(not gr._is_map_modal_open(), "F3 probe open is NOT modal (mouse tooltip only)")
+	var probe_base: float = gr._zoom_target
+	var handled_probe: bool = gr._handle_wheel_zoom(_wheel_event(pos))
+	_ok(handled_probe and gr._zoom_target > probe_base, "F3 probe open: wheel zoom still works")
+	gr._zoom_target = probe_base
+	gr._unhandled_input(_key_event(KEY_EQUAL))
+	_ok(gr._zoom_target > probe_base, "F3 probe open: keyboard + zoom shortcut still works")
+	gr._zoom_target = probe_base
+	gr._unhandled_input(_key_event(KEY_F3, true))
+	gr._unhandled_input(_key_event(KEY_F3, false))
+	_ok(not gr.cell_probe._want_visible and not gr.cell_probe.visible, "F3 key still closes probe while probe is open")
 	# F3+D intensity diag
 	gr.intensity_diag.toggle()
 	_ok(gr._is_map_modal_open(), "F3+D intensity diag open → modal")
 	_check_wheel_blocked(gr, pos, "F3+D diag")
+	_check_shortcuts_blocked(gr, "F3+D diag")
 	gr.intensity_diag.toggle()
 	# F3+Q shortcut window
 	gr.shortcut_window.open()
 	_ok(gr._is_map_modal_open(), "F3+Q shortcut window open → modal")
 	_check_wheel_blocked(gr, pos, "F3+Q shortcut window")
+	_check_shortcuts_blocked(gr, "F3+Q shortcut window")
 	gr.shortcut_window.close()
 	# Date dialog
 	gr.sidebar.date_dialog.visible = true
 	_ok(gr._is_map_modal_open(), "date dialog visible → modal")
 	_check_wheel_blocked(gr, pos, "date dialog")
+	_check_shortcuts_blocked(gr, "date dialog")
 	gr.sidebar.date_dialog.visible = false
 	# Results panel visible
 	gr.results_panel.visible = true
 	_ok(gr._is_map_modal_open(), "results visible → modal")
 	_check_wheel_blocked(gr, pos, "results")
+	_check_shortcuts_blocked(gr, "results")
 	gr.results_panel.visible = false
 	# PauseLayer root visible (even if paused flag not yet set)
 	var pl = gr.get_node("PauseLayer")
@@ -202,11 +278,13 @@ func _test_wheel_guards() -> void:
 	plroot.visible = true
 	_ok(gr._is_map_modal_open(), "PauseLayer root visible → modal")
 	_check_wheel_blocked(gr, pos, "PauseLayer root")
+	_check_shortcuts_blocked(gr, "PauseLayer root")
 	plroot.visible = false
 	# get_tree().paused covers ESC pause / results / settings file dialogs
 	get_tree().paused = true
 	_ok(gr._is_map_modal_open(), "get_tree().paused → modal")
 	_check_wheel_blocked(gr, pos, "paused tree")
+	_check_shortcuts_blocked(gr, "paused tree")
 	get_tree().paused = false
 	# In result-visible state, _unhandled_input is also blocked (keyboard +− zoom should not fire).
 	gr.results_panel.visible = true

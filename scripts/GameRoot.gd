@@ -258,6 +258,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var fkey := event as InputEventKey
 
+	# 1.3.1-beta.5（beta.5 D2 回归）：模态面板/菜单开着时，F3 前缀与组合键、F4~F7、R、+/− 缩放键等一律不处理。
+	#   · 各面板自己的 ESC/关闭键由它们自己的 _unhandled_input 处理（子节点先于 GameRoot 收到；即使顺序反过来，
+	#     这里只 return、不 set_input_as_handled，也不会吞掉它们的 ESC）。
+	#   · F3 海温探针不算模态（_is_map_modal_open 已不含 cell_probe）：探针开着时滚轮缩放与快捷键照常，
+	#     单按 F3 仍可把探针关掉。
+	if _is_map_modal_open():
+		return
+
 	# 2026-12-21 第二轮：单按 F3 = 探针；F3+C/T/Q/W = 同时按住判断（Input.is_key_pressed(KEY_F3)）。
 	# 精细做法：F3 按下先只记 pending，等 F3 松开时若这一按期间没触发过组合键才 toggle 探针
 	# → F3+T 只切海温色块，不会顺带把探针也打开。
@@ -570,12 +578,14 @@ func _handle_wheel_zoom(event: InputEvent) -> bool:
 	return true
 
 
-## 1.3.1-beta.4 BUG5：地图滚轮缩放守卫——以下任一「菜单/面板开」即不缩放：
+## 地图滚轮 / 快捷键守卫——以下任一「菜单/面板开」即不缩放、不处理快捷键：
 ##  ① get_tree().paused（ESC 暂停菜单 / 风季结算已暂停）；
 ##  ② ResultsPanel.visible（风季结算）；③ Sidebar.DateDialog.visible（日期框）；
-##  ④ F6 DebugPanel.visible；⑤ F3 CellInspector 探针.visible；⑥ F3+D 强度诊断.visible；
-##  ⑦ F3+Q 快捷键一览.visible；⑧ PauseLayer.root.visible（ESC 暂停根面板）或 PauseLayer._settings.visible
+##  ④ F6 DebugPanel.visible；⑤ F3+D 强度诊断.visible；
+##  ⑥ F3+Q 快捷键一览.visible；⑦ PauseLayer.root.visible（ESC 暂停根面板）或 PauseLayer._settings.visible
 ##     （游戏内设置/它的文件框，通常同时 get_tree().paused=true，这里再兜底）。
+## ⚠ 1.3.1-beta.5（beta.5 D2 回归）：**F3 海温探针（CellInspector）不算模态**——它是跟随鼠标的悬浮提示，
+##   mouse_filter=IGNORE，开探针时仍可用滚轮缩放、用快捷键；所以这里故意不包含 cell_probe。
 func _is_map_modal_open() -> bool:
 	if get_tree().paused:
 		return true
@@ -583,7 +593,7 @@ func _is_map_modal_open() -> bool:
 		return true
 	if sidebar != null and sidebar.date_dialog != null and sidebar.date_dialog.visible:
 		return true
-	for layer in [debug_panel, cell_probe, shortcut_window, intensity_diag]:
+	for layer in [debug_panel, shortcut_window, intensity_diag]:
 		if layer != null and layer is CanvasLayer and (layer as CanvasLayer).visible:
 			return true
 	var pause_layer := get_node_or_null("PauseLayer")

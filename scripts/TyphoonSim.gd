@@ -7,6 +7,13 @@ const ResourcePacksClass := preload("res://scripts/ResourcePacks.gd")
 const EnvField := preload("res://scripts/EnvField.gd")
 ## 1.3.1-beta.2：每场台风结束生成低清路径小图（saves/path_img/*.png）
 const StormPathImageClass := preload("res://scripts/StormPathImage.gd")
+## 局中快照 format_version：
+##   v1 = beta.5 及以前的旧档（没有 id_basin；beta.4 及更早也缺 wrong_hemi_*）；
+##   v2 = 1.3.1-beta.5 修复版起（新增 id_basin；研究 26 / ATCF 式跨区保留编号）。
+## 读档接受 1 和 2（v1 缺的字段由 Storm.from_state_dict 给默认值：id_basin = basin、wrong_hemi_* = 0/false）；
+## 新写的总是 v2。
+const SNAPSHOT_FORMAT_VERSION := 2
+const SNAPSHOT_SUPPORTED_VERSIONS: Array[int] = [1, 2]
 ## 模拟引擎：驱动台风沿路径移动、增强、登陆、消散。
 ##
 ## 时间结构沿用原 Scratch 工程的「连续积分 + 离散计日」：
@@ -265,38 +272,23 @@ func _physics_process(delta: float) -> void:
 	SimClock.emit_clock_ticked()
 
 
-## 洋区**动态**：每子步按当前位置（actual_lonlat）算 `Const.basin_of`。
-## 跨区规则（用户 2026-12-26）：一旦 basin 变了 → 用**新洋区**的编号序列重新发号（旧号作废）：
-##   · 已有风暴编号(TS+) → Game.next_storm_number(新洋区)（如 01W→01C）；
-##   · 还在胚胎号（未 TS）→ Game.next_depression_number(新洋区)（如 90W→90C）；
-##   · 名称（name_committed/storm_name）保持不变；未命名的在非 W 洋区仍不命名。
-##   · 同一洋区内不重号；每次跨区都取新洋区下一个号。
-## 洋区按当前位置动态判定（研究25 C）：
-##   · EXTRATROPICAL / 残余(<15 kt)：**不重新发号**。basin 也不改（number_text() 用 basin 当后缀，
-##     只换 basin 不换号会显示错误的新洋区号）；等它重新增强到 TS+ 再按所在洋区发新号（"重新生成"，
-##     不是原 TC 跨区）。
-##   · 错误半球 / 跨赤道：不重号（按 A 硬规则先消散）。
-##   · TROPICAL / TRANSITIONING / SUBTROPICAL 且 ≥15 kt：按新洋区换号（JTWC 式；name 保留）；
-##     已命名 TS+ → 新洋区下一个风暴号；未命名 TD/扰动 → 新洋区下一个 9X 扰动号。
+## 洋区**动态**：每子步按当前位置（actual_lonlat）算 `Const.basin_of`，只更新 storm.basin（当前位置，
+## 供物理/统计/藤原等使用）。
+## 跨区编号规则（研究 26 / ATCF 式）：**跨区不换号**。
+##   · TS 号在达到 TS 时「当时所在洋区」领，字母后缀写进 Storm.id_basin，终身固定（例：01W 跨到 C 仍 01W）；
+##     例外 AL↔EP 不适用于本游戏洋区体系。
+##   · <TS 的 9X 胚胎号在出生洋区领（id_basin），跨区也不变；到 TS 时在当时所在洋区领正式号。
+##   · 这里**不再分配任何编号、不再消耗编号游标**；名字 name_committed/storm_name 跨区保留。
+##   · EX / 残余(<15 kt) / 错误半球同样只更新 basin、不换号（跨赤道 hard rule 照旧由 _update_wrong_hemisphere 处理）。
 func _sync_basin(storm: Storm) -> void:
 	if storm == null:
-		return
-	if storm.phase == Storm.Phase.EXTRATROPICAL or storm.wind_kt < 15.0:
-		return
-	if storm.wrong_hemi_penalty_applied or storm.is_wrong_hemisphere():
 		return
 	var ll := storm.actual_lonlat()
 	var nb := Const.basin_of(ll.y, ll.x)
 	if nb == storm.basin:
 		return
-	var old_text := storm.number_text()
-	var old_basin := storm.basin
-	if storm.storm_number > 0:
-		storm.storm_number = Game.next_storm_number(nb)
-	else:
-		storm.depression_number = Game.next_depression_number(nb)
 	storm.basin = nb
-	notice.emit("%s 进入 %s 洋区，编号改为 %s" % [old_text, old_basin, storm.number_text()])
+	notice.emit("%s 进入 %s 洋区（跨区不换号）" % [storm.number_text(), nb])
 
 
 ## 编号 / 命名（1.3.1-beta.3，抽出来便于单测）：
@@ -308,6 +300,8 @@ func _sync_basin(storm: Storm) -> void:
 func _update_identity(storm: Storm) -> void:
 	if storm.storm_number <= 0 and Const.is_tropical_storm(storm.wind_kt):
 		storm.assign_storm_number(Game.next_storm_number(storm.basin))
+		# 研究 26 / ATCF 式：TS 号在「达到 TS 时所在洋区」领；字母后缀（id_basin）此后终身固定、跨区不换号。
+		storm.id_basin = storm.basin
 		notice.emit("增强为热带风暴，编号 %s" % storm.number_text())
 
 	if not storm.name_committed and Const.is_tropical_storm(storm.wind_kt):
@@ -469,7 +463,7 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 				or absf(storm.latitude) >= Const.WRONG_HEMI_DISSOLVE_ABS_LAT):
 		storm.wind_kt = 0.0
 
-	# ⑦ 洋区按当前位置动态判定（跨区换新洋区编号，名字保留）；随后按 TS 判据处理编号/命名
+	# ⑦ 洋区按当前位置动态判定（ATCF 式：basin 更新、编号不换、名字保留）；随后按 TS 判据处理编号/命名
 	_sync_basin(storm)
 	_update_identity(storm)
 
@@ -1794,6 +1788,7 @@ func _start_storm(waypoints: PackedVector2Array) -> void:
 	var basin0 := Const.basin_of(ll0.y, ll0.x)
 	var storm := Storm.new(waypoints, Game.next_depression_number(basin0), streams.spawn_rng.randi())
 	storm.basin = basin0
+	storm.id_basin = basin0
 	# 名字**先留空**。只有 W 洋区增强到 TS（round≥34）才从 WNP 命名表取名；
 	# 其他洋区不命名、不消耗 name cursor；信息栏名称保持空。
 	storm.start_sim_day = SimClock.sim_days()
@@ -2394,7 +2389,8 @@ func cancel_storm(storm: Storm = null) -> void:
 	# 只有单场时才回退游标：这次不消耗编号 / 名称（多台下回退会撞号，用户 2026-11-22 定）
 	if was_only:
 		if storm.storm_number > 0:
-			Game.storm_cursors[storm.basin] = storm.storm_number
+			# 研究 26：编号是从领号时的洋区（id_basin）游标领的 → 回退也要回退那个洋区的游标
+			Game.storm_cursors[storm.id_basin] = storm.storm_number
 		if storm.name_committed:
 			Game.rollback_storm_name()
 	# 1.3 ④：点「停止模拟」也**保留半截路径**（路径一定保留、不自动清空），
@@ -2780,7 +2776,7 @@ func create_snapshot() -> Dictionary:
 	var env_state: Dictionary = EnvField.get_noise_state()
 	return {
 		"format": "typhoon-snapshot",
-		"format_version": 1,
+		"format_version": SNAPSHOT_FORMAT_VERSION,
 		"rules_version": Const.RULES_VERSION,
 		"saved_at": int(Time.get_unix_time_from_system()),
 		"master_seed": str(master_seed),
@@ -2839,8 +2835,9 @@ static func validate_snapshot(d: Variant) -> Dictionary:
 	var x: Dictionary = d
 	if str(x.get("format", "")) != "typhoon-snapshot":
 		return {"ok": false, "error": "不是 typhoon-snapshot"}
-	if int(x.get("format_version", 0)) != 1:
-		return {"ok": false, "error": "不支持的快照 format_version：%s" % str(x.get("format_version", ""))}
+	var snap_fv := int(x.get("format_version", 0))
+	if not SNAPSHOT_SUPPORTED_VERSIONS.has(snap_fv):
+		return {"ok": false, "error": "不支持的快照 format_version：%s（支持 1、2）" % str(x.get("format_version", ""))}
 	if str(x.get("rules_version", "")) != Const.RULES_VERSION:
 		return {"ok": false, "error": "规则版本不匹配（快照 %s / 当前 %s）——拒绝加载" % [
 			str(x.get("rules_version", "")), Const.RULES_VERSION]}

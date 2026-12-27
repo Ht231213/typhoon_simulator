@@ -1,8 +1,8 @@
 extends Node
 ## 1.3.1-beta.4 研究25 回归（第二批 bug/规则）：
-##   A 跨半球硬规则：r→0、一次性 −30 kt、≥0.5 天或 |lat|≥1° 消散、不重编号、northern 不翻
+##   A 跨半球硬规则：r→0、一次性 −30 kt、≥0.5 天或 |lat|≥1° 消散、不重编号（ATCF）、northern 不翻
 ##   B 副热带 SC gate（SST≥21 / 10≤shear≤30 / 0.20≤r≤0.75 / |lat|≤45）+ SC 12% / EC→SC 2% / SC→TC r≥0.5
-##   C 洋区编号：EX / 残余(<15kt) 不重号；TS+/TD/ST/变性中按新洋区换号；跨赤道不重号
+##   C 洋区编号（研究 26 / ATCF 式）：跨区**不换号**（TS 号终身固定；9X 冻结在出生洋区）；basin 随当前位置更新
 ##   E1 UI 改名「环流组织度」；非 TROPICAL 时 r 不再增长（−0.15/天慢衰减）
 ## 眼径 60–75 / 仅 TROPICAL 在 test_stage2a；读档图标在 test_stage1。
 const EnvFieldClass := preload("res://scripts/EnvField.gd")
@@ -357,6 +357,8 @@ func _test_snapshot_fields() -> void:
 	a.wrong_hemi_days = 0.23
 	a.wrong_hemi_penalty_applied = true
 	a.organize = 0.0
+	a.basin = "C"
+	a.id_basin = "W"
 	var d: Dictionary = a.to_state_dict()
 	var b := Storm.new(a.waypoints, 90, 3)
 	_ok(b.from_state_dict(d), "snapshot with wrong_hemi fields loads")
@@ -370,65 +372,100 @@ func _test_snapshot_fields() -> void:
 	_ok(c.from_state_dict(d2), "old snapshot without wrong_hemi fields still loads")
 	_close(c.wrong_hemi_days, 0.0, 0.0, "old snapshot: wrong_hemi_days defaults 0")
 	_ok(not c.wrong_hemi_penalty_applied, "old snapshot: penalty not applied by default")
+	_ok(b.id_basin == "W" and b.basin == "C", "id_basin roundtrip (W) while current basin C")
+	# v1 快照没有 id_basin → 默认 = 当时的 basin（研究 26）
+	var d5: Dictionary = d.duplicate(true)
+	d5.erase("id_basin")
+	var c5 := Storm.new(a.waypoints, 90, 3)
+	_ok(c5.from_state_dict(d5), "v1 snapshot without id_basin still loads")
+	_ok(c5.id_basin == c5.basin and c5.basin == "C", "v1 snapshot: id_basin defaults to basin (C)")
+	# 坏 id_basin → 拒绝
+	var d6: Dictionary = d.duplicate(true)
+	d6["id_basin"] = 123
+	var c6 := Storm.new(a.waypoints, 90, 3)
+	_ok(not c6.from_state_dict(d6), "malformed id_basin rejected")
 
 
 # ============================ C：洋区编号 ============================
 
 func _test_basin_rules(sim) -> void:
-	print("TEST research25 C basin renumber rules")
+	print("TEST research26 ATCF basin numbering: cross-basin keeps number")
 	Game.begin_session()
-	# EX 跨 180° → 不重号、basin/后缀不变
+	# TS 从 W 跨到 C：basin 变 C；编号仍 01W（id_basin 仍 W），名字保留，不消耗 C 的编号游标
 	var ex := _storm_at(150.0, 15.0, 40.0, 11)
 	sim._update_identity(ex)
 	var ex_num := ex.number_text()
 	var ex_name := ex.storm_name
-	_ok(ex.storm_number > 0 and ex_num.ends_with("W"), "EX setup TS number W (%s)" % ex_num)
-	ex.phase = Storm.Phase.EXTRATROPICAL
+	var c_cursor0: int = int(Game.storm_cursors.get("C", 0))
+	_ok(ex.storm_number > 0 and ex_num.ends_with("W") and ex.id_basin == "W", "TS setup W number (%s)" % ex_num)
 	_move_to(ex, 185.0, 15.0)
 	sim._sync_basin(ex)
-	_ok(ex.basin == "W" and ex.number_text() == ex_num, "EX cross 180°: no renumber, suffix stays W")
-	_ok(ex.storm_name == ex_name, "EX cross 180°: name kept")
-	# 残余（<15 kt）跨区 → 不重号
-	var wk := _storm_at(150.0, 15.0, 10.0, 12)
+	_ok(ex.basin == "C", "TS crossing 180°: basin updates to current position C")
+	_ok(ex.number_text() == ex_num and ex.id_basin == "W", "TS W→C keeps %s (ATCF: no renumber)" % ex_num)
+	_ok(int(Game.storm_cursors.get("C", 0)) == c_cursor0, "TS W→C does not consume C storm-number cursor")
+	_ok(ex.storm_name == ex_name and ex.name_committed, "TS W→C keeps name")
+	# 180° 来回多次：编号始终不变，游标也不动
+	for round_i in 3:
+		_move_to(ex, 150.0, 15.0)
+		sim._sync_basin(ex)
+		_ok(ex.basin == "W" and ex.number_text() == ex_num, "round trip #%d back to W keeps %s" % [round_i, ex_num])
+		_move_to(ex, 185.0, 15.0)
+		sim._sync_basin(ex)
+		_ok(ex.basin == "C" and ex.number_text() == ex_num, "round trip #%d to C keeps %s" % [round_i, ex_num])
+	_ok(ex.id_basin == "W" and ex.storm_number == 1, "id_basin / storm_number frozen after repeated crossings")
+	# 胚胎 90W 跨到 C：9X 号冻结在出生洋区（仍 90W）；到 TS 才在「当时所在洋区」领正式号
+	var td := _storm_at(150.0, 15.0, 25.0, 12)
+	var td_num := td.number_text()
+	_ok(td.storm_number == 0 and td.depression_number == 90 and td_num == "90W", "embryo setup 90W")
+	_move_to(td, 185.0, 15.0)
+	sim._sync_basin(td)
+	_ok(td.basin == "C" and td.number_text() == td_num and td.id_basin == "W", "embryo W→C keeps 90W (9X frozen in birth basin)")
+	td.wind_kt = 40.0
+	sim._update_identity(td)
+	_ok(td.storm_number > 0 and td.number_text().ends_with("C") and td.id_basin == "C",
+		"embryo becomes TS in C → gets C storm number (%s)" % td.number_text())
+	var td_c_num := td.number_text()
+	_ok(td.depression_number == 90, "depression number field kept for history (unused after TS)")
+	_move_to(td, 150.0, 15.0)
+	sim._sync_basin(td)
+	_ok(td.basin == "W" and td.number_text() == td_c_num and td.id_basin == "C",
+		"TS holding C number crosses to W: stays %s" % td_c_num)
+	# EX / 残余(<15 kt) / 错误半球 / SC / 变性中：只更新 basin，编号一律不变
+	var ex2 := _storm_at(150.0, 15.0, 40.0, 13)
+	sim._update_identity(ex2)
+	var ex2_num := ex2.number_text()
+	ex2.phase = Storm.Phase.EXTRATROPICAL
+	_move_to(ex2, 185.0, 15.0)
+	sim._sync_basin(ex2)
+	_ok(ex2.basin == "C" and ex2.number_text() == ex2_num, "EX cross basin: basin updates, number unchanged")
+	var wk := _storm_at(150.0, 15.0, 10.0, 14)
 	var wk_num := wk.number_text()
 	_move_to(wk, 185.0, 15.0)
 	sim._sync_basin(wk)
-	_ok(wk.basin == "W" and wk.number_text() == wk_num, "residual (<15 kt) cross 180°: no renumber")
-	_ok(wk.number_text() == "90W", "residual keeps its 9X W suffix")
-	# TS + SUBTROPICAL 跨区 → 换新洋区号（name 保留）
-	var st := _storm_at(150.0, 15.0, 40.0, 13)
-	sim._update_identity(st)
-	var st_name := st.storm_name
-	st.phase = Storm.Phase.SUBTROPICAL
-	_move_to(st, 185.0, 15.0)
-	sim._sync_basin(st)
-	_ok(st.basin == "C" and st.storm_number > 0 and st.number_text().ends_with("C"), "SUBTROPICAL TS+ cross basin → new C number")
-	_ok(st.storm_name == st_name and st.name_committed, "SUBTROPICAL cross basin: name kept")
-	# TRANSITIONING TS+ 跨区 → 换新洋区号
-	var tr := _storm_at(150.0, 15.0, 40.0, 14)
-	sim._update_identity(tr)
-	var tr_name := tr.storm_name
-	tr.phase = Storm.Phase.TRANSITIONING
-	_move_to(tr, 185.0, 15.0)
-	sim._sync_basin(tr)
-	_ok(tr.basin == "C" and tr.number_text().ends_with("C"), "TRANSITIONING TS+ cross basin → new C number")
-	_ok(tr.storm_name == tr_name, "TRANSITIONING cross basin: name kept")
-	# TD（未命名 <TS）跨区 → 新洋区 9X
-	var td := _storm_at(150.0, 15.0, 25.0, 15)
-	_ok(td.basin == "W" and td.storm_number == 0 and td.depression_number == 90, "TD setup 90W")
-	_move_to(td, 185.0, 15.0)
-	sim._sync_basin(td)
-	_ok(td.basin == "C" and td.storm_number == 0 and td.depression_number == 90, "TD cross basin → new C depression 90 (90C)")
-	_ok(td.number_text() == "90C", "TD cross basin number text 90C")
-	# 跨赤道（错误半球）→ 不重号（按 A 先消散）
-	var wh := _storm_at(150.0, -8.0, 60.0, 16)
+	_ok(wk.basin == "C" and wk.number_text() == wk_num and wk_num == "90W", "residual cross basin: basin updates, 90W kept")
+	var wh := _storm_at(150.0, -8.0, 60.0, 15)
 	wh.northern = true
 	sim._update_identity(wh)
 	var wh_num := wh.number_text()
-	_ok(wh.basin == "P" and wh.storm_number > 0, "cross-hemi setup is in P basin with storm number (%s)" % wh_num)
-	_move_to(wh, 185.0, -8.0)
+	_ok(wh.basin == "P" and wh.storm_number > 0 and wh_num.ends_with("P"), "cross-hemi setup in P basin with storm number (%s)" % wh_num)
+	# 南半球跨洋区：P(≥135E) → S(<135E)（南半球以 135E 分界）
+	_move_to(wh, 130.0, -8.0)
 	sim._sync_basin(wh)
-	_ok(wh.basin == "P" and wh.number_text() == wh_num, "wrong hemisphere / cross-equator: no renumber to C")
+	_ok(wh.basin == "S" and wh.number_text() == wh_num, "wrong hemisphere cross basin: basin updates (P→S), number unchanged")
+	var st := _storm_at(150.0, 15.0, 40.0, 16)
+	sim._update_identity(st)
+	var st_num := st.number_text()
+	st.phase = Storm.Phase.SUBTROPICAL
+	_move_to(st, 185.0, 15.0)
+	sim._sync_basin(st)
+	_ok(st.basin == "C" and st.number_text() == st_num, "SUBTROPICAL cross basin: number unchanged")
+	var tr := _storm_at(150.0, 15.0, 40.0, 17)
+	sim._update_identity(tr)
+	var tr_num := tr.number_text()
+	tr.phase = Storm.Phase.TRANSITIONING
+	_move_to(tr, 185.0, 15.0)
+	sim._sync_basin(tr)
+	_ok(tr.basin == "C" and tr.number_text() == tr_num, "TRANSITIONING cross basin: number unchanged")
 
 
 ## 集成：真实 `_step_storm` 中错误半球风暴 → -30、r=0、累计/|lat| 触发消散；编号/半球不翻。
@@ -475,5 +512,5 @@ func _test_cross_hemisphere_step(sim) -> void:
 	_ok(s.wrong_hemi_penalty_applied and s.wrong_hemi_days > 0.0, "wrong_hemi_days accumulated")
 	_ok(sim.is_dissolving(s), "wrong hemisphere: existing dissolve/residual flow started")
 	_ok(s.northern, "northern not flipped at dissolve")
-	_ok(s.basin == basin_before and s.number_text() == num_before,
-		"wrong hemisphere: basin/number unchanged (%s→%s)" % [num_before, s.number_text()])
+	_ok(s.basin == "P" and s.id_basin == "S" and s.number_text() == num_before,
+		"wrong hemisphere: basin follows position (S→P), id_basin/number frozen (%s)" % s.number_text())
