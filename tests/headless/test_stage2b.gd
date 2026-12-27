@@ -359,10 +359,13 @@ func _test_ui_and_ar1() -> void:
 		var txt: String = gr.cell_probe._describe(wland)
 		_ok(txt.contains("陆面温度"), "CellInspector land point has 陆面温度 line")
 		_ok(txt.contains("℃"), "CellInspector land temperature has ℃")
+		_ok(not txt.contains("LAND_SST") and not txt.contains("陆地海温"), "CellInspector no longer shows LAND_SST sentinel as temperature")
+		_ok(not txt.contains("回放") and not txt.contains("air.sig995"), "CellInspector probe text has no 回放/air.sig995 wording")
 		var wsea: Vector2 = Const.world_from_uv(Const.uv_from_lonlat(135.0, 15.0))
 		var txt_sea: String = gr.cell_probe._describe(wsea)
-		_ok(txt_sea.contains("陆面温度：—"), "CellInspector ocean point shows no land temperature")
+		_ok(not txt_sea.contains("陆面温度"), "CellInspector ocean point hides land temperature line")
 		_ok(txt_sea.contains("风切变") and not txt_sea.contains("天气扰动"), "CellInspector shear text has no AR(1) '天气扰动'")
+		_ok(not txt_sea.contains("回放"), "CellInspector ocean probe text has no 回放 wording")
 	# deploy + ticks: shear daily; RH in diag inputs; env noise not advanced
 	GameSettings.pause_timeline = false
 	SimClock.set_date(7, 15)

@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://ctyphoon0r25test1"]
+
+[ext_resource type="Script" path="res://tests/headless/test_research25.gd" id="1_test"]
+
+[node name="TestResearch25" type="Node"]
+script = ExtResource("1_test")

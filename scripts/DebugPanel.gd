@@ -51,7 +51,7 @@ const FIELDS: Array[Dictionary] = [
 	{"key": "phase", "label": "变性阶段", "step": 1.0},
 	{"key": "peak", "label": "巅峰风速", "step": 5.0},
 	{"key": "erc", "label": "眼壁置换", "step": 0.0},
-	{"key": "organize", "label": "环流完整度 r", "step": 0.0},
+	{"key": "organize", "label": "环流组织度 r", "step": 0.0},
 	{"key": "warm_core", "label": "暖心", "step": 0.0},
 	{"key": "eye_d", "label": "眼径（显示）", "step": 0.0},
 	{"key": "ace", "label": "ACE", "step": 1.0},
@@ -185,6 +185,14 @@ func _add_row(key: String, label_text: String, step: float) -> void:
 		for node in [name_label, value_label]:
 			var lbl := node as Label
 			lbl.tooltip_text = tip
+			lbl.mouse_filter = Control.MOUSE_FILTER_STOP
+	# 研究25 E1：r 是「环流组织度/结构效率」，不是强度百分比；0% ≠ 已消散（只让 f(r)=0 不乘正增长）。
+	if key == "organize":
+		var org_tip: String = "环流组织度 r（结构效率，0~100%）：只影响正增长（f(r) 乘子），不是强度百分比。\n" \
+			+ "r=0% 不代表已经消散（仍可保留风速）。离开热带（变性中/SC/EC）后 r 不再增长，改为缓慢衰减。"
+		for node in [name_label, value_label]:
+			var lbl := node as Label
+			lbl.tooltip_text = org_tip
 			lbl.mouse_filter = Control.MOUSE_FILTER_STOP
 
 	if step > 0.0:

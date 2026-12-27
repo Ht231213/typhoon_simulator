@@ -181,29 +181,55 @@ func _ready() -> void:
 		"season": bool(season_mode),
 		"seed": master_seed,
 	}
-	# 读档（标题/暂停「读取进度」）：带 pending snapshot 重载 GameRoot → 这里应用
-	var applied_snapshot := false
-	if not Game.pending_snapshot.is_empty():
-		var snap: Dictionary = Game.pending_snapshot
+	# 读档（标题/暂停「读取进度」）：带 pending snapshot 重载 GameRoot。
+	# ⚠ 不能在自己的 _ready 里立刻 apply：这时父节点 MapLayer 正在准备子节点，
+	#   PathLayer.create_storm_view() 的 add_child() 会失败（"Parent node is busy setting up children"），
+	#   得到孤儿 StormView（无 _ready/图标/视频 → 用户报「图标看不见但还在演算」）。
+	#   所以先记下来，延后到本帧树准备完毕再 apply（视图在正常 tree 中重建）。
+	var has_deferred_snapshot := not Game.pending_snapshot.is_empty()
+	if has_deferred_snapshot:
+		_deferred_snapshot = Game.pending_snapshot
 		Game.pending_snapshot = {}
-		var sres := apply_snapshot(snap)
-		if bool(sres.get("ok", false)):
-			applied_snapshot = true
-			Game.pending_preset_paths.clear()
-			notice.emit("已读取进度（主种子 %d）" % master_seed)
-			if Game.pending_snapshot_warning != "":
-				notice.emit("读档警告：" + Game.pending_snapshot_warning)
-		else:
-			notice.emit("读取进度失败：" + str(sres.get("error", "")))
-	if not applied_snapshot:
+		paused = true
+	if not has_deferred_snapshot:
 		# 预设导入后暂存的手动路径：本局开始即依次投放（auto 模式忽略 paths）
 		if auto_mode:
 			Game.pending_preset_paths.clear()
 		elif not Game.pending_preset_paths.is_empty():
 			call_deferred("_deploy_pending_preset_paths")
-	# 通知 UI 取一次初始状态（否则首帧按钮显隐和文字都不对）
+		# 通知 UI 取一次初始状态（否则首帧按钮显隐和文字都不对）
+		state_changed.emit()
+	if auto_mode and not has_deferred_snapshot:
+		call_deferred("deploy_auto_storm")
+	if has_deferred_snapshot:
+		call_deferred("_apply_deferred_snapshot")
+
+
+## 1.3.1-beta.4 BUG3：延后应用 pending snapshot，避开 MapLayer 建立子节点的 busy 窗口。
+var _deferred_snapshot: Dictionary = {}
+
+
+func _apply_deferred_snapshot() -> void:
+	if _deferred_snapshot.is_empty():
+		return
+	var snap := _deferred_snapshot
+	_deferred_snapshot = {}
+	var sres := apply_snapshot(snap)
+	if bool(sres.get("ok", false)):
+		Game.pending_preset_paths.clear()
+		notice.emit("已读取进度（主种子 %d）" % master_seed)
+		if Game.pending_snapshot_warning != "":
+			notice.emit("读档警告：" + Game.pending_snapshot_warning)
+		return
+	# 失败 → 退回正常新局流程（不把玩家卡在 paused）。
+	notice.emit("读取进度失败：" + str(sres.get("error", "")))
+	paused = false
+	if auto_mode:
+		Game.pending_preset_paths.clear()
+	elif not Game.pending_preset_paths.is_empty():
+		call_deferred("_deploy_pending_preset_paths")
 	state_changed.emit()
-	if not applied_snapshot and auto_mode:
+	if auto_mode:
 		call_deferred("deploy_auto_storm")
 
 
@@ -245,18 +271,31 @@ func _physics_process(delta: float) -> void:
 ##   · 还在胚胎号（未 TS）→ Game.next_depression_number(新洋区)（如 90W→90C）；
 ##   · 名称（name_committed/storm_name）保持不变；未命名的在非 W 洋区仍不命名。
 ##   · 同一洋区内不重号；每次跨区都取新洋区下一个号。
+## 洋区按当前位置动态判定（研究25 C）：
+##   · EXTRATROPICAL / 残余(<15 kt)：**不重新发号**。basin 也不改（number_text() 用 basin 当后缀，
+##     只换 basin 不换号会显示错误的新洋区号）；等它重新增强到 TS+ 再按所在洋区发新号（"重新生成"，
+##     不是原 TC 跨区）。
+##   · 错误半球 / 跨赤道：不重号（按 A 硬规则先消散）。
+##   · TROPICAL / TRANSITIONING / SUBTROPICAL 且 ≥15 kt：按新洋区换号（JTWC 式；name 保留）；
+##     已命名 TS+ → 新洋区下一个风暴号；未命名 TD/扰动 → 新洋区下一个 9X 扰动号。
 func _sync_basin(storm: Storm) -> void:
+	if storm == null:
+		return
+	if storm.phase == Storm.Phase.EXTRATROPICAL or storm.wind_kt < 15.0:
+		return
+	if storm.wrong_hemi_penalty_applied or storm.is_wrong_hemisphere():
+		return
 	var ll := storm.actual_lonlat()
 	var nb := Const.basin_of(ll.y, ll.x)
 	if nb == storm.basin:
 		return
 	var old_text := storm.number_text()
 	var old_basin := storm.basin
-	storm.basin = nb
 	if storm.storm_number > 0:
 		storm.storm_number = Game.next_storm_number(nb)
 	else:
 		storm.depression_number = Game.next_depression_number(nb)
+	storm.basin = nb
 	notice.emit("%s 进入 %s 洋区，编号改为 %s" % [old_text, old_basin, storm.number_text()])
 
 
@@ -406,7 +445,10 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	# ⑤ 风切变演进（参考里的西风带脚本）
 	_update_shear(storm)
 
-	# ⑤.0 环流完整度 r（stage2a，研究 14 §2）：在风切变之后、强度积分之前每子步推进。
+	# ⑤.0 跨半球硬规则（研究25 A）：错误半球 → 一次性 −30 kt、累计错误半球天数；r 清零在 _update_organize。
+	_update_wrong_hemisphere(storm, sim_delta)
+
+	# ⑤.0 环流组织度 r（stage2a，研究 14 §2）：在风切变之后、强度积分之前每子步推进。
 	_update_organize(storm, sim_delta)
 
 	# ⑤.1 眼壁置换状态机。必须排在强度积分**之前**，
@@ -419,6 +461,13 @@ func _step_storm(storm: Storm, sim_delta: float, finished: Array[Storm]) -> void
 	var diag_now := _wind_delta_detail(storm)
 	storm.last_intensity_diag = diag_now
 	storm.wind_kt = maxf(0.0, storm.wind_kt + float(diag_now["total"]) * sim_delta)
+
+	# 研究25 A：错误半球累计 ≥0.5 天 或 |lat|≥1° → 直接消散（wind 清零 → 下方现有消散/残涡流程；
+	# 不重编号、northern 不翻转）。
+	if storm.wrong_hemi_penalty_applied \
+			and (storm.wrong_hemi_days >= Const.WRONG_HEMI_DISSOLVE_DAYS \
+				or absf(storm.latitude) >= Const.WRONG_HEMI_DISSOLVE_ABS_LAT):
+		storm.wind_kt = 0.0
 
 	# ⑦ 洋区按当前位置动态判定（跨区换新洋区编号，名字保留）；随后按 TS 判据处理编号/命名
 	_sync_basin(storm)
@@ -1144,7 +1193,7 @@ func _wind_delta_detail(storm: Storm) -> Dictionary:
 	else:
 		_diag_term(terms, "erc_dip", "ERC 内眼墙崩溃跌幅", 0.0, false)
 
-	# ⑩.5 环流完整度 r：只乘 delta>0 且 phase==TROPICAL；负项/非热带不乘。
+	# ⑩.5 环流组织度 r：只乘 delta>0 且 phase==TROPICAL；负项/非热带不乘。
 	# 关闭 ORGANIZE_ENABLED 时 applied=false/factor=1 → 完整旧模型（同时切变直接项回退旧系数）。
 	var organize_factor := 1.0
 	var organize_applied := Const.ORGANIZE_ENABLED and tropical and delta > 0.0
@@ -1152,7 +1201,7 @@ func _wind_delta_detail(storm: Storm) -> Dictionary:
 		organize_factor = Const.organize_efficiency(storm.organize)
 	before = delta
 	delta *= organize_factor
-	_diag_step(steps, "organize", "环流完整度 f(r)（只乘正增长）", "mul", before, delta,
+	_diag_step(steps, "organize", "环流组织度 f(r)（只乘正增长）", "mul", before, delta,
 		{"factor": organize_factor, "applied": organize_applied,
 			"organize": storm.organize, "enabled": Const.ORGANIZE_ENABLED})
 
@@ -1298,7 +1347,7 @@ func intensity_summary_text(storm: Storm) -> String:
 		elif sid == "merge_recover":
 			parts.append("合并恢复期 ×%.2f" % float(st.get("factor", 1.0)))
 		elif sid == "organize" and float(st.get("factor", 1.0)) < 0.995:
-			parts.append("环流完整度 ×%.2f" % float(st.get("factor", 1.0)))
+			parts.append("环流组织度 ×%.2f" % float(st.get("factor", 1.0)))
 		elif sid == "erc":
 			if str(st.get("kind", "")) == "collapse":
 				parts.append("ERC 崩溃 %.1f" % float(st.get("dip", 0.0)))
@@ -1446,12 +1495,41 @@ func _update_shear(storm: Storm) -> void:
 	storm.shear_display = storm.shear
 
 
-## 环流完整度 r（stage2a，设计文档《模拟核心设计-环流完整度r与后续》§2.4）。
-## dr/dt = 0.80·(1−r)·S_sst·S_v − 0.55·f_shear − land；r = clamp(r + dr/dt·dt_days, 0, 1)
-## 放在 _update_shear 之后、强度积分之前。organize_enabled=false 时不演化（旧模型 A/B）。
+## 研究25 A：跨半球硬规则（旋转方向与所在半球相反）。
+##   wrong_hemi = (northern and lat < −0.5) or (not northern and lat > 0.5)
+##   一旦成立：一次性 −30 kt（只一次）；wrong_hemi_days 累计（只在实际处于错误半球时累加）。
+##   r→0/禁止正增长在 _update_organize；≥0.5 天 或 |lat|≥1° 的消散在 _step_storm 强度积分之后。
+##   northern 不翻（它是诞生时的旋转方向，图标/圈色/藤原都跟它走）；不重编号（_sync_basin 先跳过）。
+func _update_wrong_hemisphere(storm: Storm, sim_delta: float) -> void:
+	if storm == null:
+		return
+	if not storm.is_wrong_hemisphere():
+		return
+	if not storm.wrong_hemi_penalty_applied:
+		storm.wrong_hemi_penalty_applied = true
+		storm.wind_kt = maxf(0.0, storm.wind_kt - Const.WRONG_HEMI_PENALTY_KT)
+		notice.emit("%s 越过赤道进入错误半球（旋转方向不符），强度 −%d kt" % [
+			storm.number_text(), int(Const.WRONG_HEMI_PENALTY_KT)])
+	storm.wrong_hemi_days += sim_delta
+
+
+## 环流组织度 r（stage2a，设计文档《模拟核心设计-环流完整度r与后续》§2.4；研究25 E1 改名）。
+## dr/dt = 0.80·(1−r)·S_sst·S_v − 0.30·f_shear − land − 0.10·dry；r = clamp(r + dr/dt·dt_days, 0, 1)
+## 放在 _update_shear / _update_wrong_hemisphere 之后、强度积分之前。
+## 研究25：错误半球 → r 清零且禁止正增长；离开 TROPICAL 后不再按 S_sst/S_v 增长，改为慢衰减 −0.15/天。
+## organize_enabled=false 时不演化（旧模型 A/B；错误半球仍清零）。
 func _update_organize(storm: Storm, dt_days: float) -> void:
+	if storm.wrong_hemi_penalty_applied or storm.is_wrong_hemisphere():
+		storm.organize = 0.0
+		storm.organize_rate_per_day = 0.0
+		return
 	if not Const.ORGANIZE_ENABLED:
 		storm.organize_rate_per_day = 0.0
+		return
+	if storm.phase != Storm.Phase.TROPICAL:
+		# 研究25 B / E1：EC / SC / 变性中 → r 冻结正增长，改为慢衰减（−0.15/天）。
+		storm.organize = clampf(storm.organize - Const.ORG_NON_TROPICAL_DECAY_PER_DAY * dt_days, 0.0, 1.0)
+		storm.organize_rate_per_day = -Const.ORG_NON_TROPICAL_DECAY_PER_DAY
 		return
 	var s_sst := smoothstep(Const.ORG_SST_MIN, Const.ORG_SST_FULL, storm.sst_here)
 	var s_v := 1.0 / (1.0 + minf(storm.wind_kt, Const.ORG_V_CAP) / Const.ORG_V_HALF)
@@ -1722,7 +1800,7 @@ func _start_storm(waypoints: PackedVector2Array) -> void:
 	# 1.3.1：投放时的 SST 也来自 1° 环境场（+ mean_sst 全局偏移 − 冷水坑降温）
 	storm.sst_here = _env_sst_at(storm.current_lonlat(), Const.cell_index_from_world(waypoints[0]))
 	storm.latitude = storm.current_lonlat().y
-	# stage2a：初生环流完整度 r0（§2.3）；噪声抽该风暴自己的 organize_rng 子流。
+	# stage2a：初生环流组织度 r0（§2.3）；噪声抽该风暴自己的 organize_rng 子流。
 	storm.organize = Const.organize_initial_r(storm.sst_here,
 		storm.organize_rng.randf_range(-Const.ORG_GEN_NOISE, Const.ORG_GEN_NOISE))
 	storm.organize_rate_per_day = 0.0
@@ -2462,7 +2540,7 @@ func status_lines() -> PackedStringArray:
 	# 参考里没有「海温决定的强度上限」，所以这里也不显示「上限」了
 	# （没有再夹任何上限，台风可以一路涨上去）
 	out.append("海温：%.1f ℃    风切：%.1f" % [s.sst_here, s.shear_display])
-	out.append("环流完整度：%s %s    暖心：%s    眼径：%s" % [
+	out.append("环流组织度：%s %s    暖心：%s    眼径：%s" % [
 		s.organize_text(), s.organize_trend_text(), s.warm_core_text(), s.eye_diameter_text()])
 	var diag_sum := intensity_summary_text(s)
 	if diag_sum != "":
@@ -2550,7 +2628,7 @@ func debug_text() -> String:
 		out.append("海温=%.2f  风切=%.1f（内部刻度 %.0f）  纬度=%.2f  半球=%s" % [
 			s.sst_here, s.shear_display, s.shear, s.latitude,
 			"N" if s.northern else "S"])
-		out.append("环流完整度=%.1f%%（dr/dt=%+.2f/天，开关=%s）  暖心=%s  眼径=%s" % [
+		out.append("环流组织度=%.1f%%（dr/dt=%+.2f/天，开关=%s）  暖心=%s  眼径=%s" % [
 			s.organize * 100.0, s.organize_rate_per_day, str(Const.ORGANIZE_ENABLED),
 			s.warm_core_text(), s.eye_diameter_text()])
 		out.append("眼壁置换=%s  已进行 %.2f 天  本次目标跌 %.0f kt  累计 %d 次  下次还需 %.2f 天" % [

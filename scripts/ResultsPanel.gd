@@ -27,6 +27,8 @@ const TrackExporterClass := preload("res://scripts/TrackExporter.gd")
 
 
 func _ready() -> void:
+	# 1.3.1-beta.4 BUG4：结算面板自身必须始终响应（即使 get_tree().paused=true）
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	again_button.pressed.connect(_on_again)
 	menu_button.pressed.connect(_on_menu)
 	export_button.pressed.connect(_on_export_pressed)
@@ -54,6 +56,9 @@ func show_results(saved: bool) -> void:
 	export_button.text = "导出路径图片"
 	_refresh_export_button()
 	visible = true
+	# 像 ESC 暂停菜单一样把后面全部停住/挡住：tree paused + GameRoot/PauseLayer 的输入守卫；
+	# 本面板 process_mode=ALWAYS，按钮仍可点。切场景/重开前 _leave_modal 会解除暂停。
+	get_tree().paused = true
 
 
 # ============================ 导出路径图片（2026-11-22） ============================
@@ -154,10 +159,17 @@ func _mode_text() -> String:
 
 # ============================ 按钮 ============================
 
-func _on_again() -> void:
+func _leave_modal() -> void:
 	visible = false
+	get_tree().paused = false
+	MusicManager.set_paused(false)
+
+
+func _on_again() -> void:
+	_leave_modal()
 	get_tree().reload_current_scene()
 
 
 func _on_menu() -> void:
+	_leave_modal()
 	get_tree().change_scene_to_file("res://TitleScreen.tscn")

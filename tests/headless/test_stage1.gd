@@ -369,17 +369,22 @@ func _test_snapshot_roundtrip() -> void:
 		fcb.store_string(c_after); fcb.close()
 		print("CONTSNAPDIFF dir=%s" % _tmp_dir)
 	_ok(c_after == a_after, "continue 120 ticks: loaded sim == original sim")
-	# 坏档：主档损坏 → 读 .bak + 报错；主档保留
+	# 坏档（beta.4 BUG6）：主档损坏 → 读 .bak 并把 .bak 复制回主档（原 .bak 保留）+「加载备用档」
 	var f := FileAccess.open(spath, FileAccess.WRITE)
 	f.store_string("{ truncat")
 	f.close()
 	var rec := TyphoonSimClass.read_snapshot_file(spath)
-	_ok(bool(rec.get("ok", false)) and bool(rec.get("from_backup", false)) and str(rec.get("error", "")) != "", "corrupt main → read from .bak with warning")
+	_ok(bool(rec.get("ok", false)) and bool(rec.get("from_backup", false)) and bool(rec.get("repaired", false)), "corrupt main → read from .bak and repaired=true")
+	_ok(str(rec.get("error", "")).contains("加载备用档"), "backup load warning says 加载备用档")
 	_ok(FileAccess.file_exists(spath + ".bak") and FileAccess.get_file_as_string(spath + ".bak") == bak_before, ".bak preserved after corrupt main")
-	# 坏主档时原子写拒绝覆盖；保留现场
+	_ok(FileAccess.get_file_as_string(spath) == bak_before, "corrupt main overwritten by .bak copy (repaired)")
+	# 保存时发现主档损坏：直接覆盖损坏档正常保存；不把损坏内容当备份（原 .bak 保留）
+	var fbad2 := FileAccess.open(spath, FileAccess.WRITE)
+	fbad2.store_string("{ broken again")
+	fbad2.close()
 	var wr_bad := AtomicJsonClass.write_json(spath, {"hello": 1}, Callable())
-	_ok(not bool(wr_bad.get("ok", false)), "AtomicJson refuses to overwrite corrupt target")
-	_ok(FileAccess.file_exists(spath + ".bak"), ".bak still exists after refused write")
+	_ok(bool(wr_bad.get("ok", false)), "save over corrupt main succeeds (直接覆盖)")
+	_ok(FileAccess.get_file_as_string(spath + ".bak") == bak_before, ".bak (previous good backup) not replaced by corrupt main")
 	# 全坏（截断）快照文件：报错，不静默空档
 	var bad_sp := _tmp_dir.path_join("snapshot_bad.json")
 	var f2 := FileAccess.open(bad_sp, FileAccess.WRITE)
@@ -407,6 +412,18 @@ func _test_snapshot_roundtrip() -> void:
 	var d: Node = await _spawn_game()
 	_ok(d.sim.storms.size() == 1, "pending_snapshot consumed by GameRoot._ready")
 	_ok(_canon_snapshot(d.sim) == JSON.stringify(snap_canon), "pending_snapshot load equals saved initial snapshot")
+	# beta.4 BUG3：pending snapshot 的 StormView 必须真的进树并完成 _ready（旧 bug：MapLayer busy → 孤儿视图无图标）
+	var dv = d.sim.storm_views.get(d.sim.storms[0], null)
+	_ok(dv != null and dv.is_inside_tree() and dv.is_node_ready() and dv.get_parent() != null,
+		"pending_snapshot StormView is inside tree and ready")
+	_ok(dv != null and dv._icon_layer != null and dv._icon_video != null and dv._icon_anchor != null,
+		"pending_snapshot StormView icon nodes initialized (not orphan)")
+	if dv != null and dv._icon_video != null:
+		if GameSettings.is_builtin_pack(GameSettings.icon_pack) or GameSettings.icon_pack == "":
+			_ok(bool(dv._procedural_icon), "pending_snapshot builtin -> procedural icon active")
+		else:
+			_ok(bool(dv._icon_video.visible) and dv._icon_video.stream != null,
+				"pending_snapshot pack icon visible with stream")
 	await _free_game(d)
 	GameSettings.best_track_enabled = false
 
@@ -562,25 +579,31 @@ func _test_atomic_json() -> void:
 	_ok(bak_txt.find("\"a\": 1") >= 0, ".bak contains previous version")
 	var r2 := AtomicJsonClass.read_json(p)
 	_ok(bool(r2.get("ok", false)) and int(r2["data"]["a"]) == 2, "atomic read second write")
-	# 截断主档 → 回退 .bak + error；主档与 bak 都不动
+	# 截断主档 → 读合法 .bak；把 .bak 原样复制回主档（原 .bak 保留）+「加载备用档」
 	var f := FileAccess.open(p, FileAccess.WRITE)
 	f.store_string("{\"a\": 2,")
 	f.close()
-	var main_before := FileAccess.get_file_as_string(p)
 	var rr := AtomicJsonClass.read_json(p)
-	_ok(bool(rr.get("ok", false)) and bool(rr.get("from_backup", false)) and str(rr.get("error", "")) != "", "corrupt main falls back to .bak + warning")
+	_ok(bool(rr.get("ok", false)) and bool(rr.get("from_backup", false)) and bool(rr.get("repaired", false)), "corrupt main falls back to .bak + repaired")
+	_ok(str(rr.get("error", "")).contains("加载备用档"), "read repair warning says 加载备用档")
 	_ok(int(rr["data"]["a"]) == 1, "backup data loaded")
-	_ok(FileAccess.file_exists(p + ".bak") and FileAccess.get_file_as_string(p) == main_before, "corrupt main and .bak not silently overwritten")
-	# 写拒绝覆盖损坏主档
-	var w3 := AtomicJsonClass.write_json(p, v1)
-	_ok(not bool(w3.get("ok", false)), "atomic write refuses to overwrite corrupt primary")
-	_ok(FileAccess.get_file_as_string(p) == main_before, "corrupt primary remains intact after refused write")
+	_ok(FileAccess.get_file_as_string(p) == bak_txt, "corrupt main repaired by copying .bak to primary")
+	_ok(FileAccess.file_exists(p + ".bak") and FileAccess.get_file_as_string(p + ".bak") == bak_txt, "original .bak preserved after repair")
+	# 保存时发现主档损坏：直接覆盖正常保存（不把损坏主档写进 .bak）
+	var fbad := FileAccess.open(p, FileAccess.WRITE)
+	fbad.store_string("{ corrupt again")
+	fbad.close()
+	var w3 := AtomicJsonClass.write_json(p, {"a": 3})
+	_ok(bool(w3.get("ok", false)), "atomic write overwrites corrupt primary successfully")
+	_ok(int(AtomicJsonClass.read_json(p)["data"]["a"]) == 3, "save-over-corrupt content readable")
+	_ok(FileAccess.get_file_as_string(p + ".bak") == bak_txt, "save-over-corrupt keeps previous good .bak intact")
 	# 全坏：主+bak 都坏 → 报错
-	var f2 := FileAccess.open(p + ".bak", FileAccess.WRITE)
-	f2.store_string("nope")
-	f2.close()
+	for badp in [p, p + ".bak"]:
+		var f2 := FileAccess.open(badp, FileAccess.WRITE)
+		f2.store_string("nope")
+		f2.close()
 	var rr2 := AtomicJsonClass.read_json(p)
-	_ok(not bool(rr2.get("ok", false)) and str(rr2.get("error", "")) != "", "both main and bak corrupt → explicit error")
+	_ok(not bool(rr2.get("ok", false)) and str(rr2.get("error", "")).contains("存档损坏"), "both main and bak corrupt → 存档损坏 error")
 	# 独立截断文件
 	var q := base.path_join("truncated.json")
 	var f3 := FileAccess.open(q, FileAccess.WRITE)

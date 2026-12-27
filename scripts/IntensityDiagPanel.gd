@@ -41,6 +41,9 @@ func _ready() -> void:
 	_summary = Label.new()
 	_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_summary.custom_minimum_size = Vector2(780, 54)
+	# 研究25 E1：r 是组织度（结构效率），0% 不等于消散；Label 默认 IGNORE 鼠标 → 显式 STOP 才能弹 tooltip。
+	_summary.tooltip_text = "环流组织度 r 只影响正增长（f(r) 乘子）；0% 不代表已经消散。非热带阶段 r 缓慢衰减。"
+	_summary.mouse_filter = Control.MOUSE_FILTER_STOP
 	vb.add_child(_summary)
 	_toggle = Button.new()
 	_toggle.text = "展开全部数字 ▼"
@@ -98,7 +101,7 @@ func _refresh() -> void:
 		_summary.text = "等待下一个模拟子步的强度倾向…"
 		_detail.text = ""
 		return
-	var org_txt := "环流完整度 %.0f%%（f(r)=%.2f）" % [
+	var org_txt := "环流组织度 %.0f%%（f(r)=%.2f）" % [
 		s.organize * 100.0, Const.organize_efficiency(s.organize)]
 	if not Const.ORGANIZE_ENABLED:
 		org_txt += " [机制关闭]"
@@ -122,7 +125,7 @@ func _diag_text(s: Storm, d: Dictionary) -> String:
 		str(inp.get("landfall", false)), str(inp.get("mountain", false)),
 		float(inp.get("tau_hours", 0.0))])
 	var org_r := float(inp.get("organize", s.organize))
-	lines.append("环流完整度 r=%.1f%%   f(r)=%.3f   dr/dt=%+.3f/天   开关=%s   暖心=%s   眼径=%s（RMW %.1f km）" % [
+	lines.append("环流组织度 r=%.1f%%   f(r)=%.3f   dr/dt=%+.3f/天   开关=%s   暖心=%s   眼径=%s（RMW %.1f km）" % [
 		org_r * 100.0, float(inp.get("organize_efficiency", Const.organize_efficiency(org_r))),
 		float(inp.get("organize_rate_per_day", s.organize_rate_per_day)),
 		"开" if bool(inp.get("organize_enabled", Const.ORGANIZE_ENABLED)) else "关",

@@ -239,12 +239,18 @@ func _open_shortcut_window() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	# 风季结算画面是模态：停住地图滚轮/拖动；GUI（结算面板自己的按钮）仍正常收事件。
+	if results_panel != null and results_panel.visible:
+		return
 	if _handle_wheel_zoom(event):
 		return
 	_handle_pan_input(event)
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# 风季结算画面显示时，后面的快捷键全部不可用（F3/F6/F7/缩放/掩膜等）。
+	if results_panel != null and results_panel.visible:
+		return
 	# F3+Q 快捷键窗口开着时：按键交给窗口自己（ESC 只关窗口）
 	if shortcut_window != null and shortcut_window.visible:
 		return
@@ -552,6 +558,9 @@ func _handle_wheel_zoom(event: InputEvent) -> bool:
 		return false
 	if mb.button_index != MOUSE_BUTTON_WHEEL_UP and mb.button_index != MOUSE_BUTTON_WHEEL_DOWN:
 		return false
+	# 1.3.1-beta.4 BUG5：任何菜单/面板开着都不要缩放地图（也不吞事件，让下面的面板自己处理）。
+	if _is_map_modal_open():
+		return false
 	if not map_area.get_global_rect().has_point(mb.position):
 		return false
 	var dir := 1.0 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
@@ -559,6 +568,33 @@ func _handle_wheel_zoom(event: InputEvent) -> bool:
 	_set_zoom_target(new_target, mb.position - map_area.global_position)
 	get_viewport().set_input_as_handled()
 	return true
+
+
+## 1.3.1-beta.4 BUG5：地图滚轮缩放守卫——以下任一「菜单/面板开」即不缩放：
+##  ① get_tree().paused（ESC 暂停菜单 / 风季结算已暂停）；
+##  ② ResultsPanel.visible（风季结算）；③ Sidebar.DateDialog.visible（日期框）；
+##  ④ F6 DebugPanel.visible；⑤ F3 CellInspector 探针.visible；⑥ F3+D 强度诊断.visible；
+##  ⑦ F3+Q 快捷键一览.visible；⑧ PauseLayer.root.visible（ESC 暂停根面板）或 PauseLayer._settings.visible
+##     （游戏内设置/它的文件框，通常同时 get_tree().paused=true，这里再兜底）。
+func _is_map_modal_open() -> bool:
+	if get_tree().paused:
+		return true
+	if results_panel != null and results_panel.visible:
+		return true
+	if sidebar != null and sidebar.date_dialog != null and sidebar.date_dialog.visible:
+		return true
+	for layer in [debug_panel, cell_probe, shortcut_window, intensity_diag]:
+		if layer != null and layer is CanvasLayer and (layer as CanvasLayer).visible:
+			return true
+	var pause_layer := get_node_or_null("PauseLayer")
+	if pause_layer != null:
+		var root_panel: Variant = pause_layer.get("root")
+		if root_panel != null and root_panel is Control and (root_panel as Control).visible:
+			return true
+		var inline_settings: Variant = pause_layer.get("_settings")
+		if inline_settings != null and inline_settings is Control and (inline_settings as Control).visible:
+			return true
+	return false
 
 
 func _refresh_zoom_buttons() -> void:
@@ -763,7 +799,22 @@ func _process(delta: float) -> void:
 		map_layer.position = _view_goal_pos
 func _on_season_finished() -> void:
 	var saved := Game.commit_session_to_save()
+	# 1.3.1-beta.4 BUG4：结算画面是模态。先收掉可能浮在结算上方的调试/探针面板，
+	# 再 show_results（内部 get_tree().paused=true），并暂停音频/视频——与 ESC 暂停菜单一致。
+	if debug_panel != null and debug_panel is CanvasLayer and (debug_panel as CanvasLayer).visible:
+		debug_panel.close()
+	if cell_probe != null and cell_probe is CanvasLayer:
+		cell_probe.close()
+	if intensity_diag != null:
+		intensity_diag.visible = false
+	if shortcut_window != null:
+		shortcut_window.close()
+	if sidebar != null and sidebar.date_dialog != null and sidebar.date_dialog.visible:
+		sidebar.date_dialog.hide()
 	results_panel.show_results(saved)
+	MusicManager.set_paused(true)
+	sim.set_background_audio_paused(true)
+	path_layer.set_videos_paused(true)
 	sidebar._on_notice("风季结束，成绩已写入 %s" % Game.save_path_absolute())
 
 

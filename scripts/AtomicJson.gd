@@ -1,10 +1,12 @@
 extends RefCounted
-## 1.3.1-beta.3 stage1：原子 JSON 文件读写（ace_records / 快照 / 预设共用）。
+## 1.3.1-beta.3 stage1 / beta.4 BUG6：原子 JSON 文件读写（ace_records / 快照 / 预设共用）。
 ##
-## 写：校验旧主档（坏档拒绝覆盖，保护现场） → 写 .tmp → 关闭 → 重新读取+validator →
-##     旧主档改名为 .bak → .tmp 改名为正式文件；任何一步失败尽量恢复旧主档。
-## 读：先读主档；主档损坏时尝试 .bak（from_backup=true 且带 error 文案，让 UI 报错）；
-##     不把坏档当空档，不自动修复/覆盖，.bak 始终保留。
+## 写：写 .tmp → 关闭 → 重新读取+validator →
+##     · 旧主档合法：旧主档改名 .bak（覆盖旧备份）→ .tmp 改名正式文件；
+##     · 旧主档损坏：不把坏档当备份（保留原 .bak）→ 直接删除坏主档 → .tmp 改名覆盖保存；
+##     · 旧主档不存在：直接写入，不改 .bak。
+## 读：先读主档；主档损坏/缺失且有合法 .bak → **用 .bak 覆盖修复主档（原 .bak 保留）**，
+##     from_backup=true/repaired=true 且带「加载备用档」提示；主档与 .bak 都坏 → ok=false 提示存档损坏。
 ##
 ## ⚠ 64 位 seed/state 在调用方用十进制字符串存储；不要用 JSON 数字（双精度会丢精度）。
 
@@ -12,27 +14,61 @@ extends RefCounted
 static func read_json(path: String, validator: Callable = Callable()) -> Dictionary:
 	var primary := _read_file(path, validator)
 	if primary.ok:
-		return {"ok": true, "data": primary.data, "error": "", "from_backup": false, "missing": false}
+		return {"ok": true, "data": primary.data, "error": "", "from_backup": false, "repaired": false, "missing": false}
 	var bak_path := path + ".bak"
 	var has_bak := FileAccess.file_exists(bak_path)
 	if primary.missing and not has_bak:
-		return {"ok": false, "data": null, "error": "", "from_backup": false, "missing": true}
+		return {"ok": false, "data": null, "error": "", "from_backup": false, "repaired": false, "missing": true}
 	if has_bak:
 		var backup := _read_file(bak_path, validator)
 		if backup.ok:
+			var repaired := _restore_primary_from_backup(path, bak_path)
+			var why := "主文件不存在" if bool(primary.get("missing", false)) else "主文件损坏（%s）" % str(primary.error)
+			if bool(repaired.get("ok", false)):
+				return {
+					"ok": true, "data": backup.data, "from_backup": true, "repaired": true,
+					"missing": false,
+					"error": "加载备用档：%s，已用 .bak 覆盖修复主档（原备份保留）" % why,
+				}
 			return {
-				"ok": true, "data": backup.data, "from_backup": true, "missing": false,
-				"error": "主文件损坏（%s）；已改读 .bak（原备份保留）" % str(primary.error),
+				"ok": true, "data": backup.data, "from_backup": true, "repaired": false,
+				"missing": false,
+				"error": "加载备用档：%s；读取 .bak 成功，但覆盖修复主档失败（%s；原备份保留）" % [
+					why, str(repaired.get("error", ""))],
 				"primary_error": str(primary.error),
 			}
 		return {
-			"ok": false, "data": null, "from_backup": false, "missing": false,
-			"error": "主文件损坏（%s）；备份 .bak 也不可用（%s）" % [str(primary.error), str(backup.error)],
+			"ok": false, "data": null, "from_backup": false, "repaired": false, "missing": false,
+			"error": "存档损坏：主文件（%s）；备份 .bak 也不可用（%s）" % [str(primary.error), str(backup.error)],
 		}
 	return {
-		"ok": false, "data": null, "from_backup": false, "missing": false,
-		"error": "主文件损坏（%s）；没有 .bak" % str(primary.error),
+		"ok": false, "data": null, "from_backup": false, "repaired": false, "missing": false,
+		"error": "存档损坏：主文件（%s）；没有 .bak" % str(primary.error),
 	}
+
+
+## 把合法的 .bak 按原字节写回主档（经 .repair.tmp 原子替换；.bak 本身不动）。
+static func _restore_primary_from_backup(path: String, bak_path: String) -> Dictionary:
+	var raw: PackedByteArray = FileAccess.get_file_as_bytes(bak_path)
+	if raw.is_empty():
+		return {"ok": false, "error": "备份为空"}
+	var tmp := path + ".repair.tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		return {"ok": false, "error": "无法写入修复临时文件"}
+	f.store_buffer(raw)
+	f.flush()
+	f.close()
+	if FileAccess.file_exists(path):
+		var er_rm := DirAccess.remove_absolute(path)
+		if er_rm != OK:
+			DirAccess.remove_absolute(tmp)
+			return {"ok": false, "error": "无法移除损坏主档（err=%d）" % er_rm}
+	var er := DirAccess.rename_absolute(tmp, path)
+	if er != OK:
+		DirAccess.remove_absolute(tmp)
+		return {"ok": false, "error": "无法写回主档（err=%d）" % er}
+	return {"ok": true, "error": ""}
 
 
 static func write_json(path: String, data: Variant, validator: Callable = Callable()) -> Dictionary:
@@ -41,11 +77,10 @@ static func write_json(path: String, data: Variant, validator: Callable = Callab
 		var mk := DirAccess.make_dir_recursive_absolute(dir)
 		if mk != OK and not DirAccess.dir_exists_absolute(dir):
 			return {"ok": false, "error": "无法创建目录：%s" % dir}
-	# 1) 旧主档必须是合法 & 通过校验的；坏档拒绝覆盖（保留 .bak 与原档）
+	# 1) 旧主档是否合法：合法才拿去当 .bak；损坏的旧主档不覆盖现有 .bak，直接丢弃并覆盖保存。
+	var old_valid := false
 	if FileAccess.file_exists(path):
-		var old := _read_file(path, validator)
-		if not old.ok:
-			return {"ok": false, "error": "现有文件损坏，拒绝覆盖（原文件与 .bak 已保留）：" + str(old.error)}
+		old_valid = bool(_read_file(path, validator).get("ok", false))
 	# 2) 写 .tmp → flush → close
 	var tmp := path + ".tmp"
 	var text := JSON.stringify(data, "\t")
@@ -60,21 +95,31 @@ static func write_json(path: String, data: Variant, validator: Callable = Callab
 	if not chk.ok:
 		DirAccess.remove_absolute(tmp)
 		return {"ok": false, "error": "重新读取校验失败：" + str(chk.error)}
-	# 4) 备份旧文件 → 5) 原子改名
-	var had_old := FileAccess.file_exists(path)
+	# 4) 旧主档合法：备份旧文件 → 5) 原子改名；旧主档损坏：保留原 .bak，直接覆盖主档。
 	var bak := path + ".bak"
-	if had_old:
+	if old_valid:
 		if FileAccess.file_exists(bak):
 			DirAccess.remove_absolute(bak)
 		var er := DirAccess.rename_absolute(path, bak)
 		if er != OK:
 			DirAccess.remove_absolute(tmp)
 			return {"ok": false, "error": "无法备份旧文件（err=%d）" % er}
+		var er2 := DirAccess.rename_absolute(tmp, path)
+		if er2 != OK:
+			# 恢复旧文件；tmp 清理
+			DirAccess.rename_absolute(bak, path)
+			if FileAccess.file_exists(tmp):
+				DirAccess.remove_absolute(tmp)
+			return {"ok": false, "error": "无法替换目标文件（err=%d）" % er2}
+		return {"ok": true, "error": ""}
+	# 旧主档不存在/损坏：覆盖主档；不把损坏内容塞进 .bak。
+	if FileAccess.file_exists(path):
+		var er_rm := DirAccess.remove_absolute(path)
+		if er_rm != OK:
+			DirAccess.remove_absolute(tmp)
+			return {"ok": false, "error": "无法移除损坏的主文件（err=%d）" % er_rm}
 	var er2 := DirAccess.rename_absolute(tmp, path)
 	if er2 != OK:
-		# 恢复旧文件；tmp 清理
-		if had_old:
-			DirAccess.rename_absolute(bak, path)
 		if FileAccess.file_exists(tmp):
 			DirAccess.remove_absolute(tmp)
 		return {"ok": false, "error": "无法替换目标文件（err=%d）" % er2}

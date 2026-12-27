@@ -153,6 +153,10 @@ func _on_preset_export_file_selected(path: String) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not event.is_action_pressed("ui_cancel"):
 		return
+	# 1.3.1-beta.4 BUG4：风季结算面板是模态，ESC 由 ResultsPanel 自己处理（回主菜单），不要叠开暂停菜单。
+	var results := _game_node("ResultsPanel")
+	if results != null and results is CanvasItem and (results as CanvasItem).visible:
+		return
 	# 设置界面开着时，ESC 交给设置界面自己处理
 	if _settings != null and _settings.visible:
 		return

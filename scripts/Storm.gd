@@ -113,15 +113,17 @@ func warm_core_text() -> String:
 	return "暖心 +%.1f K" % wk
 
 
-## 眼径（只做显示，研究 21 §3.2）：D_eye = 2·clamp(0.8·RMW,8,50)·smoothstep(45,65,kt)。
+## 眼径（只做显示，研究 21 §3.2；beta.4 BUG2 / 研究25 D 门槛 60–75，且只在 phase==TROPICAL 显示）。
 func eye_diameter_km() -> float:
+	if phase != Phase.TROPICAL:
+		return 0.0
 	return Const.eye_diameter_km(wind_kt, latitude)
 
 
 func eye_diameter_text() -> String:
 	var d := eye_diameter_km()
 	if d < 1.0:
-		return "无眼"
+		return "—（无眼）"
 	return "%.0f km" % d
 
 
@@ -209,11 +211,15 @@ var seed := 0
 var intensity_rng := RandomNumberGenerator.new()
 var transition_rng := RandomNumberGenerator.new()
 var erc_rng := RandomNumberGenerator.new()
-## 1.3.1-beta.3 stage2a：环流完整度 r（0~1）。初生在 TyphoonSim._start_storm 按 Const.organize_initial_r 设。
+## 1.3.1-beta.3 stage2a：环流组织度 r（0~1；旧显示名「环流完整度」，研究25 E1 改名）。初生在 TyphoonSim._start_storm 按 Const.organize_initial_r 设。
 ## 演化见 TyphoonSim._update_organize；只乘正增长且 phase==TROPICAL。organize_rate_per_day 仅用于显示趋势。
 var organize := 0.5
 var organize_rate_per_day := 0.0
 var organize_rng := RandomNumberGenerator.new()
+## 研究25 A：错误半球累计天数 / 是否已触发一次性 −30 kt（由 TyphoonSim._update_wrong_hemisphere 维护）。
+## 一旦触发即永久标记：跨过赤道后旋转方向已不再正确，r 不再恢复；不翻转 northern、不重编号。
+var wrong_hemi_days := 0.0
+var wrong_hemi_penalty_applied := false
 ## 本 tick 的强度倾向诊断缓存（_step_storm 写入；UI 只读，不重算、不抽 RNG）
 var last_intensity_diag: Dictionary = {}
 
@@ -479,16 +485,31 @@ func _tt_conditions_met() -> bool:
 		and shear_display < Const.TT_SHEAR_MAX
 
 
+## 研究25 A：当前是否「旋转方向与所在半球相反」的错误半球（±0.5° 滞回带；用 northern 定原旋转、当前纬度定所在半球）。
+func is_wrong_hemisphere() -> bool:
+	return (northern and latitude < -Const.WRONG_HEMI_LAT_BAND) \
+		or (not northern and latitude > Const.WRONG_HEMI_LAT_BAND)
+
+
+## 研究25 B：副热带（SC）独立 gate：SST≥21 且 10≤shear≤30 且 0.20≤r≤0.75 且 |lat|≤45。
+## 只是「有无资格当 SC」；B 指数仍只负责 TC→TRANSITIONING 的触发（ET 指数）。
+func sc_gate_ok() -> bool:
+	return sst_here >= Const.SC_GATE_SST_MIN \
+		and shear_display >= Const.SC_GATE_SHEAR_MIN and shear_display <= Const.SC_GATE_SHEAR_MAX \
+		and organize >= Const.SC_GATE_R_MIN and organize <= Const.SC_GATE_R_MAX \
+		and absf(latitude) <= Const.SC_GATE_LAT_MAX
+
+
 ## 变性推进（用户 2026-11-06 按真实气象重做）：
 ##   触发 = 连续指数 B ≥ 0.65（不再是纬度 AND 海温硬门槛）
 ##   成功率 = clamp(0.30+0.70·B_norm, 0.15, 0.95) × gate(kt)
 ##   时长   = 0.5~0.75 天（B 越高越快），回退 = ×2.5
 ##   失败   = 继续热带减弱；B≥0.85 时走「非锋面 ET / 冷心消散」（仍显示 EX）
 ## 走向（用户 2026-11-08 状态机）：
-##   TC --B 指数--> TRANSITIONING（0.75 天短过渡）-- 结束 --> 10% SC / 90% EC
-##   SC 每 6h：60% 维持 / 8%×乘数 → TC / 12%×乘数 → EC
-##   EC 每 6h：5%×乘数 → SC / 0.5%×乘数 → TC（最多 2 次）/ 其余维持
-## 乘数：SST / 切变（见 _transition_multiplier，上限 ×12）。
+##   TC --B 指数--> TRANSITIONING（0.75 天短过渡）-- 结束 --> 通过 SC gate → 12% SC / 否则 EC
+##   SC 每 6h：按 _sc_transition_probs（冷/中/暖三档）；SST<21 或 r<0.15 → 直接 EC；转 TC 另需 r≥0.50
+##   EC 每 6h：gate 通过才 2%×min(乘数,2.5) → SC / 0.5%×乘数 → TC（最多 2 次）/ 其余维持
+## 乘数：SST / 切变（见 _transition_multiplier）；SC gate 见 sc_gate_ok()（研究25 B）。
 func update_transition(days: float) -> void:
 	var b := transition_index()
 	var gate := 0.0
@@ -543,8 +564,10 @@ func update_transition(days: float) -> void:
 					reverting = false
 					phase_eval_days = 0.0
 					ec_to_tc_attempts = 0
-					# 用户 2026-11-08：变性结束 → 10% 落稳定副热带（SC），90% 落温带（EC）
-					if transition_rng.randf() < 0.10:
+					# 用户 2026-11-08：变性结束 → SC / EC。研究25 B：SC 必须先过独立 gate
+					# （SST≥21 且 10≤shear≤30 且 0.20≤r≤0.75 且 |lat|≤45）；通过 → 12%，不过 → EC
+					# （SST<21 必然不过 gate → 直接 EC）。
+					if sc_gate_ok() and transition_rng.randf() < Const.SC_TRANSITION_END_SC_CHANCE:
 						phase = Phase.SUBTROPICAL
 					else:
 						phase = Phase.EXTRATROPICAL
@@ -562,26 +585,37 @@ func _eval_stable_phase() -> void:
 	var mult := _transition_multiplier()
 	var roll := transition_rng.randf()
 	if phase == Phase.SUBTROPICAL:
+		# 研究25 B：SST<21 或 r<0.15 → 确定性转 EC（不再维持 SC）。
+		if sst_here < Const.SC_TO_EC_SST_FLOOR or organize < Const.SC_TO_EC_R_FLOOR:
+			phase = Phase.EXTRATROPICAL
+			phase_eval_days = 0.0
+			return
 		# 用户 2026-11-09（met-researcher 结论，见 _sc_transition_probs）：
 		#   真实里「稳定存在的 SC」偏冷/高纬时**更常转温带**（EC:TC ≈2:1~3:1），
 		#   只有暖水/低纬/弱切变时才可能回热带（概率可反转为 TC 略大）。
 		#   每 6 模拟小时一次；量级参照真实 TC→ET（多数完成温带化，退回热带是少数）。
+		# 研究25 B：SC→TC 另需 r≥0.50（r 不够时落在 TC 区间的 roll 仍维持 SC）。
 		var probs := _sc_transition_probs()
 		var p_ec: float = probs.x          # SC → 温带
 		var p_tc: float = probs.y          # SC → 热带（TT）
 		if roll < p_ec:
 			phase = Phase.EXTRATROPICAL                # 转温带
 			phase_eval_days = 0.0
-		elif roll < p_ec + p_tc:
+		elif roll < p_ec + p_tc and organize >= Const.SC_TO_TC_R_MIN:
 			phase = Phase.TROPICAL                     # 翻盘回热带
 			transition_days = 0.0
 			reverting = false
 		# 其余 → 维持
 	else:
-		if roll < 0.05 * mult:
+		# 研究25 B：EC→SC 只在 gate 通过时发生：2%/6h × multiplier（封顶 ×2.5；旧版 5%×mult 最高 31%/6h）；
+		# gate 不过 → 0（西风带里不会轻易翻回 SC）。
+		var p_ec_to_sc := 0.0
+		if sc_gate_ok():
+			p_ec_to_sc = Const.EC_TO_SC_BASE_PER_6H * minf(mult, Const.EC_TO_SC_MULT_CAP)
+		if roll < p_ec_to_sc:
 			phase = Phase.SUBTROPICAL                  # 逆转第一步
 			phase_eval_days = 0.0
-		elif roll < 0.05 * mult + 0.005 * mult and ec_to_tc_attempts < 2:
+		elif roll < p_ec_to_sc + 0.005 * mult and ec_to_tc_attempts < 2:
 			ec_to_tc_attempts += 1
 			phase = Phase.TROPICAL                     # 极罕见直接回热带
 			transition_days = 0.0
@@ -693,6 +727,7 @@ func to_state_dict(idx_map: Dictionary = {}) -> Dictionary:
 		"erc_dip_kt": erc_dip_kt, "erc_failed": erc_failed, "erc_count": erc_count,
 		"erc_fail_count": erc_fail_count,
 		"organize": organize, "organize_rate_per_day": organize_rate_per_day,
+		"wrong_hemi_days": wrong_hemi_days, "wrong_hemi_penalty_applied": wrong_hemi_penalty_applied,
 		"storm_name": storm_name, "name_committed": name_committed,
 		"start_sim_day": start_sim_day, "end_sim_day": end_sim_day, "elapsed_days": elapsed_days,
 		"waypoints": wps, "segment": segment, "segment_progress": segment_progress,
@@ -762,6 +797,11 @@ func from_state_dict(d: Dictionary) -> bool:
 		return false
 	if d.has("organize_rate_per_day") and not _state_num(d, "organize_rate_per_day"):
 		return false
+	# 研究25 A 新增字段：老快照没有 → 默认 0.0 / false
+	if d.has("wrong_hemi_days") and not _state_num(d, "wrong_hemi_days"):
+		return false
+	if d.has("wrong_hemi_penalty_applied") and typeof(d.get("wrong_hemi_penalty_applied", null)) != TYPE_BOOL:
+		return false
 	var has_organize_rng := d.has("organize_rng")
 	for k in ["out_of_map", "reached_st", "cold_core_dissipate", "reverting", "erc_failed",
 			"name_committed", "landfall", "mountain", "northern", "_entered_new_cell"]:
@@ -826,6 +866,8 @@ func from_state_dict(d: Dictionary) -> bool:
 	erc_fail_count = int(d["erc_fail_count"])
 	organize = clampf(float(d.get("organize", 0.5)), 0.0, 1.0)
 	organize_rate_per_day = float(d.get("organize_rate_per_day", 0.0))
+	wrong_hemi_days = float(d.get("wrong_hemi_days", 0.0))
+	wrong_hemi_penalty_applied = bool(d.get("wrong_hemi_penalty_applied", false))
 	storm_name = str(d["storm_name"])
 	name_committed = bool(d["name_committed"])
 	start_sim_day = float(d["start_sim_day"])

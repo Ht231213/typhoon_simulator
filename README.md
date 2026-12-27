@@ -38,7 +38,7 @@
 
 - [docs/数据包规范.md](docs/数据包规范.md) —— 资源包（`resources/<包名>/`）的完整格式
 - [docs/台风模拟公式.md](docs/台风模拟公式.md) —— 台风模拟用到的全部公式
-- [docs/模拟核心设计-环流完整度r与后续.md](docs/模拟核心设计-环流完整度r与后续.md) —— 下一步模拟核心（环流完整度 r / IR-BD / 干湿 / 副热带）设计草案
+- [docs/模拟核心设计-环流完整度r与后续.md](docs/模拟核心设计-环流完整度r与后续.md) —— 下一步模拟核心（环流组织度 r / IR-BD / 干湿 / 副热带）设计草案（文件名保留历史旧称）
 - [docs/1.3.1-beta.3-阶段记录.md](docs/1.3.1-beta.3-阶段记录.md) —— 1.3.1-beta.3 各阶段（阶段0 基座 / 阶段1 可复现 / 阶段2）记录
 
 ---
@@ -101,9 +101,10 @@
 | **冷水坑** | 强台风搅冷下方海面，离开后缓慢恢复；外海格按 D26 暖水层乘 wlf=clamp(100/D26,0.6,2.0)（D26≤0→1），浅海 cap 格不叠加 |
 | **陆地减弱** | 指数衰减趋于 0 kt 背景值（`LAND_DECAY_BG_KT=0`）；时间尺度 τ 平地 18h / 山区 16h / 高山 9h |
 | **浅海热库上限** | 水深 <100m / <50m / <20m → 上限 140 / 110 / 80 kt |
-| **变性** | 高纬低海温、大风切变下转为温带气旋（EX） |
+| **变性** | B 指数触发变性中 → 结束须过 SC gate（SST≥21、10≤shear≤30、0.20≤r≤0.75、\|lat\|≤45）才可能落副热带（12%），否则温带（EX）；EC→SC 也须过 gate 且仅 2%/6h×mult（≤×2.5） |
+| **跨半球** | 旋转方向与所在半球相反（北生风暴到 <−0.5° / 南生到 >+0.5°）：r→0 禁正增长、一次性 −30 kt；累计 ≥0.5 天或 \|lat\|≥1° 直接消散；northern 不翻、不重编号 |
 | **多台风 藤原效应** | 同半球互旋 + 强度压制 + 近距合并；跨半球不互旋、改为弱径向排斥（F7 可看影响圈：北红南蓝） |
-| **洋区编号/命名** | 位置动态判洋区 W/C/B/S/P（编号后缀）；跨区用新洋区序列重发号（旧号作废，如 01W→01C）、名字保留；命名只给 W，其他洋区不命名 |
+| **洋区编号/命名** | 位置动态判洋区 W/C/B/S/P（编号后缀）；TROPICAL/变性中/SC 且 ≥15 kt 跨区用新洋区序列重发号（如 01W→01C）、名字保留；未命名 TD 换新洋区 9X；EX/残余(<15kt)/跨赤道不重号（basin 也保持旧值）；命名只给 W，其他洋区不命名 |
 | **超顶超阻尼** | 超过 170 kt 后正增长额外除以 `1+(Kt−170)/170` |
 | **气压** | 三段式；≥183.87 kt 后用 Atkinson–Holliday 经验式延续（349 kt → 579 hPa） |
 
@@ -114,19 +115,28 @@
 - **主种子**：开始模拟面板（标题「开始模拟」）新增「主种子」输入框 +「随机」按钮。留空 = 每局随机；填十进制非负整数 = 固定复现。实际主种子显示在右侧「模拟状态」。主种子按事件拆成独立子流：环境噪声 / 合并 / 投放 + 每场风暴的强度 / 变性 / ERC / 组织子流；每场风暴有自己的 seed（记录与快照都保存）。
 - **实验预设**：开始模拟面板「导入预设…」；暂停菜单「导出实验预设…」。JSON 带 `format_version`、`rules_version`、seed、起始日期、mean_sst、固定季节状态、模式/自动/风季与路径点（lonlat + 精确世界坐标）。版本不匹配/字段越界明确拒绝。
 - **局中快照**：暂停菜单「保存进度 / 读取进度」；标题画面「读取进度」。固定单槽 `saves/snapshot.json`；`format_version=1`、`rules_version`；保存日历与小数日、全部活跃风暴模型状态、海洋 sst/dwell、各洋区命名/编号游标、pair/merge/dissolving 引用、best_track、全部种子/RNG state（十进制字符串）。读档用 `Game.pending_snapshot` + 重载 GameRoot 重建视图；不保存暂停/粒子/tween。stage2b 后旧 `environment.noise` 仅留快照兼容（新快照为空、不推进）。
-- **原子存档**：`scripts/AtomicJson.gd` 统一 `.tmp → 重新读取校验 → .bak → 原子替换`；`ace_records.json`、快照、预设都走它。坏主档时保留 `.bak` 并报错到 UI（能读 `.bak` 会读取并提示），不再静默当空档。
+- **原子存档**：`scripts/AtomicJson.gd` 统一 `.tmp → 重新读取校验 → .bak → 原子替换`；`ace_records.json`、快照、预设都走它。主档损坏/缺失且有合法 `.bak` → 把 `.bak` 复制回主档修复（原 `.bak` 保留）并向 UI 提示「加载备用档…」；主档与 `.bak` 都坏 → 提示「存档损坏」；保存时若旧主档损坏 → 不把坏档当备份（保留原 `.bak`）直接落新档；不再静默当空档。
 - **强度诊断**：`TyphoonSim._wind_delta_detail()` 是唯一模型实现（总速率 + 加法分项 + 有序乘法/条件步骤的 before/after）；`_wind_delta_rate()` 只返回 total。选中台风的侧栏显示一行倾向摘要；**F3+D** 打开完整「强度倾向 · 为什么增强/减弱」窗口（只读缓存，不重算、不抽 RNG）。
 
-### 环流完整度 r、眼径/暖心显示与双眼壁文案（1.3.1-beta.4 stage2a）
+### 环流组织度 r、眼径/暖心显示与双眼壁文案（1.3.1-beta.4 stage2a；研究25 改名/重标）
 
-- **环流完整度 r（organize，0~1）**：每场风暴初生按 SST+噪声设 r0（0.38~0.66），每固定子步在 `_update_shear` 之后、强度积分之前演化：
+- **环流组织度 r（organize，0~1）**：旧显示名「环流完整度」（研究25 E1 改名「环流组织度」，内部仍 organize）。每场风暴初生按 SST+噪声设 r0（0.38~0.66），每固定子步在 `_update_shear` 之后、强度积分之前演化：
   `dr/dt=0.80·(1−r)·S_sst·S_v−0.30·f_shear−land`（`land`=陆地 0.70 / 山区 1.50 /天；切变 sink 0.55→0.30 为研究24 的日回放后平衡重标）。
-  强度乘子 `f(r)=clamp((r−0.30)/0.55,0,1)` 只乘 `delta>0 且 phase==TROPICAL` 的正增长；负项/非热带不乘。`_wind_delta_detail()` 里有单独 `organize` mul 步骤（before/after/factor），Sidebar/DebugPanel/强度诊断显示「环流完整度 xx%」。
+  强度乘子 `f(r)=clamp((r−0.30)/0.55,0,1)` 只乘 `delta>0 且 phase==TROPICAL` 的正增长；负项/非热带不乘。`_wind_delta_detail()` 里有单独 `organize` mul 步骤（before/after/factor），Sidebar/DebugPanel/强度诊断显示「环流组织度 xx%」。
+  **研究25**：离开 TROPICAL 后 r 不再按 S_sst/S_v 增长，改为 −0.15/天慢衰减；错误半球 → r=0 且禁止正增长。r=0 不代表消散（0% 只是 f(r)=0）；DebugPanel/F3+D tooltip 已注明。
 - **去重**：切变直接项系数由 −1.5 → **−0.7 kt/天/kt**（`[organize] shear_direct_kt_day_per_kt=0.7`）。
 - **A/B 开关**：`config/simulation.cfg` 的 `[organize] organize_enabled=true` 默认开启（短别名 `enabled` 兼容）；设 `organize_enabled=false` 时完整回到 stage1 旧模型（不演化 r、f=1，且切变直接项用旧系数 1.5）。常量 `ORG_*` 在 `Constants.gd`。`organize_rng` 是每场风暴独立子流；快照保存 `organize` / `organize_rate_per_day` / `organize_rng`（旧快照缺字段时给 r=0.5 并由 seed 重派生）。
-- **眼径（只显示）**：`RMW=Const.rmw_km_from_kt(kt,lat)`，`R_eye=clamp(0.8·RMW,8,50)`，`eye_open=smoothstep(45,65,kt)`，`D_eye=2·R_eye·eye_open`；Sidebar/DebugPanel 显示 km，「<45kt 无眼」。注意文档里 60kt 的 59.3km 是未乘 `eye_open` 的 potential D_eye；乘 `eye_open`(60)=0.84375 后实际显示约 **50.0 km**（100kt→43.1，140kt→31.4）。
+- **眼径（只显示；beta.4 BUG2 / 研究25 D）**：`RMW=Const.rmw_km_from_kt(kt,lat)`，`R_eye=clamp(0.8·RMW,8,50)`，`eye_open=smoothstep(60,75,kt)`，`D_eye=2·R_eye·eye_open`；**仅 `phase==TROPICAL` 显示**（其余 0 /「—（无眼）」）。53kt→0；60kt 起显示；75kt 全开；100kt→43.1km，140kt→31.4km。旧 45–65 门槛与「60kt→50.0km」不再成立。
 - **暖心（只显示）**：`wind_kt` 分段基值（<34:0.1kt；TS 4K；C1 8K；C2 10K；C3/C4 12K；C5+ 14K）× phase 系数（TROPICAL 1.0 / TRANSITIONING 0.7 / SUBTROPICAL 0.4 / EX 0→显示「冷心」）；Sidebar/DebugPanel 显示。
 - **ERC 文案**：`erc_text()` 改为「双眼壁（外眼墙生成）」「双眼壁（内眼墙崩溃）」「双眼壁（新眼墙接管）」「双眼壁（结构崩溃后勉强恢复）」。
+
+### 研究25（A/B/C/D/E1）与 beta.4 测试反馈修复
+
+- **A 跨半球硬规则**：`wrong_hemi = (northern and lat<−0.5) or (not northern and lat>0.5)`；一旦成立 r→0 禁正增长、一次性 −30 kt、`wrong_hemi_days` 累计 ≥0.5 天或 `|lat|≥1°` → 直接消散（既有消散/残涡流程）；不重编号、`northern` 不翻。快照新增 `wrong_hemi_days`/`wrong_hemi_penalty_applied`（旧档默认 0/false）。
+- **B SC gate**：SST≥21 且 10≤shear≤30 且 0.20≤r≤0.75 且 |lat|≤45。变性结束 gate 通过 → SC 12% 否则 EC（SST<21 必 EC）；EC→SC 须过 gate 且 2%/6h×min(mult,2.5)（否则 0）；SC→TC 另需 r≥0.50；SC 在 SST<21 或 r<0.15 时确定性转 EC；非 TROPICAL 时 r 慢衰减（−0.15/天）。
+- **C 洋区编号**：EXTRATROPICAL 或 <15 kt 残余不重发号（basin 也保持旧值）；错误半球/跨赤道不重号；TROPICAL/TRANSITIONING/SUBTROPICAL 且 ≥15 kt 按新洋区换号（名字保留）；未命名 TD 换新洋区 9X。
+- **D/E 之外**：D 眼径见上；E1 改名「环流组织度」。E2–E5（辐合辐散/陆温/单台/三维温度场/gradual 暖心）**未做**（按 lead/研究员：以后版本再说）。
+- **bug 批次**：F3 探针文案简化（删 LAND_SST 行与「回放」字样，海洋不显示陆温行）；读档图标不可见根因修复（`TyphoonSim._ready` 延后应用快照，避免 MapLayer setup 期间 `add_child` 失败产生孤儿 StormView）；风季结算面板改为模态（tree paused、关浮层、ESC 不叠暂停菜单）；地图滚轮在模态/浮层打开时不缩放；MusicManager 跟随 `icon_pack` 切换重选/静音并保留暂停态；AtomicJson 读坏主档用 `.bak` 修复并保留备份、保存可覆盖坏主档。细节见 [docs/台风模拟公式.md](docs/台风模拟公式.md)「1.3.1-beta.4 研究25…与测试反馈修复」。
 
 ### D26 上半层暖水厚度（1.3.1-beta.4 stage2c）
 
@@ -140,7 +150,7 @@
 - **回放**：`F=clim_month+(D_daily2018−mean_month_2018)`（NCEP 1981–2010 LTM + 2018 同月距平）；**u/v 各自加距平再按向量差**重建切变 ×1.94384；`doy_f=month_frac/12×365`，线性插值、12→0 环绕；固定季节（pause_timeline）用该月气候态；无随机。
 - **AR(1) 已退役**：切变不再叠天气噪声；旧 `environment.noise` 只留快照 schema 兼容（新快照为空、不推进）。`EnvField.shear` / `rh600` / `land_t` 走逐日表。
 - **RH600→r**：`dry=clamp((60−RH600)/20,0,1)`；`r -= 0.10/day × dry`（研究24 从 0.20 重标；`ORG_DRY_*` 常量；`organize_enabled=false` 时仍完整旧模型）。F3+D 显示 RH600/dry。
-- **陆面温度**：`EnvField.land_t`（air.sig995→℃）只在 F3 探针显示；不喂 sst_effect / MPI / r，`LAND_SST=10` 与 land_decay 不动。
+- **陆面温度**：`EnvField.land_t`（air.sig995→℃）只在 F3 探针显示「陆面温度 xx.x ℃」（海洋点不显示该行；也不显示 LAND_SST 哨兵行）；不喂 sst_effect / MPI / r，`LAND_SST=10` 与 land_decay 不动。
 - 回归（研究24 重标 0.30/0.10 后）：organize 开 5 种子 mean peak **45.9**、ACE **61.6**、C1 **6.4**、C3 **0.2**、peak max **100.1**、受控10月峰值 **154.8**；organize 关不变（mean 48.2、ACE 69.5；对照 2a/2c 47.9/74.7）。详细数见探针日志。
 
 ---

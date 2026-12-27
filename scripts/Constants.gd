@@ -59,7 +59,7 @@ var EXPORT_BEST_TRACK_DIR := ""
 ## ⚠ 只限制「作弊」面板；其它显示类调试（F3+T 海温 / F3+W 风切变 / F4 / F5 / R / F7 等）不受影响。
 var ALLOW_DEBUG_CHEATS := false
 
-# ============================ 环流完整度 r（organize）v1（1.3.1-beta.3 stage2a）============================
+# ============================ 环流组织度 r（organize）v1（1.3.1-beta.3 stage2a）============================
 ## 文档：docs/模拟核心设计-环流完整度r与后续.md §2.6。
 ## 状态变量在 Storm.organize（0~1）；强度乘子 f(r)=clamp((r−0.30)/0.55,0,1) 只乘正增长且 phase==TROPICAL。
 ## sim cfg [organize] enabled=false → 完整旧模型（也使用旧切变直接系数 1.5）做 A/B 对照。
@@ -85,7 +85,7 @@ const ORG_MOUNTAIN_DECAY_PER_DAY := 1.50
 const ORG_FLOOR := 0.30
 const ORG_REF := 0.85
 const ORG_F_MAX := 1.00
-## stage2b：RH600 干空气 → 环流完整度 r 的额外衰减（研究 22 §3 / 5；建议 0.15~0.25 取 0.20）。
+## stage2b：RH600 干空气 → 环流组织度 r 的额外衰减（研究 22 §3 / 5；建议 0.15~0.25 取 0.20）。
 ## dry = clamp((60 − RH600)/20, 0, 1)；r -= 0.20/day × dry。
 const ORG_DRY_RH_START := 60.0
 const ORG_DRY_RH_FULL := 40.0
@@ -95,6 +95,18 @@ var ORG_DRY_DECAY_PER_DAY := 0.10
 var SHEAR_DIRECT_KT_DAY_PER_KT := 0.7
 var ORGANIZE_ENABLED := true
 const LEGACY_SHEAR_DIRECT_KT_DAY_PER_KT := 1.5
+## 研究25 B / E1：离开 TROPICAL 后 r 不再按 S_sst/S_v 增长 → 改慢衰减（−0.15/天；
+## EC/SC 在暖水也不再上涨，否则 SC gate 的 r 上限会失效）。取 0.15（研究员建议 0.10~0.20）。
+const ORG_NON_TROPICAL_DECAY_PER_DAY := 0.15
+
+## 研究25 A：跨半球硬规则（旋转方向与所在半球相反）。
+##   wrong_hemi = (northern and lat < −0.5) or (not northern and lat > 0.5)  —— ±0.5° 为滞回带
+##   一旦成立：r→0、禁止正增长、一次性 −30 kt；wrong_hemi_days≥0.5 天 或 |lat|≥1° → 直接消散；
+##   northern 不翻、跨赤道不重编号（编号同步先跳过错误半球）。正常同半球风暴不受影响。
+const WRONG_HEMI_LAT_BAND := 0.5
+const WRONG_HEMI_PENALTY_KT := 30.0
+const WRONG_HEMI_DISSOLVE_DAYS := 0.5
+const WRONG_HEMI_DISSOLVE_ABS_LAT := 1.0
 
 
 ## r0：初生 0.38~0.66（SST 越高初始组织度略高）；noise 由该风暴 organize_rng 抽 U(−0.06,+0.06)。
@@ -128,13 +140,14 @@ static func warm_core_k_base(kt: float) -> float:
 	return 14.0
 
 
-## 眼径（显示，km）：RMW=rmw_km_from_kt；R_eye=clamp(0.8·RMW,8,50)；D_eye=2·R_eye·smoothstep(45,65,kt)。
+## 眼径（显示，km）：RMW=rmw_km_from_kt；R_eye=clamp(0.8·RMW,8,50)；D_eye=2·R_eye·smoothstep(60,75,kt)。
+## 1.3.1-beta.4 BUG2 / 研究25 D：门槛 60–75（53 kt 不能有眼；60 起显示；75 全开）；仅 phase==TROPICAL 由 Storm 层显示。
 static func eye_radius_km(kt: float, lat: float) -> float:
 	return clampf(0.8 * rmw_km_from_kt(kt, lat), 8.0, 50.0)
 
 
 static func eye_open_factor(kt: float) -> float:
-	return smoothstep(45.0, 65.0, kt)
+	return smoothstep(60.0, 75.0, kt)
 
 
 static func eye_diameter_km(kt: float, lat: float) -> float:
@@ -334,7 +347,7 @@ func _load_sim_config() -> void:
 		"debug", "allow_debug_cheats", ALLOW_DEBUG_CHEATS)
 	if ALLOW_DEBUG_CHEATS:
 		print("[Const] 调试作弊面板（F6）已允许（[debug] allow_debug_cheats=true）")
-	# 2a：环流完整度 r 开关 + 切变直接项系数（[organize] 段；exe 同目录可覆盖）
+	# 2a：环流组织度 r 开关 + 切变直接项系数（[organize] 段；exe 同目录可覆盖）
 	# 规范键 organize_enabled；旧短键 enabled 作为同义兼容
 	var org_enabled_default := _cfg_bool_in(base, base_ok, over, over_ok,
 		"organize", "enabled", ORGANIZE_ENABLED)
@@ -342,7 +355,7 @@ func _load_sim_config() -> void:
 		"organize", "organize_enabled", org_enabled_default)
 	SHEAR_DIRECT_KT_DAY_PER_KT = clampf(_cfg_num_in(base, base_ok, over, over_ok,
 		"organize", "shear_direct_kt_day_per_kt", SHEAR_DIRECT_KT_DAY_PER_KT), 0.0, 5.0)
-	print("[Const] 环流完整度 r=%s；切变直接项系数=%.2f kt/天/kt%s" % [
+	print("[Const] 环流组织度 r=%s；切变直接项系数=%.2f kt/天/kt%s" % [
 		"开" if ORGANIZE_ENABLED else "关（旧模型 A/B：切变直接项用 %.2f）" % LEGACY_SHEAR_DIRECT_KT_DAY_PER_KT,
 		SHEAR_DIRECT_KT_DAY_PER_KT,
 		"" if ORGANIZE_ENABLED else "（enabled=false 时忽略新系数）"])
@@ -502,6 +515,24 @@ const TRANSITION_STRONG_B := 0.85
 const TT_SST_MIN := 27.0
 const TT_LAT_MAX := 30.0
 const TT_SHEAR_MAX := 10.0
+
+# ---- 副热带（SC）独立 gate（研究25 B；不再用 B 指数当 SC 判据）----
+## gate：SST≥21 且 10≤shear≤30 且 0.20≤r≤0.75 且 |lat|≤45
+##   · TRANSITIONING 结束：gate 通过 → SC 12%（原无条件 10%）；不过 → EC（SST<21 必 EC）
+##   · EC→SC：gate 通过才 2%/6h × multiplier（封顶 ×2.5）；不过 → 0
+##   · SC→TC：另需 r≥0.50；SC→EC：SST<21 或 r<0.15 → 确定性 EC，其余按 _sc_transition_probs
+const SC_GATE_SST_MIN := 21.0
+const SC_GATE_SHEAR_MIN := 10.0
+const SC_GATE_SHEAR_MAX := 30.0
+const SC_GATE_R_MIN := 0.20
+const SC_GATE_R_MAX := 0.75
+const SC_GATE_LAT_MAX := 45.0
+const SC_TRANSITION_END_SC_CHANCE := 0.12
+const EC_TO_SC_BASE_PER_6H := 0.02
+const EC_TO_SC_MULT_CAP := 2.5
+const SC_TO_TC_R_MIN := 0.50
+const SC_TO_EC_SST_FLOOR := 21.0
+const SC_TO_EC_R_FLOOR := 0.15
 
 # ------------------------- 西风带 / 风切变 -------------------------
 ## 2026-12-21 / 1.3.1：风切变改由 1° 环境场（EnvField：12 月气候态 + 月间插值 + 每格 AR(1)）给出，

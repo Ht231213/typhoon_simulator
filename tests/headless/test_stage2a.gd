@@ -1,5 +1,5 @@
 extends Node
-## 1.3.1-beta.3 stage2a：环流完整度 r（organize）+ 眼径 / 暖心显示 / ERC 双眼壁文案。
+## 1.3.1-beta.3 stage2a：环流组织度 r（organize）+ 眼径 / 暖心显示 / ERC 双眼壁文案。
 ## 运行：tools/test.ps1（stage0 → stage1 → stage2a）；退出码 0=全过。
 const EnvFieldClass := preload("res://scripts/EnvField.gd")
 const DT30 := 1.0 / 30.0
@@ -160,15 +160,18 @@ func _test_functions_and_display_helpers() -> void:
 	# eye diameter (15N)
 	_close(Const.eye_diameter_km(100.0, 15.0), 43.1, 0.25, "D_eye 100kt@15N ≈ 43 km")
 	_close(Const.eye_diameter_km(140.0, 15.0), 31.4, 0.25, "D_eye 140kt@15N ≈ 31 km")
-	# 研究 21 §3.2 的 59.3 km 是 potential D_eye=2·R_eye；显示 D_eye 需再乘 eye_open（60kt 时 0.84375）
+	# 研究 21 §3.2 的 59.3 km 是 potential D_eye=2·R_eye；beta.4 BUG2 / 研究25 D 把 eye_open 门槛定为 smoothstep(60,75,kt)
 	_close(2.0 * Const.eye_radius_km(60.0, 15.0), 59.3, 0.25, "potential D_eye 60kt@15N ≈ 59.3 km")
-	_close(Const.eye_diameter_km(60.0, 15.0),
-		2.0 * Const.eye_radius_km(60.0, 15.0) * Const.eye_open_factor(60.0), 1e-12,
-		"display D_eye 60kt = potential × eye_open (≈50.0 km)")
-	_close(Const.eye_open_factor(60.0), 0.84375, 1e-12, "eye_open smoothstep(45,65,60)=0.84375")
+	_close(Const.eye_diameter_km(60.0, 15.0), 0.0, 1e-12, "display D_eye 60kt = 0 (new eye_open floor 60kt)")
+	_close(Const.eye_diameter_km(53.0, 15.0), 0.0, 1e-12, "53kt must NOT have an eye (BUG2)")
+	_close(Const.eye_open_factor(53.0), 0.0, 1e-12, "eye_open(53kt)=0")
+	_close(Const.eye_open_factor(60.0), 0.0, 1e-12, "eye_open smoothstep(60,75,60)=0")
+	_close(Const.eye_open_factor(70.0), 0.7407407407, 1e-9, "eye_open smoothstep(60,75,70)=0.74074")
+	_close(Const.eye_open_factor(75.0), 1.0, 1e-12, "eye_open smoothstep(60,75,75)=1")
 	_close(Const.eye_diameter_km(40.0, 15.0), 0.0, 1e-12, "D_eye 40kt = 0 (eye_open=0)")
 	_close(Const.eye_diameter_km(45.0, 15.0), 0.0, 1e-12, "D_eye 45kt = 0")
-	_ok(Const.eye_diameter_km(65.0, 15.0) > 0.0 and Const.eye_open_factor(65.0) == 1.0, "D_eye open at 65kt")
+	_ok(Const.eye_diameter_km(65.0, 15.0) > 0.0 and Const.eye_open_factor(65.0) < 0.3, "65kt only partial opening (smoothstep 60–75)")
+	_ok(Const.eye_diameter_km(75.0, 15.0) > 0.0 and Const.eye_open_factor(75.0) == 1.0, "D_eye fully open at 75kt")
 	_close(Const.eye_radius_km(1000.0, 15.0), 8.0, 1e-12, "R_eye min clamp 8 km at extreme wind (RMW floor 10)")
 	# warm core base
 	_close(Const.warm_core_k_base(20.0), 2.0, 1e-12, "warm base 20kt=2K")
@@ -196,7 +199,14 @@ func _test_functions_and_display_helpers() -> void:
 	_close(se.eye_diameter_km(), 43.1, 0.25, "Storm.eye_diameter_km 100kt ≈43")
 	_ok(se.eye_diameter_text() == "43 km", "Storm.eye_diameter_text 100kt = '43 km' (got %s)" % se.eye_diameter_text())
 	se.wind_kt = 40.0
-	_ok(se.eye_diameter_text() == "无眼", "Storm.eye_diameter_text 40kt = 无眼")
+	_ok(se.eye_diameter_text() == "—（无眼）", "Storm.eye_diameter_text 40kt = —（无眼）")
+	se.wind_kt = 53.0
+	_ok(se.eye_diameter_text() == "—（无眼）", "Storm.eye_diameter_text 53kt = —（无眼） (BUG2)")
+	se.wind_kt = 100.0
+	se.phase = Storm.Phase.TRANSITIONING
+	_close(se.eye_diameter_km(), 0.0, 1e-12, "eye diameter hidden outside TROPICAL")
+	_ok(se.eye_diameter_text() == "—（无眼）", "Storm.eye_diameter_text non-TROPICAL = —（无眼）")
+	se.phase = Storm.Phase.TROPICAL
 	# ERC 双眼壁 text
 	s = _mk(100.0, 29.0, 10.0, 15.0)
 	s.erc_phase = Storm.Erc.FORMING
@@ -408,21 +418,21 @@ func _test_deploy_init_and_ui() -> void:
 	var has_warm := false
 	var has_eye := false
 	for ln in lines:
-		if ln.contains("环流完整度："):
+		if ln.contains("环流组织度："):
 			has_org = true
 		if ln.contains("暖心："):
 			has_warm = true
 		if ln.contains("眼径："):
 			has_eye = true
-	_ok(has_org, "sidebar has 环流完整度 line")
+	_ok(has_org, "sidebar has 环流组织度 line")
 	_ok(has_warm, "sidebar has 暖心 line")
 	_ok(has_eye, "sidebar has 眼径 line")
 	var summary: String = gr.sim.intensity_summary_text(s)
 	if float(step.get("factor", 1.0)) < 0.995 and bool(step.get("applied", false)):
-		_ok(summary.contains("环流完整度"), "intensity summary mentions organize factor when applied")
+		_ok(summary.contains("环流组织度"), "intensity summary mentions organize factor when applied")
 	# 关闭开关时部署仍初始化但演化停（不崩）；status line 仍显示
 	await _free_game(gr)
-	# UI 文案含「环流完整度」的 debug/diag 文本（DebugPanel 由 GameRoot 实例化）
+	# UI 文案含「环流组织度」的 debug/diag 文本（DebugPanel 由 GameRoot 实例化）
 	var g2: Node = await _new_game("1101")
 	_deploy_path(g2)
 	for i in 5:

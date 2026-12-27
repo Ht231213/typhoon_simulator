@@ -168,7 +168,6 @@ func _describe(world: Vector2) -> String:
 	if is_land:
 		# 2026-12-21 紧急修：sst 的 code==0 是陆地/无数据，不是 0℃
 		L.append("海温：陆地（无海温数据）")
-		L.append("陆地海温按 LAND_SST = %.1f ℃" % Const.LAND_SST)
 	else:
 		used_sst = clampf(env_sst + offset - drop, -10.0, Const.SST_READ_CAP)
 		L.append("海温 %.2f ℃（1° 环境场 + 偏移 − 冷水坑）" % used_sst)
@@ -186,14 +185,12 @@ func _describe(world: Vector2) -> String:
 
 	# stage2b：风切变 = NCEP 2018 逐日回放 u200/u850/v200/v850 重建（固定月=月气候态），无 AR(1)、无随机。
 	var sh_used: float = maxf(0.0, EnvField.shear(ll.y, ll.x, mf))
-	L.append("风切变 %.1f kt（NCEP 2018 逐日回放 u/v 重建）" % sh_used)
+	L.append("风切变 %.1f kt" % sh_used)
 
 	# stage2b：陆面温度（air.sig995）只做显示；绝不喂 sst_effect / MPI，LAND_SST=10 哨兵与 land_decay 不动。
 	if is_land:
 		var tland: float = EnvField.land_t(ll.y, ll.x, mf)
-		L.append("陆面温度 %.1f ℃（air.sig995 2018 回放；仅显示，不参与海温/强度）" % tland)
-	else:
-		L.append("陆面温度：—（海面；只显示陆地）")
+		L.append("陆面温度 %.1f ℃" % tland)
 
 	# ---- 地形标记（像素级判定，和物理一致；不用整格掩膜）----
 	var tags := PackedStringArray()
