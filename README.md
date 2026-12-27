@@ -1,6 +1,6 @@
 # 台风模拟器 Typhoon Simulator
 
-**版本 1.3.1-beta.4** · Godot 4.7.2 · 由 Scratch / TurboWarp 工程移植重制
+**版本 1.3.1-beta.5** · Godot 4.7.2 · 由 Scratch / TurboWarp 工程移植重制
 
 一个把「西北太平洋台风」做成可玩模拟器的游戏：你自己画台风路径，然后看它在海温、风切变、地形和季节里怎么发展、怎么登陆、怎么消散。
 
@@ -8,7 +8,7 @@
 
 ## 快速开始
 
-1. 解压 `Typhoon1.3.1-beta.4.zip`，运行 `typhoon1.3.1-beta.4.exe`
+1. 解压 `Typhoon1.3.1-beta.5.zip`，运行 `typhoon1.3.1-beta.5.exe`
 2. 首次启动会在 exe 同目录**自动创建** `resources/` 文件夹
 3. 解压 `SMCY1.3.zip` 资源包 → 把里面的文件放进 `resources/SMCY1.3/`
    （zip 里直接是包内文件：`pack.json`、`mainicon/`、`landfall/` …）
@@ -18,8 +18,8 @@
 
 ```
 游戏目录/
-├─ typhoon1.3.1-beta.4.exe
-├─ typhoon1.3.1-beta.4.pck
+├─ typhoon1.3.1-beta.5.exe
+├─ typhoon1.3.1-beta.5.pck
 ├─ resources/            ← 首次启动自动创建
 │   └─ SMCY1.3/
 ├─ config/               ← 设计参数（simulation.cfg 等）
