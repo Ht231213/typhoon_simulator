@@ -4,6 +4,7 @@ extends Node
 ## 退出码：0=全过；1=有失败（同时打印 STAGE0 SUMMARY）。
 
 const EnvFieldClass := preload("res://scripts/EnvField.gd")
+const SimConfigPathsClass := preload("res://scripts/SimConfigPaths.gd")
 const DT30 := 1.0 / 30.0
 const ANCHORS: Array = [[150.0, 10.0], [140.0, 13.0], [130.0, 17.0], [126.0, 22.0]]
 const SEG_COUNTS: Array = [19, 14, 12]
@@ -58,6 +59,7 @@ func _ready() -> void:
 	await _test_cooling()
 	_test_resourcepacks_empty()
 	_test_config_single_source_and_cleanup()
+	_test_config_override_paths()
 	await _test_frame_rate_dispatch_with_repeating_ticks()
 	GameSettings.best_track_enabled = bool(_origs["best_track"])
 	GameSettings.record_disturbances = bool(_origs["record_disturbances"])
@@ -753,6 +755,114 @@ func _test_config_single_source_and_cleanup() -> void:
 	var gi := FileAccess.get_file_as_string("res://.gitignore")
 	_ok(gi.find("debug.log") >= 0, ".gitignore includes debug.log")
 	_ok(gi.find("tests/headless") >= 0, ".gitignore explicitly allows tests/headless")
+
+
+func _write_text_file_abs(path: String, text: String) -> void:
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(text)
+	f.close()
+
+
+## 2026-12-27：config 覆盖路径统一（Constants 与 GameConfig 共用 SimConfigPaths）：
+##   exe/config/simulation.cfg（首选）→ exe/simulation.cfg（旧版兼容）→ 打包内置；逐键覆盖、各段生效。
+func _test_config_override_paths() -> void:
+	print("TEST config override paths (external > legacy > builtin)")
+	var base_dir := ProjectSettings.globalize_path("res://").path_join("..").path_join("temp").simplify_path()
+	var root := base_dir.path_join("config_path_tests_%d" % int(Time.get_unix_time_from_system()))
+	var ext_path := root.path_join("config").path_join("simulation.cfg")
+	var leg_path := root.path_join("simulation.cfg")
+	DirAccess.make_dir_recursive_absolute(root.path_join("config"))
+	if FileAccess.file_exists(ext_path):
+		DirAccess.remove_absolute(ext_path)
+	if FileAccess.file_exists(leg_path):
+		DirAccess.remove_absolute(leg_path)
+	var orig_override: String = SimConfigPathsClass.exe_dir_override
+	SimConfigPathsClass.exe_dir_override = root
+
+	# (a) 无外部文件 → 用打包内置
+	_ok(SimConfigPathsClass.primary_path() == SimConfigPathsClass.BUILTIN_PATH, "no external files → primary path is builtin")
+	_ok(SimConfigPathsClass.merged_overrides().get_sections().is_empty(), "no external files → no override layer")
+	Const._load_sim_config()
+	GameConfig.reload()
+	_ok(absf(Const.SECONDS_PER_DAY - 4.0) < 1e-9 and absf(Const.LAND_SST - 10.0) < 1e-9,
+		"no external: builtin values used (seconds_per_day=4, land_sst=10)")
+	_ok(str(Const.sim_config_source) == SimConfigPathsClass.BUILTIN_PATH, "no external: Const source = builtin")
+	_ok(str(GameConfig.load_source) == SimConfigPathsClass.BUILTIN_PATH, "no external: GameConfig source = builtin")
+	_ok(absf(GameConfig.f("fujiwhara", "k", -1.0) - 50.0) < 1e-9 and absf(GameConfig.f("merge", "hours", -1.0) - 6.0) < 1e-9,
+		"no external: builtin fuji/merge values used")
+
+	# (b) 只有旧版 exe 根目录 simulation.cfg → 兼容回退生效（未覆盖的键回退内置）
+	_write_text_file_abs(leg_path, "[timing]\nseconds_per_day=5.0\nseconds_per_day_idle=0.75\n[fujiwhara]\nk=44.0\n[merge]\nhours=5.0\n[physics]\nsst_effect_ramp_high=28.5\n")
+	_ok(SimConfigPathsClass.primary_path() == SimConfigPathsClass.legacy_path(), "legacy only → primary path is legacy exe-root file")
+	Const._load_sim_config()
+	GameConfig.reload()
+	_ok(absf(Const.SECONDS_PER_DAY - 5.0) < 1e-9 and absf(Const.SECONDS_PER_DAY_IDLE - 0.75) < 1e-9, "legacy [timing] applied")
+	_ok(absf(Const.LAND_SST - 10.0) < 1e-9 and absf(Const.SST_EFFECT_BASE - 26.5) < 1e-9,
+		"legacy file: non-overridden [ocean]/[physics] fall back to builtin (10 / 26.5)")
+	_ok(absf(GameConfig.f("fujiwhara", "k", -1.0) - 44.0) < 1e-9 and absf(GameConfig.f("merge", "hours", -1.0) - 5.0) < 1e-9,
+		"legacy [fujiwhara]/[merge] applied")
+	_ok(str(Const.sim_config_source) == SimConfigPathsClass.legacy_path() and str(GameConfig.load_source) == SimConfigPathsClass.legacy_path(),
+		"legacy only: both sources report legacy path")
+
+	# (c) 旧版 + 外部都在 → 外部为准；外部缺的键回退旧版，再回退内置；各段都生效
+	_write_text_file_abs(ext_path, "[timing]\nphysics_ticks_per_second=45\nseconds_per_day=6.0\n[ocean]\nland_sst=12.5\nshelf_excess_pull=0.003\n[physics]\nsst_effect_base=25.5\nland_decay_tau_plain=20.0\n[export]\ninitial_year=2\nmax_wind_kt=250\n[debug]\nallow_debug_cheats=true\n[organize]\nenabled=false\norganize_enabled=false\nshear_direct_kt_day_per_kt=1.1\n[fujiwhara]\nk=41.0\n[merge]\neject_prob=0.44\n")
+	_ok(SimConfigPathsClass.primary_path() == SimConfigPathsClass.external_path(), "external + legacy → primary path is exe/config/simulation.cfg")
+	Const._load_sim_config()
+	GameConfig.reload()
+	# [timing]
+	_ok(Const.physics_ticks_per_second == 45 and absf(Const.SECONDS_PER_DAY - 6.0) < 1e-9, "external [timing] applied (fps=45, seconds_per_day=6)")
+	_ok(absf(Const.SECONDS_PER_DAY_IDLE - 0.75) < 1e-9, "external lacks seconds_per_day_idle → legacy 0.75 fills in")
+	# [ocean]
+	_ok(absf(Const.LAND_SST - 12.5) < 1e-9 and absf(Const.SHELF_EXCESS_PULL - 0.003) < 1e-9,
+		"external [ocean] applied (land_sst=12.5, shelf_excess_pull=0.003)")
+	_ok(absf(Const.SHELF_CAP_100 - 140.0) < 1e-9 and absf(Const.LAND_DECAY_BG_KT) < 1e-9,
+		"external lacks shelf cap / land bg → builtin values stay")
+	# [physics]
+	_ok(absf(Const.SST_EFFECT_BASE - 25.5) < 1e-9 and absf(Const.LAND_DECAY_TAU_PLAIN - 20.0) < 1e-9,
+		"external [physics] applied (sst_effect_base=25.5, tau_plain=20)")
+	_ok(absf(Const.SST_EFFECT_RAMP_HIGH - 28.5) < 1e-9, "external lacks ramp_high → legacy 28.5 fills in (not builtin 29.5)")
+	# [export] / [debug] / [organize]
+	_ok(Const.EXPORT_INITIAL_YEAR == 2 and absf(Const.EXPORT_MAX_WIND_KT - 250.0) < 1e-9,
+		"external [export] applied (initial_year=2, max_wind_kt=250)")
+	_ok(Const.ALLOW_DEBUG_CHEATS, "external [debug] allow_debug_cheats=true applied")
+	_ok(not Const.ORGANIZE_ENABLED and absf(Const.SHEAR_DIRECT_KT_DAY_PER_KT - 1.1) < 1e-9,
+		"external [organize] applied (enabled=false, shear_direct=1.1)")
+	# [fujiwhara] / [merge]（GameConfig）
+	_ok(absf(GameConfig.f("fujiwhara", "k", -1.0) - 41.0) < 1e-9, "external [fujiwhara] k=41 overrides legacy 44")
+	_ok(absf(GameConfig.f("merge", "hours", -1.0) - 5.0) < 1e-9, "external lacks [merge] hours → legacy 5.0 fills in")
+	_ok(absf(GameConfig.f("merge", "eject_prob", -1.0) - 0.44) < 1e-9, "external [merge] eject_prob=0.44 applied")
+	_ok(absf(GameConfig.f("merge", "collapse_dist_factor", -1.0) - 0.5) < 1e-9
+		and absf(GameConfig.f("fujiwhara", "near_boost", -1.0) - 0.8) < 1e-9,
+		"external/legacy lack other keys → builtin values stay")
+	_ok(str(Const.sim_config_source) == SimConfigPathsClass.external_path() and str(GameConfig.load_source) == SimConfigPathsClass.external_path(),
+		"both sources report exe/config/simulation.cfg")
+
+	# (d) 部分覆盖文件里没有 [timing] 段也要按段生效（旧实现用 has_section("timing") 当总开关会漏掉）
+	if FileAccess.file_exists(leg_path):
+		DirAccess.remove_absolute(leg_path)
+	_write_text_file_abs(ext_path, "[ocean]\nland_sst=11.5\n")
+	Const._load_sim_config()
+	GameConfig.reload()
+	_ok(absf(Const.LAND_SST - 11.5) < 1e-9 and absf(Const.SECONDS_PER_DAY - 4.0) < 1e-9,
+		"partial external (only [ocean], no [timing]): [ocean] applies, [timing] falls back to builtin")
+	_ok(absf(GameConfig.f("fujiwhara", "k", -1.0) - 50.0) < 1e-9, "partial external: GameConfig falls back to builtin")
+
+	# 恢复：清掉 override、重新加载内置，确认回到内置基线（不影响后续测试）
+	SimConfigPathsClass.exe_dir_override = orig_override
+	Const._load_sim_config()
+	GameConfig.reload()
+	_ok(absf(Const.SECONDS_PER_DAY - 4.0) < 1e-9 and absf(Const.LAND_SST - 10.0) < 1e-9
+		and Const.ORGANIZE_ENABLED and not Const.ALLOW_DEBUG_CHEATS,
+		"restored builtin values after override test")
+	_ok(absf(GameConfig.f("fujiwhara", "k", -1.0) - 50.0) < 1e-9 and absf(GameConfig.f("merge", "hours", -1.0) - 6.0) < 1e-9,
+		"restored builtin GameConfig values after override test")
+	if FileAccess.file_exists(ext_path):
+		DirAccess.remove_absolute(ext_path)
+	if FileAccess.file_exists(leg_path):
+		DirAccess.remove_absolute(leg_path)
 
 
 ## 在一个引擎帧里多次调用 _physics_process 的模拟（掉帧/异常调度）不应产生大 dt 或额外物理：

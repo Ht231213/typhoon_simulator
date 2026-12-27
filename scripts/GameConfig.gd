@@ -2,13 +2,13 @@ extends Node
 ## 可调模拟参数（2026-11-29）：config/simulation.cfg 的 [fujiwhara]/[merge]/[path] 等段。
 ## ⚠ 2026-12-06：`[equator]` 段已删除 —— 跨赤道惩罚按用户要求还原成 1.2.0 的硬编码科氏项
 ##（`TyphoonSim._wind_delta_rate` ③/⑦，没有可调参数）。
-## 物理/藤原/合并参数改了要**重启游戏生效**（本自动加载只在启动 `_ready` 时 reload；运行中/下一局都不会重载）；
+## 物理/藤原/合并参数改了要**重启游戏生效**（本自动加载只在启动 `_ready` 时 reload；运行中不会重载）；
 ## 图标方案/窗口/音量走 GameSettings，立即生效。
 ## 这里只保存“值”；使用方读取 Config.f(group,key,默认值)。Constants.gd 仍是代码默认值来源。
 
+## 2026-12-27：路径解析与 Constants 共用同一份 helper（优先级：exe/config/simulation.cfg → exe/simulation.cfg → 内置）。
+const SimConfigPathsClass := preload("res://scripts/SimConfigPaths.gd")
 const CONFIG_RES := "res://config/simulation.cfg"
-const CONFIG_REL := "config/simulation.cfg"
-const CONFIG_EXE_NAME := "simulation.cfg"
 const DEFAULTS_RES := "res://config/simulation_defaults.cfg"
 
 var values: Dictionary = {}
@@ -99,16 +99,20 @@ func _defaults() -> Dictionary:
 
 ## 玩家可写配置：exe 同目录/config/simulation.cfg（导出版可写；res:// 在 pck 内只读）
 func user_config_path() -> String:
-	return OS.get_executable_path().get_base_dir().path_join(CONFIG_REL)
+	return SimConfigPathsClass.external_path()
 
 
 ## 首次启动（仅导出版）把内置 cfg 释放到 exe 同目录 config/，玩家才能改
 func ensure_user_config() -> void:
 	if not OS.has_feature("template"):
 		return               # 编辑器里不往 Godot 可执行文件目录写
+	if SimConfigPathsClass.exe_dir_override != "":
+		return               # 测试/探针把 exe 目录指到临时目录时，不自动释放
 	var user := user_config_path()
 	if FileAccess.file_exists(user):
 		return
+	if FileAccess.file_exists(SimConfigPathsClass.legacy_path()):
+		return               # 旧版 exe 根目录已有配置：让它继续生效，不生成外部的去遮住它
 	var src := FileAccess.open(CONFIG_RES, FileAccess.READ)
 	if src == null:
 		return
@@ -125,25 +129,10 @@ func ensure_user_config() -> void:
 func reload() -> void:
 	values = _defaults()
 	ensure_user_config()
-	var user := user_config_path()
-	var path := user if FileAccess.file_exists(user) else CONFIG_RES
-	# 兼容旧版：exe 根目录直接放 simulation.cfg 也认
-	var legacy := OS.get_executable_path().get_base_dir().path_join(CONFIG_EXE_NAME)
-	if not FileAccess.file_exists(path) and FileAccess.file_exists(legacy):
-		path = legacy
-	load_source = path
-	var err := _cfg.load(path)
-	if err != OK:
-		# 兼容 BOM：手动读文本再 parse
-		_cfg = ConfigFile.new()
-		var f := FileAccess.open(path, FileAccess.READ)
-		if f == null:
-			return
-		var text := f.get_as_text()
-		f.close()
-		if text.length() > 0 and text.unicode_at(0) == 0xFEFF:
-			text = text.substr(1)
-		_cfg.parse(text)
+	# 统一优先级（逐键）：内置 → 旧版 exe 根目录 → 外部 exe/config/simulation.cfg。
+	# 路径/读取器都在 SimConfigPaths（与 Constants._load_sim_config 共用，不再各写一套）。
+	load_source = SimConfigPathsClass.primary_path()
+	_cfg = SimConfigPathsClass.merged_all()
 	for group in values.keys():
 		for key in (values[group] as Dictionary).keys():
 			var section: String = group

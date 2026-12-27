@@ -8,7 +8,9 @@ extends Node
 # 这些值**从配置文件读**（`config/simulation.cfg`），不在代码里写死。
 #
 #   ① 打包在游戏里的默认值：`res://config/simulation.cfg`
-#   ② 导出后想调参：把同名文件放到 **exe 同目录** 下的 `simulation.cfg`，会覆盖 ①
+#   ② 导出后想调参（首选）：`<exe 目录>/config/simulation.cfg`（首次启动会自动释放一份内置副本）
+#   ③ 兼容旧版放置：`<exe 目录>/simulation.cfg`（次优先）
+#   （路径解析统一在 `scripts/SimConfigPaths.gd`，Constants 与 GameConfig 共用同一份优先级）
 #
 # 和玩家设置（游戏目录的 settings.cfg：音量 / 全屏）是**完全分开**的两套东西：
 # 那份是运行时由玩家改的，这份是设计参数、随游戏发布。
@@ -18,8 +20,8 @@ extends Node
 # 按 100 Hz 照搬会把每模拟日的增量放大 3.33 倍。（用户 2026-10-15 指出）
 # ⚠ 1.3.1-beta.3：物理已改为固定内部子步 SIM_SUBSTEP_DAYS=1/120 天，不随 physics_ticks_per_second 变；
 #   下面的 TICKS_PER_SECOND/TICKS_PER_DAY/HOURS_PER_TICK 仅供旧调试显示（新物理不再读）。
+const SimConfigPathsClass := preload("res://scripts/SimConfigPaths.gd")
 const SIM_CONFIG_RES_PATH := "res://config/simulation.cfg"
-const SIM_CONFIG_EXE_NAME := "simulation.cfg"
 
 ## 物理帧率（Hz）。启动时读配置 → 写进 `Engine.physics_ticks_per_second`。
 var physics_ticks_per_second := 30
@@ -55,7 +57,7 @@ var EXPORT_FILL_USA_AGENCY := false
 ## 用户 2026-10-30：游戏内 UI 不提供路径选择，但配置文件可以调。
 var EXPORT_BEST_TRACK_DIR := ""
 ## 调试作弊面板（F6）是否允许打开。默认 false；开发期想让 F6 可用，
-## 在 exe 同目录放一个 simulation.cfg 覆盖（[debug] allow_debug_cheats=true）。
+## 在 <exe>/config/simulation.cfg 写 [debug] allow_debug_cheats=true（旧版 exe 根目录 simulation.cfg 也兼容）。
 ## ⚠ 只限制「作弊」面板；其它显示类调试（F3+T 海温 / F3+W 风切变 / F4 / F5 / R / F7 等）不受影响。
 var ALLOW_DEBUG_CHEATS := false
 
@@ -180,7 +182,7 @@ func _ready() -> void:
 
 
 ## 读 `config/sst.txt` 里的 192 个基础海温值。
-## 支持 exe 同目录覆盖（导出后想换海温，放个同名文件到 exe 旁边就行）。
+## 支持外部覆盖（导出后想换海温，放个同名文件到 <exe>/config/sst.txt 即可）。
 ##
 ## ⚠ 和 `_read_sim_cfg` 一样要**手动剥 BOM**：用户拿记事本或 PowerShell 存过的
 ##   文件很容易带 UTF-8 BOM，直接按字节解析会把第一个数字读坏。
@@ -262,19 +264,18 @@ func _strip_bom(text: String) -> String:
 
 
 ## 读 `config/simulation.cfg`，没有就用代码里的默认值。
-## exe 同目录下的 `simulation.cfg` 优先，方便导出后调参。
+## 覆盖优先级（逐键；统一由 SimConfigPaths 解析，2026-12-27）：
+##   `<exe>/config/simulation.cfg` → `<exe>/simulation.cfg`（旧版）→ 内置 `res://config/simulation.cfg` → 代码默认值。
 func _load_sim_config() -> void:
 	var base := _read_sim_cfg(SIM_CONFIG_RES_PATH)
-	var base_ok := base.has_section("timing")
+	var base_ok := not base.get_sections().is_empty()
 
-	var over_path := OS.get_executable_path().get_base_dir().path_join(SIM_CONFIG_EXE_NAME)
-	var over := _read_sim_cfg(over_path)
-	var over_ok := over.has_section("timing")
+	# 覆盖层 = 旧版 exe 根目录（低） + 外部 exe/config（高），由 SimConfigPaths 叠加；不含内置（内置是 base）。
+	# ⚠ 不要用 `has_section("timing")` 当「覆盖层可用」的开关：部分覆盖文件可能只写 [physics]/[ocean] 等段。
+	var over := SimConfigPathsClass.merged_overrides()
+	var over_ok := not over.get_sections().is_empty()
 
-	if over_ok:
-		sim_config_source = over_path
-	elif base_ok:
-		sim_config_source = SIM_CONFIG_RES_PATH
+	sim_config_source = SimConfigPathsClass.primary_path()
 
 	physics_ticks_per_second = int(_cfg_num(base, base_ok, over, over_ok,
 		"physics_ticks_per_second", physics_ticks_per_second))
@@ -342,12 +343,12 @@ func _load_sim_config() -> void:
 	# 年份至少从 1 起（0000 年不是合法 ISO 年份）
 	EXPORT_INITIAL_YEAR = maxi(1, EXPORT_INITIAL_YEAR)
 	EXPORT_MAX_WIND_KT = maxf(1.0, EXPORT_MAX_WIND_KT)
-	# 调试作弊面板开关（F6）：默认关；exe 同目录 simulation.cfg 可覆盖
+	# 调试作弊面板开关（F6）：默认关；外部覆盖文件（exe/config/simulation.cfg 优先，旧版 exe 根目录兼容）可覆盖
 	ALLOW_DEBUG_CHEATS = _cfg_bool_in(base, base_ok, over, over_ok,
 		"debug", "allow_debug_cheats", ALLOW_DEBUG_CHEATS)
 	if ALLOW_DEBUG_CHEATS:
 		print("[Const] 调试作弊面板（F6）已允许（[debug] allow_debug_cheats=true）")
-	# 2a：环流组织度 r 开关 + 切变直接项系数（[organize] 段；exe 同目录可覆盖）
+	# 2a：环流组织度 r 开关 + 切变直接项系数（[organize] 段；外部覆盖文件可覆盖）
 	# 规范键 organize_enabled；旧短键 enabled 作为同义兼容
 	var org_enabled_default := _cfg_bool_in(base, base_ok, over, over_ok,
 		"organize", "enabled", ORGANIZE_ENABLED)
@@ -391,27 +392,9 @@ func _load_sim_config() -> void:
 		SUPER_LIMIT_KT, SUPER_LIMIT_KT, SUPER_RAMP_KT])
 
 
-## 读一个 .cfg 并解析。**手动读文本再 parse**，不要直接用 `ConfigFile.load()`：
-##
-## ⚠ `ConfigFile.load()` 遇到 **UTF-8 BOM** 会返回 OK 但解析出**空段**
-##   （实测 `get_sections()` 只拿到 `[""]`，`has_section("timing")` 为 false）。
-##   用户拿记事本 / PowerShell 存过的文件很容易带 BOM，那样配置会**静默失效**、
-##   悄悄退回代码默认值，很难查。这里统一剥掉 BOM 再解析。
+## 读一个 .cfg 并解析。2026-12-27 起统一委托 `SimConfigPaths.read_cfg()`（与 GameConfig 同一个解析器；BOM 安全）。
 func _read_sim_cfg(path: String) -> ConfigFile:
-	var cfg := ConfigFile.new()
-	if not FileAccess.file_exists(path):
-		return cfg
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		push_warning("[Const] 打不开配置文件：%s" % path)
-		return cfg
-	var text := f.get_as_text()
-	f.close()
-	text = _strip_bom(text)
-	var err := cfg.parse(text)
-	if err != OK:
-		push_warning("[Const] 配置文件解析失败（错误码 %d）：%s" % [err, path])
-	return cfg
+	return SimConfigPathsClass.read_cfg(path)
 
 
 ## 取一个配置值：[timing] 段。exe 旁边的覆盖文件优先，其次内置文件，最后用代码默认值

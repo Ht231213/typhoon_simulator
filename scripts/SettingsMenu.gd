@@ -427,19 +427,19 @@ func _build_export_page() -> void:
 	page.add_child(SettingsStyleClass.group_box("最佳路径数据集",
 		[best_track_check, fmt_row, best_track_dir_label]))
 
-	# ── ③ 模拟参数重置（只重置 simulation.cfg，下一局生效；不碰 GameSettings）──
+	# ── ③ 模拟参数重置（只重置 simulation.cfg，重启游戏后生效；不碰 GameSettings）──
 	reset_config_button = Button.new()
 	reset_config_button.custom_minimum_size = Vector2(320, 44)
 	reset_config_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	reset_config_button.add_theme_font_size_override("font_size", 18)
 	reset_config_button.text = "重新导出设置文件（重置模拟参数）"
-	reset_config_button.tooltip_text = "把 config/simulation.cfg 恢复为默认值；窗口/音量/图标方案不受影响。物理参数下一局生效。"
+	reset_config_button.tooltip_text = "把 config/simulation.cfg 恢复为默认值；窗口/音量/图标方案不受影响。物理参数重启游戏后生效。"
 	reset_config_button.pressed.connect(_on_reset_config_pressed)
-	export_reset_hint = _hint_text("模拟参数修改下一局生效；重置不会改动窗口/音量/图标方案")
+	export_reset_hint = _hint_text("模拟参数修改重启游戏后生效；重置不会改动窗口/音量/图标方案")
 	page.add_child(SettingsStyleClass.group_box("模拟参数", [reset_config_button, export_reset_hint]))
 	reset_config_confirm = ConfirmationDialog.new()
 	reset_config_confirm.title = "重置模拟参数"
-	reset_config_confirm.dialog_text = "将把 config/simulation.cfg 恢复为默认值。\n物理/藤原/合并参数会在下一局生效，当前这局继续使用旧值。\n窗口、音量、图标方案不会被改动。"
+	reset_config_confirm.dialog_text = "将把 config/simulation.cfg 恢复为默认值。\n物理/藤原/合并参数会在重启游戏后生效，当前这次运行继续使用旧值。\n窗口、音量、图标方案不会被改动。"
 	reset_config_confirm.ok_button_text = "确认重置"
 	reset_config_confirm.cancel_button_text = "取消"
 	reset_config_confirm.confirmed.connect(_on_reset_config_confirmed)
@@ -696,7 +696,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-## 重置模拟参数：只写 config/simulation.cfg，不 reload 当前局
+## 重置模拟参数：只写 config/simulation.cfg，不 reload 当前局（需重启游戏生效）
 func _on_reset_config_pressed() -> void:
 	if reset_config_confirm != null:
 		reset_config_confirm.popup_centered(Vector2i(460, 220))
@@ -705,10 +705,10 @@ func _on_reset_config_pressed() -> void:
 func _on_reset_config_confirmed() -> void:
 	var ok := GameConfig.reset_to_defaults()
 	if export_reset_hint != null:
-		export_reset_hint.text = "模拟参数已重置（默认模板 config/simulation_defaults.cfg）：下一局生效" if ok \
+		export_reset_hint.text = "模拟参数已重置（默认模板 config/simulation_defaults.cfg）：重启游戏后生效" if ok \
 			else "重置失败：无法写入 config/simulation.cfg"
 	if hint_label != null:
-		hint_label.text = "模拟参数已重置，下一局生效（窗口/音量/图标方案未改动）"
+		hint_label.text = "模拟参数已重置，重启游戏后生效（窗口/音量/图标方案未改动）"
 
 # ------------------------- 数据包页（新格式） -------------------------
 var _data_selected_pack := ""

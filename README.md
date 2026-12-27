@@ -232,10 +232,13 @@
 
 `[intensity]` 已废弃、不再读（超顶超抑制读 `[physics] super_typhoon_start/ramp`）；`[path]` 整段与部分旧键标了「已废弃、不再读」，文件内注释写明了每个键是否生效。
 
-导出成 exe 后覆盖方式（当前实现，按段不同）：
+导出成 exe 后覆盖（2026-12-27 统一；`Constants` 与 `GameConfig` 共用 [scripts/SimConfigPaths.gd](scripts/SimConfigPaths.gd) 的**同一套优先级**，逐键覆盖、对所有段生效）：
 
-- `[timing]/[ocean]/[physics]/[export]/[debug]/[organize]`：`Constants` 读打包的内置文件；导出后要把本文件复制为 **exe 同目录** `simulation.cfg` 才能覆盖。
-- `[fujiwhara]/[merge]/[path]`：`GameConfig` 读 exe 同目录 `config/simulation.cfg`（首次启动自动释放）；旧版放在 exe 同目录的 `simulation.cfg` 也兼容。
+1. **`<exe 目录>/config/simulation.cfg`** —— 首选；导出版首次启动自动释放内置副本，玩家可直接改。
+2. **`<exe 目录>/simulation.cfg`** —— 旧版放置习惯，兼容回退（若已有它，首次启动**不会**再生成外部 config 把旧文件遮住）。
+3. 打包在游戏里的 `res://config/simulation.cfg`。
+
+任何段缺的键都会逐层往回归位（外部缺 → 旧版 → 内置 → 代码默认值）。配置改动一律**重启游戏后生效**（只在启动读取，运行中不会重载）。
 
 ---
 
