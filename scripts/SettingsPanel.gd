@@ -33,7 +33,9 @@ var start_month_spin: SpinBox = null
 var start_day_spin: SpinBox = null
 var preset_import_button: Button = null
 var preset_dialog: FileDialog = null
+var load_snapshot_button: Button = null
 const ExperimentPresetClass := preload("res://scripts/ExperimentPreset.gd")
+const TyphoonSimClass := preload("res://scripts/TyphoonSim.gd")
 
 const GAME_SCENE := "res://GameRoot.tscn"
 
@@ -118,6 +120,17 @@ func _build_repro_rows() -> void:
 	preset_row.add_child(preset_import_button)
 	left.add_child(preset_row)
 
+	# 1.3.1-beta.5：读取进度 —— 从标题画面挪到「开始模拟」面板（用户要求）
+	var load_row := HBoxContainer.new()
+	load_row.name = "LoadSnapshotRow"
+	load_row.add_theme_constant_override("separation", 8)
+	load_snapshot_button = Button.new()
+	load_snapshot_button.name = "LoadSnapshotButton"
+	load_snapshot_button.text = "读取进度"
+	load_snapshot_button.tooltip_text = "读取 saves/snapshot.json（主档损坏时会尝试 .bak 并提示）"
+	load_snapshot_button.pressed.connect(_on_load_snapshot_pressed)
+	load_row.add_child(load_snapshot_button)
+	left.add_child(load_row)
 
 func _on_preset_import_pressed() -> void:
 	if preset_dialog == null:
@@ -350,3 +363,15 @@ func _on_cancel() -> void:
 	Game.pending_preset_paths.clear()
 	if on_cancel.is_valid():
 		on_cancel.call()
+
+
+## 1.3.1-beta.5：读取进度（原标题画面按钮 → 开始模拟面板）
+func _on_load_snapshot_pressed() -> void:
+	var path := Game.save_path_absolute().get_base_dir().path_join("snapshot.json")
+	var r := TyphoonSimClass.read_snapshot_file(path)
+	if not bool(r.get("ok", false)):
+		hint_label.text = "读取进度失败：" + str(r.get("error", ""))
+		return
+	Game.pending_snapshot = r.get("data", {})
+	Game.pending_snapshot_warning = str(r.get("error", "")) if bool(r.get("from_backup", false)) else ""
+	get_tree().change_scene_to_file("res://GameRoot.tscn")

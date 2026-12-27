@@ -1,4 +1,4 @@
-[gd_scene load_steps=2 format=3 uid="uid://ctyphoon0r25test1"]
+[gd_scene format=3 uid="uid://btc5i1x1k8flg"]
 
 [ext_resource type="Script" path="res://tests/headless/test_research25.gd" id="1_test"]
 
